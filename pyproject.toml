@@ -1,0 +1,16 @@
+[project]
+name = "sleepcycle"
+version = "0.1.0"
+description = "A self-learning agent: the day's short-term memory consolidated into LoRA weights each night"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+engine = ["torch", "transformers>=4.44", "peft>=0.11", "datasets", "accelerate", "Pillow>=9.1"]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["sleepcycle"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

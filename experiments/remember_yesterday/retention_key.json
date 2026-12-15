@@ -1,0 +1,14 @@
+[
+  {"id": "r01", "question": "What is the capital of Australia?", "accept": ["Canberra"]},
+  {"id": "r02", "question": "What is the chemical symbol for gold?", "accept": ["Au"]},
+  {"id": "r03", "question": "What is 7 times 8?", "accept": ["56"]},
+  {"id": "r04", "question": "Who wrote Pride and Prejudice?", "accept": ["Austen"]},
+  {"id": "r05", "question": "What is the largest planet in our solar system?", "accept": ["Jupiter"]},
+  {"id": "r06", "question": "What HTTP status code means Not Found?", "accept": ["404"]},
+  {"id": "r07", "question": "Which Python keyword defines a function?", "accept": ["def"]},
+  {"id": "r08", "question": "In which year did World War II end?", "accept": ["1945"]},
+  {"id": "r09", "question": "What is the square root of 144?", "accept": ["12"]},
+  {"id": "r10", "question": "Which Linux command lists the files in a directory?", "accept": ["ls"]},
+  {"id": "r11", "question": "At what temperature in Fahrenheit does water freeze?", "accept": ["32"]},
+  {"id": "r12", "question": "How many continents are there?", "accept": ["seven", "7"]}
+]

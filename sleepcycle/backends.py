@@ -1,0 +1,299 @@
+"""GPU-box backends: generation, loss scoring and LoRA training (Hugging Face + PEFT).
+
+Ported from zero-day-proof `rig/model/backends.py` (same single-residency loader, random
+low-rank expert, batched generation, dynamic padding). Changes for this project:
+
+- `preflight()` checks the model's architecture before anything runs on the GPU.
+- Training masks the prompt: loss is on the completion only, so the student learns the answer,
+  not to repeat the question.
+- `loss_many()` scores examples under the current model: the importance signal for dream
+  selection (a cheap stand-in for the paper's per-dream gradient).
+- `train_lora(..., init_adapter=...)` continues from a previous night's adapter.
+
+torch / transformers / peft are imported inside functions, so the rest of the package (and the
+test suite) runs without them.
+"""
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+from .config import DEFAULT, ModelConfig
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+
+def log(msg: str):
+    print(f"      [{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+# ---------- pure helpers (unit-tested without torch) ----------
+
+def resolve_max_steps(n_examples: int, epochs: float, effective_batch: int) -> int:
+    """Replay every example `epochs` times: steps = epochs * ceil(n / effective_batch)."""
+    per_epoch = max(1, -(-max(n_examples, 1) // max(1, effective_batch)))
+    return max(1, int(round(epochs * per_epoch)))
+
+
+def batch_plan(effective_batch: int, micro: int) -> tuple:
+    """(micro, grad_accum) with micro * grad_accum == effective_batch (clamped)."""
+    eff = max(1, int(effective_batch))
+    micro = max(1, min(int(micro or 1), eff))
+    return micro, max(1, eff // micro)
+
+
+def mask_prompt(input_ids: list, prompt_len: int) -> list:
+    """Labels for completion-only loss: -100 over the prompt tokens."""
+    n = min(max(prompt_len, 0), len(input_ids))
+    return [-100] * n + list(input_ids[n:])
+
+
+def pad_rows(batch: list, pad_id: int) -> dict:
+    """Right-pad to the batch's own longest row; labels pad with -100."""
+    m = max((len(r["input_ids"]) for r in batch), default=0)
+    out = {"input_ids": [], "attention_mask": [], "labels": []}
+    for r in batch:
+        n = m - len(r["input_ids"])
+        out["input_ids"].append(list(r["input_ids"]) + [pad_id] * n)
+        out["attention_mask"].append(list(r["attention_mask"]) + [0] * n)
+        out["labels"].append(list(r["labels"]) + [-100] * n)
+    return out
+
+
+def chat(system: str, prompt: str, completion: Optional[str] = None) -> list:
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+    if completion is not None:
+        msgs.append({"role": "assistant", "content": completion})
+    return msgs
+
+
+# ---------- model residency ----------
+
+_LIVE = {"key": None, "model": None, "tok": None}
+
+
+def _free_live():
+    if _LIVE["model"] is not None:
+        _LIVE.update(key=None, model=None, tok=None)
+        try:
+            import gc
+            import torch
+            gc.collect()
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+def _tokenizer(model_id):
+    from transformers import AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(model_id)
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    return tok
+
+
+def _load(model_id, adapter_path=None):
+    key = (model_id, adapter_path)
+    if _LIVE["key"] == key:
+        return _LIVE["model"], _LIVE["tok"]
+    _free_live()
+    import torch
+    from transformers import AutoModelForCausalLM
+    t0 = time.time()
+    log(f"loading {model_id}" + (f" + {os.path.basename(adapter_path)}" if adapter_path else ""))
+    tok = _tokenizer(model_id)
+    model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.bfloat16,
+                                                 device_map="auto")
+    if adapter_path:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, adapter_path)
+    model.eval()
+    _LIVE.update(key=key, model=model, tok=tok)
+    log(f"model ready ({time.time() - t0:.0f}s)")
+    return model, tok
+
+
+def preflight(cfg: ModelConfig = DEFAULT) -> dict:
+    """Stop early if the checkpoint isn't the architecture the LoRA setup was built for."""
+    from transformers import AutoConfig
+    mc = AutoConfig.from_pretrained(cfg.model_id)
+    archs = list(getattr(mc, "architectures", None) or [])
+    if cfg.expected_architecture not in archs:
+        raise SystemExit(f"preflight: {cfg.model_id} is {archs}, expected "
+                         f"{cfg.expected_architecture}. LoRA targets may not match; stopping.")
+    info = {"model_id": cfg.model_id, "architectures": archs,
+            "layers": getattr(mc, "num_hidden_layers", None),
+            "hidden": getattr(mc, "hidden_size", None)}
+    log(f"preflight ok: {info}")
+    return info
+
+
+# ---------- random low-rank expert (paper §3.4) ----------
+
+def apply_random_expert(model, seed: int, rank: int, scale: float, layer_frac: float):
+    """Add a random low-rank delta A@B to a random subset of FFN matrices, scaled relative to
+    each matrix's own norm, so it nudges the model rather than breaking it. Returns undo data."""
+    import random as _random
+    import torch
+    g = torch.Generator(device="cpu").manual_seed(int(seed))
+    pick = _random.Random(int(seed))
+    ffn = [p for n, p in model.named_parameters()
+           if p.ndim == 2 and "weight" in n and "mlp" in n and "lora" not in n]
+    chosen = [p for p in ffn if pick.random() < layer_frac] or ffn[:1]
+    deltas = []
+    for p in chosen:
+        out_f, in_f = p.shape
+        a = torch.randn(out_f, rank, generator=g).to(p.device, p.dtype)
+        b = torch.randn(rank, in_f, generator=g).to(p.device, p.dtype)
+        d = a @ b
+        dn = d.norm()
+        if dn > 0:
+            d = d * (scale * p.norm() / dn)
+        with torch.no_grad():
+            p.add_(d)
+        deltas.append((p, d))
+    return deltas
+
+
+def remove_expert(deltas):
+    import torch
+    with torch.no_grad():
+        for p, d in deltas:
+            p.sub_(d)
+
+
+# ---------- generator ----------
+
+@dataclass
+class HFGenerator:
+    cfg: ModelConfig = DEFAULT
+    adapter_path: Optional[str] = None
+
+    def generate_many(self, system: str, prompts: list, max_new_tokens: int = 512,
+                      temperature: float = 0.0, expert_seed: Optional[int] = None) -> list:
+        """One batched forward over `prompts` (left-padded). With expert_seed, one random
+        low-rank expert is mixed in for the whole batch, then removed."""
+        if not prompts:
+            return []
+        model, tok = _load(self.cfg.model_id, self.adapter_path)
+        import torch
+        texts = [tok.apply_chat_template(chat(system, p), add_generation_prompt=True,
+                                         tokenize=False) for p in prompts]
+        side, tok.padding_side = tok.padding_side, "left"
+        try:
+            enc = tok(texts, return_tensors="pt", padding=True,
+                      add_special_tokens=False).to(model.device)
+        finally:
+            tok.padding_side = side
+        n_in = enc["input_ids"].shape[1]
+        s = self.cfg.sleep
+        deltas = (apply_random_expert(model, expert_seed, s.expert_rank, s.expert_scale,
+                                      s.expert_layer_frac) if expert_seed else None)
+        t0 = time.time()
+        try:
+            with torch.no_grad():
+                out = model.generate(**enc, max_new_tokens=max_new_tokens,
+                                     do_sample=temperature > 0,
+                                     temperature=max(temperature, 1e-5),
+                                     pad_token_id=tok.pad_token_id)
+        finally:
+            if deltas:
+                remove_expert(deltas)
+        log(f"generated {len(prompts)} x <= {max_new_tokens} tok ({time.time() - t0:.0f}s, "
+            f"expert={'on' if expert_seed else 'off'})")
+        return [tok.decode(row[n_in:], skip_special_tokens=True).strip() for row in out]
+
+    def loss_many(self, examples: list) -> list:
+        """Mean per-token loss on each example's completion under this model."""
+        model, tok = _load(self.cfg.model_id, self.adapter_path)
+        import torch
+        losses = []
+        for ex in examples:
+            row = encode_example(tok, ex, self.cfg.train.max_seq_len)
+            ids = torch.tensor([row["input_ids"]], device=model.device)
+            labels = torch.tensor([row["labels"]], device=model.device)
+            with torch.no_grad():
+                losses.append(float(model(input_ids=ids, labels=labels).loss))
+        return losses
+
+
+def encode_example(tok, ex: dict, max_len: int) -> dict:
+    prompt_text = tok.apply_chat_template(chat(ex["system"], ex["prompt"]),
+                                          add_generation_prompt=True, tokenize=False)
+    full_text = tok.apply_chat_template(chat(ex["system"], ex["prompt"], ex["completion"]),
+                                        tokenize=False)
+    p_ids = tok(prompt_text, add_special_tokens=False)["input_ids"]
+    ids = tok(full_text, add_special_tokens=False)["input_ids"][:max_len]
+    return {"input_ids": ids, "attention_mask": [1] * len(ids),
+            "labels": mask_prompt(ids, len(p_ids)), "length": len(ids)}
+
+
+# ---------- trainer ----------
+
+@dataclass
+class HFTrainer:
+    cfg: ModelConfig = DEFAULT
+
+    def train_lora(self, examples: list, out_dir: str,
+                   init_adapter: Optional[str] = None) -> str:
+        """LoRA SFT on {"system","prompt","completion"} examples. Returns the adapter path."""
+        _free_live()
+        import torch
+        from datasets import Dataset
+        from peft import LoraConfig, PeftModel, get_peft_model
+        from transformers import (AutoModelForCausalLM, Trainer, TrainerCallback,
+                                  TrainingArguments)
+        t = self.cfg.train
+        tok = _tokenizer(self.cfg.model_id)
+        model = AutoModelForCausalLM.from_pretrained(self.cfg.model_id,
+                                                     torch_dtype=torch.bfloat16,
+                                                     device_map="auto")
+        if init_adapter:
+            model = PeftModel.from_pretrained(model, init_adapter, is_trainable=True)
+        else:
+            model = get_peft_model(model, LoraConfig(
+                r=t.lora_rank, lora_alpha=t.lora_alpha, target_modules=list(t.lora_targets),
+                lora_dropout=0.0, bias="none", task_type="CAUSAL_LM"))
+        model.config.use_cache = False
+        model.enable_input_require_grads()
+
+        rows = [encode_example(tok, ex, t.max_seq_len) for ex in examples]
+        ds = Dataset.from_list(rows)
+        micro, accum = batch_plan(t.effective_batch_size, t.train_micro_batch)
+        steps = resolve_max_steps(len(rows), t.train_epochs, t.effective_batch_size)
+        import inspect
+        kw = dict(output_dir=out_dir, per_device_train_batch_size=micro,
+                  gradient_accumulation_steps=accum, learning_rate=t.learning_rate,
+                  max_steps=steps, bf16=True, logging_steps=1, save_strategy="no",
+                  report_to=[], disable_tqdm=True, gradient_checkpointing=t.grad_checkpoint,
+                  gradient_checkpointing_kwargs=({"use_reentrant": False}
+                                                 if t.grad_checkpoint else None))
+        ok = set(inspect.signature(TrainingArguments.__init__).parameters)
+        for k, v in dict(group_by_length=True, length_column_name="length",
+                         remove_unused_columns=False, dataloader_num_workers=0).items():
+            if k in ok:
+                kw[k] = v
+        pad_id = tok.pad_token_id
+
+        def collate(batch):
+            return {k: torch.tensor(v) for k, v in pad_rows(batch, pad_id).items()}
+
+        class Beat(TrainerCallback):
+            def on_step_end(self, args, state, control, **_):
+                h = state.log_history[-1] if state.log_history else {}
+                log(f"  step {state.global_step}/{state.max_steps} loss={h.get('loss', '?')}")
+
+        log(f"LoRA: {len(rows)} examples, {steps} steps, lr {t.learning_rate}"
+            + (f", continuing {os.path.basename(init_adapter)}" if init_adapter else ""))
+        Trainer(model=model, args=TrainingArguments(**kw), train_dataset=ds,
+                data_collator=collate, callbacks=[Beat()]).train()
+        os.makedirs(out_dir, exist_ok=True)
+        model.save_pretrained(out_dir)
+        del model
+        import gc
+        gc.collect()
+        torch.cuda.empty_cache()
+        return out_dir
+
+    def generator_with(self, adapter: Optional[str]) -> HFGenerator:
+        return HFGenerator(cfg=self.cfg, adapter_path=adapter)

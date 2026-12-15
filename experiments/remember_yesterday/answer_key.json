@@ -1,0 +1,22 @@
+[
+  {"id": "f01", "question": "What is the codename of the project that started yesterday?", "accept": ["Bluefin"]},
+  {"id": "f02", "question": "What is the Bluefin project building?", "accept": ["billing dashboard"]},
+  {"id": "f03", "question": "When does Bluefin launch?", "accept": ["March 3", "3 March", "March 3rd"]},
+  {"id": "f04", "question": "Which server is staging for Bluefin?", "accept": ["kestrel-02", "kestrel 02"]},
+  {"id": "f05", "question": "What is the monthly cloud budget cap for Bluefin?", "accept": ["4,800", "4800"]},
+  {"id": "f06", "question": "Who should billing integration questions go to?", "accept": ["Ido"]},
+  {"id": "f07", "question": "What is the earliest time I'm OK with meetings?", "accept": ["10:30", "10 30"]},
+  {"id": "f08", "question": "On which day do I want my weekly status report?", "accept": ["Thursday"]},
+  {"id": "f09", "question": "Which word should you never use in things you write for me?", "accept": ["leverage"]},
+  {"id": "f10", "question": "Which code editor do I use?", "accept": ["Helix"]},
+  {"id": "f11", "question": "How many bullet points at most do I want in an answer?", "accept": ["five", "5"]},
+  {"id": "f12", "question": "Which header was the payment webhook handler ignoring?", "accept": ["X-Retry-Count"]},
+  {"id": "f13", "question": "What is the idempotency key for payment webhooks built from?", "accept": ["order_id", "order id"]},
+  {"id": "f14", "question": "Which version contains the double-charge fix?", "accept": ["2.14.1"]},
+  {"id": "f15", "question": "Who must sign off before the payment fix goes to production?", "accept": ["Ido"]},
+  {"id": "f16", "question": "Which database did we choose for Bluefin?", "accept": ["Postgres", "PostgreSQL"]},
+  {"id": "f17", "question": "What is the Bluefin database called?", "accept": ["bluefin_core", "bluefin core"]},
+  {"id": "f18", "question": "How many days are Bluefin backups kept?", "accept": ["35"]},
+  {"id": "f19", "question": "What is the title of my conference talk?", "accept": ["Dreams Are Data"]},
+  {"id": "f20", "question": "In which city is my conference talk?", "accept": ["Lisbon"]}
+]

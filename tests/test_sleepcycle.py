@@ -1,0 +1,168 @@
+import json
+import os
+
+import pytest
+
+from sleepcycle import backends, gate, nrem, quiz, rem
+from sleepcycle.config import DEFAULT, SleepConfig
+from sleepcycle.day import Episode, load_day
+from sleepcycle.night import run_night
+from sleepcycle.reward import imitation_reward, normalize, select_dreams
+
+from fakes import FakeGenerator, FakeTrainer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXP = os.path.join(ROOT, "experiments", "remember_yesterday")
+
+
+# ---------- day loading ----------
+
+def test_load_day_reads_md_and_both_jsonl_shapes(tmp_path):
+    (tmp_path / "a.md").write_text("user: hi\nassistant: hello\n")
+    (tmp_path / "b.jsonl").write_text(
+        json.dumps({"role": "system", "content": "sys"}) + "\n"
+        + json.dumps({"role": "user", "content": "x = 1"}) + "\n")
+    (tmp_path / "c.jsonl").write_text(
+        json.dumps({"conversations": [{"from": "human", "value": "q"},
+                                      {"from": "gpt", "value": "a"}]}) + "\n"
+        + json.dumps({"conversations": [{"from": "human", "value": "q2"}]}) + "\n")
+    (tmp_path / "empty.md").write_text("   ")
+    eps = load_day(str(tmp_path))
+    assert [e.id for e in eps] == ["a", "b", "c#0", "c#1"]
+    assert eps[1].text == "user: x = 1"            # system turns are left out
+    assert eps[2].text == "user: q\nassistant: a"
+
+
+# ---------- pure pieces ----------
+
+def test_parse_qa_and_split():
+    pairs = nrem.parse_qa("Q: one?\nA: 1\nnoise\nQ: two?\nA: 2\nQ: one?\nA: dup")
+    assert pairs == [("one?", "1"), ("two?", "2")]
+    probes = [nrem.Probe(ep, f"q{ep}{i}", "a") for ep in "ab" for i in range(4)]
+    train, hold = nrem.split_probes(probes, 0.25, seed=1)
+    assert len(hold) == 2 and {p.episode_id for p in hold} == {"a", "b"}
+    assert not set(train) & set(hold)
+
+
+def test_imitation_reward_and_selection():
+    assert imitation_reward("Bluefin!", "bluefin") == 1.0
+    assert imitation_reward("abc", "xyz") == 0.0
+    picked = select_dreams(list("abcdef"), [6, 5, 4, 3, 2, 1], k=3, b=1, seed=0)
+    assert picked[:2] == ["a", "b"] and picked[2] in "cdef" and len(picked) == 3
+    assert select_dreams(["a"], [1], k=3, b=1) == ["a"]
+
+
+def test_backend_pure_helpers():
+    assert backends.mask_prompt([1, 2, 3, 4], 2) == [-100, -100, 3, 4]
+    assert backends.batch_plan(32, 4) == (4, 8)
+    assert backends.resolve_max_steps(40, 8, 32) == 16          # 8 epochs x ceil(40/32)
+    padded = backends.pad_rows([{"input_ids": [1], "attention_mask": [1], "labels": [1]},
+                                {"input_ids": [1, 2], "attention_mask": [1, 1],
+                                 "labels": [-100, 2]}], pad_id=0)
+    assert padded["input_ids"] == [[1, 0], [1, 2]]
+    assert padded["labels"][0] == [1, -100]
+
+
+def test_dream_seeds_are_never_zero_and_differ_per_batch():
+    gen = FakeGenerator()
+    cfg = SleepConfig(dreams_per_episode=4, micro_batch=3, seed=0)
+    eps = [Episode("e1", "codename = Bluefin"), Episode("e2", "db = Postgres")]
+    dreams = rem.dream(gen, eps, cfg, round_idx=0)
+    assert len(dreams) == 8
+    assert all(s for s in gen.expert_seeds) and len(set(gen.expert_seeds)) == 3
+    assert {d.kind for d in dreams} == {"implications", "rehearsal"}   # no memory -> 2 kinds
+
+
+def test_ground_filter_drops_unsupported_dreams():
+    eps = [Episode("e1", "codename = Bluefin")]
+    ds = [rem.Dream("e1", "implications", "The codename is Bluefin"),
+          rem.Dream("e1", "implications", "INVENTED fact")]
+    assert [d.text for d in rem.ground_filter(FakeGenerator(), ds, eps)] == [ds[0].text]
+
+
+def test_quiz_grading():
+    assert quiz.is_correct("We launch on March 3.", ["March 3"])
+    assert not quiz.is_correct("We launch on March 30.", ["March 3"])
+    assert quiz.is_correct("It's in bluefin_core", ["bluefin_core"])
+
+
+# ---------- the night ----------
+
+def _day(tmp_path):
+    d = tmp_path / "day"
+    d.mkdir()
+    (d / "s1.md").write_text("codename = Bluefin\nlaunch = March 3\nstaging = kestrel-02\n"
+                             "budget = 4800\n")
+    (d / "s2.md").write_text("database = Postgres\nbackups = 35 days\neditor = Helix\n"
+                             "report day = Thursday\n")
+    return str(d)
+
+
+def test_night_improves_recall_and_writes_outputs(tmp_path):
+    trainer = FakeTrainer()
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, DEFAULT)
+    assert rep["recall_before"] < 0.5 and rep["recall_after"] == 1.0
+    assert rep["slept"] and rep["rounds"][0]["kept"]
+    assert not rep["rounds"][-1]["kept"]            # stops at the first round that doesn't improve
+    assert os.path.exists(tmp_path / "out" / "report.json")
+    kept = (tmp_path / "out" / "kept.jsonl").read_text().splitlines()
+    assert kept and {json.loads(l)["source"] for l in kept} >= {"nrem"}
+    assert {json.loads(l)["source"] for l in kept} & {"rem:implications", "rem:rehearsal"}
+
+
+def test_holdout_probes_are_not_trained_on(tmp_path):
+    trainer = FakeTrainer()
+    day = _day(tmp_path)
+    run_night(day, str(tmp_path / "out"), trainer, DEFAULT)
+    eps = load_day(day)
+    probes = nrem.self_quiz(FakeGenerator(), eps, DEFAULT.sleep.probes_per_episode)
+    _, hold = nrem.split_probes(probes, DEFAULT.sleep.probe_holdout_frac, DEFAULT.sleep.seed)
+    trained = {json.loads(l)["prompt"]
+               for l in (tmp_path / "out" / "kept.jsonl").read_text().splitlines()}
+    assert hold and not {p.question for p in hold} & trained
+
+
+def test_retention_veto_reverts_the_night(tmp_path):
+    trainer = FakeTrainer(damage_from_round=0)      # every candidate breaks general answers
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, DEFAULT)
+    assert not rep["slept"] and rep["adapter"] is None
+    assert rep["rounds"][0]["retention"] < DEFAULT.sleep.retention_floor
+    assert len(rep["rounds"]) == 1
+
+
+def test_second_night_continues_from_first(tmp_path):
+    trainer = FakeTrainer()
+    r1 = run_night(_day(tmp_path), str(tmp_path / "n1"), trainer, DEFAULT)
+    replay = [json.loads(l) for l in (tmp_path / "n1" / "kept.jsonl").read_text().splitlines()]
+    d2 = tmp_path / "day2"
+    d2.mkdir()
+    (d2 / "s.md").write_text("talk city = Lisbon\ntalk date = April 22\n")
+    r1_adapter = trainer.calls[0][0]
+    run_night(str(d2), str(tmp_path / "n2"), trainer, DEFAULT,
+              init_adapter=r1_adapter, replay=replay)
+    last = trainer.calls[-1]
+    assert last[2] == r1_adapter and last[1] > len(replay)
+
+
+# ---------- experiment materials (the answer key must be honest) ----------
+
+def test_answer_key_is_grounded_in_day1():
+    day_text = normalize(" ".join(e.text for e in load_day(os.path.join(EXP, "day1"))))
+    key = quiz.load_key(os.path.join(EXP, "answer_key.json"))
+    assert len(key) == 20 and len({q["id"] for q in key}) == 20
+    for q in key:
+        assert any(f" {normalize(a)} " in f" {day_text} " for a in q["accept"]), q["id"]
+
+
+def test_retention_key_is_well_formed():
+    key = quiz.load_key(os.path.join(EXP, "retention_key.json"))
+    assert len(key) == 12 and all(q["accept"] for q in key)
+
+
+def test_experiment_rejects_unknown_arms():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("exp_run", os.path.join(EXP, "run.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with pytest.raises(SystemExit):
+        mod.main(["--arms", "sleepless,dreamy"])
