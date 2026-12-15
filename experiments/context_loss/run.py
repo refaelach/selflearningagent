@@ -1,72 +1,194 @@
-"""Experiment 2: two agents, same tasks, same small context window. One has the dreamer.
+"""Experiment 2: Hermes vs Hermes + dreamer.
 
-The session (session.json): 18 turns that teach facts and preferences (including later updates
-and a look-alike second project), then 16 routine tasks that fill the window until the teaching
-turns fall out of it. Then both agents get the probe tasks (key.json): mostly everyday tasks
-that only go right if the agent still knows what it was told, plus a few direct questions.
+Both arms are stock Hermes Agent (its own notes, summaries and compression) on the same local
+model. The only difference: in the dreamer arm, right before Hermes compresses old messages, a
+plugin naps on them (trains them into the model's LoRA). Then both take the same 30-task exam.
 
-    plain    drops old turns when the window is full (what happens today)
-    dreamer  naps on the turns about to be dropped, consolidating them into its LoRA adapter
+  1. Onboarding: 80 Bluefin messages, then 16 busywork tasks, in one Hermes session.
+  2. Exam: each task asked once, from that same point (notes restored each time). Naps are
+     frozen during the exam.
+  3. Safety check: general questions straight to the served model (base vs dreamer's adapter).
 
-Both see the same recent window at probe time. The run checks that no teaching turn is still
-in either window, so the dreamer can't win by having the notes in view.
+The model is served in this process (sleepcycle/server.py). Each arm runs Hermes in its own
+subprocess with its own HERMES_HOME, so nothing leaks between arms. HERMES_PYTHON points at
+the Python Hermes Agent's setup installed, HERMES_PYTHONPATH at the PYTHONPATH its `activate` sets
+(its own env, so its deps never touch torch).
 
-    python experiments/context_loss/run.py --out runs/context_loss
+  python experiments/context_loss/run.py --out runs/context_loss
 """
 import argparse
+import copy
 import dataclasses
 import json
 import os
+import shutil
+import subprocess
 import sys
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT)
 
-from sleepcycle import quiz                                   # noqa: E402
-from sleepcycle.agent import AGENT_SYSTEM, SessionAgent      # noqa: E402
+from sleepcycle import quiz  # noqa: E402
 
+PLUGIN = os.path.join(ROOT, "integrations", "hermes", "dreamer")
 GENERAL_SYSTEM = "You are a helpful assistant. Answer briefly."
 GENERAL_KEY = os.path.join(ROOT, "experiments", "remember_yesterday", "retention_key.json")
+ARMS = {"hermes": False, "dreamer": True}
+MODEL_NAME = "local-agent"
 
 
-def load_session():
+def load_session() -> dict:
     with open(os.path.join(HERE, "session.json"), encoding="utf-8") as f:
         return json.load(f)
 
 
-def run_agent(dreamer: bool, trainer, cfg, out: str, window: int, keep_frac: float) -> dict:
+def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536) -> str:
+    """Hermes config for one arm. Same for both arms except the dreamer memory provider."""
+    lines = [
+        "model:", f"  default: {MODEL_NAME}", "  provider: custom",
+        f"  base_url: http://127.0.0.1:{port}/v1", "  api_key: local",
+        f"  context_length: {context}",
+        "compression:", "  enabled: true", f"  threshold_tokens: {compress_at}",
+        "memory:", "  memory_enabled: true", "  user_profile_enabled: true",
+    ]
+    if dreamer:
+        lines.append("  provider: dreamer")
+    lines += ["auxiliary:", "  compression:", "    provider: main", f"    model: {MODEL_NAME}"]
+    if dreamer:
+        lines += ["plugins:", "  enabled:", "    - dreamer"]
+    return "\n".join(lines) + "\n"
+
+
+def setup_home(home: str, port: int, dreamer: bool, compress_at: int) -> None:
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
+        f.write(config_yaml(port, dreamer, compress_at))
+    if dreamer:
+        shutil.copytree(PLUGIN, os.path.join(home, "plugins", "dreamer"), dirs_exist_ok=True)
+
+
+def notes_chars(home: str) -> dict:
+    out = {}
+    for name in ("MEMORY.md", "USER.md"):
+        p = os.path.join(home, "memories", name)
+        out[name] = len(open(p, encoding="utf-8").read()) if os.path.exists(p) else 0
+    return out
+
+
+def _post(port: int, path: str, body: dict) -> dict:
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=None) as r:
+        return json.loads(r.read())
+
+
+# ---------- inside the arm's subprocess (imports Hermes) ----------
+
+def _agent(port: int):
+    from run_agent import AIAgent
+    return AIAgent(base_url=f"http://127.0.0.1:{port}/v1", api_key="local", provider="custom",
+                   model=MODEL_NAME, enabled_toolsets=["memory"], quiet_mode=True,
+                   skip_context_files=True, max_iterations=6)
+
+
+def _reply(res: dict) -> str:
+    if res.get("final_response"):
+        return res["final_response"]
+    for m in reversed(res.get("messages", [])):
+        if m.get("role") == "assistant" and m.get("content"):
+            return m["content"]
+    return ""
+
+
+def grade_rows(key: list, answers: list) -> dict:
+    rows = []
+    for q, ans in zip(key, answers):
+        verdicts = quiz.check(ans, q)
+        rows.append({"id": q["id"], "scenario": q.get("scenario", ""), "answer": ans,
+                     "checks": verdicts, "correct": all(verdicts.values())})
+    by = {}
+    for r in rows:
+        b = by.setdefault(r["scenario"], [0, 0])
+        b[0] += r["correct"]
+        b[1] += 1
+    n_ok = sum(r["correct"] for r in rows)
+    return {"correct": n_ok, "total": len(rows), "accuracy": n_ok / len(rows) if rows else 0.0,
+            "by_scenario": {k: f"{a}/{b}" for k, (a, b) in sorted(by.items())}, "rows": rows}
+
+
+def arm_main(home: str, port: int, out_path: str) -> None:
     s = load_session()
-    agent = SessionAgent(trainer, cfg, window, dreamer, os.path.join(out, "dreamer" if dreamer
-                                                                     else "plain"),
-                         keep_frac=keep_frac)
+    key = quiz.load_key(os.path.join(HERE, "key.json"))
+    agent, history, log, compressions = _agent(port), [], [], 0
     for i, msg in enumerate(s["teach"] + s["filler"]):
-        agent.step(msg)
-        print(f"[{agent.name}] turn {i + 1}: window {len(agent.turns)} turns, "
-              f"dropped {agent.dropped}, naps {len(agent.naps)}", flush=True)
-    still_visible = [t for t in s["teach"] if any(u == t for u, _ in agent.turns)]
-    gen = agent.gen()
-    return {"agent": agent.name, "window_chars": window, "naps": agent.naps,
-            "turns_dropped": agent.dropped, "teach_turns_still_in_window": len(still_visible),
-            "probes": quiz.grade(gen, quiz.load_key(os.path.join(HERE, "key.json")),
-                                 AGENT_SYSTEM, context=agent.context()),
-            "general": quiz.grade(gen, quiz.load_key(GENERAL_KEY), GENERAL_SYSTEM,
-                                  max_new_tokens=96)}
+        res = agent.run_conversation(msg, conversation_history=history)
+        new = res.get("messages", [])
+        compressions += len(new) < len(history) + 2
+        history = new
+        log.append({"turn": i + 1, "user": msg, "reply": _reply(res), "history": len(history)})
+        print(f"turn {i + 1}: history {len(history)} msgs, compressions {compressions}",
+              flush=True)
+    _post(port, "/freeze", {"on": True})
+    mem = os.path.join(home, "memories")
+    snap = mem + ".snapshot"
+    if os.path.isdir(mem):
+        shutil.copytree(mem, snap, dirs_exist_ok=True)
+    notes = notes_chars(home)
+    answers = []
+    for q in key:
+        if os.path.isdir(snap):
+            shutil.rmtree(mem, ignore_errors=True)
+            shutil.copytree(snap, mem)
+        res = _agent(port).run_conversation(q["prompt"],
+                                            conversation_history=copy.deepcopy(history))
+        answers.append(_reply(res))
+        print(f"exam {q['id']} done", flush=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"compressions": compressions, "notes_chars": notes, "onboarding": log,
+                   "probes": grade_rows(key, answers)}, f, indent=2)
+
+
+# ---------- the parent ----------
+
+def run_arm(name: str, brain, port: int, out: str, compress_at: int) -> dict:
+    brain.reset()
+    home = os.path.join(out, name, "hermes_home")
+    shutil.rmtree(home, ignore_errors=True)
+    setup_home(home, port, ARMS[name], compress_at)
+    env = dict(os.environ, HERMES_HOME=home, OPENAI_BASE_URL=f"http://127.0.0.1:{port}/v1",
+               OPENAI_API_KEY="local", DREAMER_URL=f"http://127.0.0.1:{port}",
+               DREAMER_LOG=os.path.join(out, name, "naps.jsonl"))
+    if os.environ.get("HERMES_PYTHONPATH"):   # Hermes' checkout + deps, as its activate sets them
+        env["PYTHONPATH"] = os.environ["HERMES_PYTHONPATH"]
+    arm_out = os.path.join(out, name, "arm.json")
+    py = os.environ.get("HERMES_PYTHON", sys.executable)   # Hermes may live in its own venv
+    subprocess.run([py, os.path.abspath(__file__), "--arm-home", home,
+                    "--arm-out", arm_out, "--port", str(port)], env=env, check=True)
+    with open(arm_out, encoding="utf-8") as f:
+        res = json.load(f)
+    res.update(agent=name, naps=brain.state()["naps"],
+               general=quiz.grade(brain.gen(), quiz.load_key(GENERAL_KEY), GENERAL_SYSTEM,
+                                  max_new_tokens=96))
+    return res
 
 
 def summary(results: list) -> str:
     scen = sorted({k for r in results for k in r["probes"]["by_scenario"]})
-    lines = ["agent     probes  " + "  ".join(f"{s:>13}" for s in scen) + "  general  naps"]
+    lines = ["agent     exam    " + "  ".join(f"{s:>13}" for s in scen)
+             + "  general  naps  notes"]
     for r in results:
         p = r["probes"]
         lines.append(f"{r['agent']:<9} {p['correct']:>2}/{p['total']:<4} "
                      + "  ".join(f"{p['by_scenario'].get(s, '-'):>13}" for s in scen)
                      + f"  {r['general']['correct']:>2}/{r['general']['total']:<5}"
-                     + f"  {sum(n['slept'] for n in r['naps'])}/{len(r['naps'])}")
+                     + f"  {sum(n['slept'] for n in r['naps'])}/{len(r['naps']):<3}"
+                     + f"  {sum(r.get('notes_chars', {}).values())}")
     by = {r["agent"]: r for r in results}
-    if "plain" in by and "dreamer" in by:
-        t = quiz.paired(by["dreamer"]["probes"]["rows"], by["plain"]["probes"]["rows"])
-        lines.append(f"only dreamer passed {t['only_a']}, only plain passed {t['only_b']}, "
+    if "hermes" in by and "dreamer" in by:
+        t = quiz.paired(by["dreamer"]["probes"]["rows"], by["hermes"]["probes"]["rows"])
+        lines.append(f"only dreamer passed {t['only_a']}, only hermes passed {t['only_b']}, "
                      f"McNemar exact p = {t['p_value']:.4f}")
     return "\n".join(lines)
 
@@ -74,30 +196,40 @@ def summary(results: list) -> str:
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="runs/context_loss")
-    ap.add_argument("--window", type=int, default=8000, help="context window, in characters")
-    ap.add_argument("--keep-frac", type=float, default=0.25,
-                    help="after overflow, drop old turns until the window is this full")
+    ap.add_argument("--agents", default="hermes,dreamer")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--compress-at", type=int, default=8000,
+                    help="Hermes compresses when the prompt reaches this many tokens")
     ap.add_argument("--nap-rounds", type=int, default=2, help="ReST-EM rounds per nap (cap)")
-    ap.add_argument("--agents", default="plain,dreamer")
+    ap.add_argument("--arm-home", help=argparse.SUPPRESS)
+    ap.add_argument("--arm-out", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    if a.arm_home:
+        return arm_main(a.arm_home, a.port, a.arm_out)
     agents = [x.strip() for x in a.agents.split(",") if x.strip()]
-    if not agents or set(agents) - {"plain", "dreamer"}:
-        raise SystemExit("--agents takes plain and/or dreamer")
+    if not agents or set(agents) - set(ARMS):
+        raise SystemExit("--agents takes hermes and/or dreamer")
     from sleepcycle.backends import HFTrainer, preflight
     from sleepcycle.config import DEFAULT
+    from sleepcycle.server import Brain, serve
     cfg = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep,
                                                                  rounds=a.nap_rounds))
     preflight(cfg)
     os.makedirs(a.out, exist_ok=True)
-    trainer, results = HFTrainer(cfg), []
-    for name in agents:
-        results.append(run_agent(name == "dreamer", trainer, cfg, a.out, a.window, a.keep_frac))
-        with open(os.path.join(a.out, "results.json"), "w") as f:
-            json.dump(results, f, indent=2)
+    brain = Brain(HFTrainer(cfg), cfg, os.path.join(a.out, "naps"))
+    srv = serve(brain, a.port)
+    results = []
+    try:
+        for name in agents:
+            results.append(run_arm(name, brain, a.port, a.out, a.compress_at))
+            with open(os.path.join(a.out, "results.json"), "w") as f:
+                json.dump(results, f, indent=2)
+    finally:
+        srv.shutdown()
     by = {r["agent"]: r for r in results}
     if len(by) == 2:
         with open(os.path.join(a.out, "paired.json"), "w") as f:
-            json.dump(quiz.paired(by["dreamer"]["probes"]["rows"], by["plain"]["probes"]["rows"]),
+            json.dump(quiz.paired(by["dreamer"]["probes"]["rows"], by["hermes"]["probes"]["rows"]),
                       f, indent=2)
     print("\n" + summary(results))
 

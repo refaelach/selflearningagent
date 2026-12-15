@@ -56,6 +56,11 @@ class FakeGenerator:
     def loss_many(self, examples):
         return [float(len(e["completion"])) for e in examples]
 
+    def complete(self, messages, max_new_tokens=0, temperature=0.0):
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        last = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+        return self._one(system, last), sum(len(m["content"]) for m in messages) // 4, 5
+
 
 class FakeTrainer:
     """train_lora 'learns' every prompt->completion pair; adapters are kept in memory."""

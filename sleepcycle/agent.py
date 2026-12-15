@@ -46,6 +46,7 @@ class SessionAgent:
     replay: list = field(default_factory=list)
     naps: list = field(default_factory=list)
     dropped: int = 0
+    sleeper: Optional[object] = None
 
     @property
     def name(self) -> str:
@@ -75,16 +76,36 @@ class SessionAgent:
             self._nap(evict)
 
     def _nap(self, turns: list):
+        if self.sleeper is None:
+            self.sleeper = Sleeper(self.trainer, self.cfg, self.work_dir)
+        self.sleeper.nap(render(turns), n_turns=len(turns))
+        self.adapter, self.replay, self.naps = (self.sleeper.adapter, self.sleeper.replay,
+                                                self.sleeper.naps)
+
+
+@dataclass
+class Sleeper:
+    """Holds the dreamer's adapter and replay buffer; one nap = one run_night on some text."""
+    trainer: object
+    cfg: object
+    work_dir: str
+    adapter: Optional[str] = None
+    replay: list = field(default_factory=list)
+    naps: list = field(default_factory=list)
+
+    def nap(self, text: str, n_turns: int = 0) -> dict:
         i = len(self.naps)
         day = os.path.join(self.work_dir, f"nap{i}", "episode")
         os.makedirs(day, exist_ok=True)
         with open(os.path.join(day, f"turns-{i}.md"), "w", encoding="utf-8") as f:
-            f.write(render(turns))
+            f.write(text)
         rep = run_night(day, os.path.join(self.work_dir, f"nap{i}"), self.trainer, self.cfg,
                         init_adapter=self.adapter, replay=self.replay)
         if rep["slept"]:
             self.adapter = rep["adapter"]
             with open(os.path.join(self.work_dir, f"nap{i}", "kept.jsonl"), encoding="utf-8") as f:
                 self.replay = [json.loads(l) for l in f if l.strip()]
-        self.naps.append({"nap": i, "turns": len(turns), "slept": rep["slept"],
-                          "recall_before": rep["recall_before"], "recall_after": rep["recall_after"]})
+        row = {"nap": i, "turns": n_turns, "chars": len(text), "slept": rep["slept"],
+               "recall_before": rep["recall_before"], "recall_after": rep["recall_after"]}
+        self.naps.append(row)
+        return row

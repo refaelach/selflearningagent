@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Entry point for the SageMaker training job (AWS PyTorch training container, one GPU).
 # Clones the repo, installs pinned deps without touching the container's torch, runs the tests,
-# then experiment 1. Everything under /opt/ml/checkpoints is synced to S3 while the job runs.
+# then the chosen experiment (default: context_loss, Hermes vs Hermes + dreamer). Everything under /opt/ml/checkpoints is synced to S3 while the job runs.
 set -euxo pipefail
 BRANCH="${BRANCH:-claude/zealous-planck-3cs7ja}"
 ARMS="${ARMS:-sleepless,notes,naive-sft,sleep}"
@@ -21,6 +21,16 @@ python -m pytest -q
 EXPERIMENT="${EXPERIMENT:-context_loss}"
 if [ "$EXPERIMENT" = context_loss ]; then
   OUT=/opt/ml/checkpoints/context_loss; mkdir -p "$OUT"
+  # Hermes Agent, pinned to the commit the plugin was written against, installed its own way
+  # (it builds no wheel; setup-hermes.sh fetches its pinned Python + deps into ~/.hermes)
+  HERMES_COMMIT="${HERMES_COMMIT:-ae4b49798ccf21ca5bb35906522d5ec76d82c0cf}"
+  rm -rf /tmp/hermes && mkdir /tmp/hermes && git -C /tmp/hermes init -q
+  git -C /tmp/hermes fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$HERMES_COMMIT"
+  git -C /tmp/hermes checkout -q FETCH_HEAD
+  (cd /tmp/hermes && ./setup-hermes.sh --runtime-only)
+  HERMES_PYTHONPATH=$(cd /tmp/hermes && bash -c 'source ./activate >/dev/null 2>&1; echo "$PYTHONPATH"')
+  HERMES_PYTHON=$(cd /tmp/hermes && bash -c 'source ./activate >/dev/null 2>&1; command -v python')
+  export HERMES_PYTHONPATH HERMES_PYTHON
   python -u experiments/context_loss/run.py --out "$OUT" 2>&1 | tee "$OUT/run.log"
 else
   python -u experiments/remember_yesterday/run.py --arms "$ARMS" --out "$OUT" 2>&1 | tee "$OUT/run.log"

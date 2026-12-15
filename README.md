@@ -36,15 +36,19 @@ prompt (upper bound), plain fine-tune on the transcripts (no dreaming), and one 
 
 On a GPU box (one A6000 is enough): `bash scripts/box_run.sh`
 
-## Experiment 2: plain agent vs dreamer agent
+## Experiment 2: Hermes vs Hermes + dreamer
 
-Two identical agents, same tasks, same small context window (`experiments/context_loss/`).
-25 turns teach one project (Bluefin, a billing dashboard), with 4 later updates; 16 routine
-tasks push them out of view. The plain agent
-drops old turns; the dreamer naps on them first (`sleepcycle/agent.py`). Then 30 tasks that only go
-right if the agent still knows what it was told. Paired McNemar exact test on pass/fail.
+Two copies of stock Hermes Agent on the same local model, same notes, same compression
+(`experiments/context_loss/`). One difference: in the dreamer copy, right before Hermes compresses
+old messages, a plugin (`integrations/hermes/dreamer/`) naps on them, training them into the
+model's LoRA. 80 messages teach one project (Bluefin, a billing dashboard, ~6,100 characters,
+well over Hermes' ~3,500-character notes cap), 16 busywork tasks push them out, then both take
+the same 30-task exam. Paired McNemar exact test on pass/fail.
 
-`python experiments/context_loss/run.py --out runs/context_loss`
+The model is served by `sleepcycle/server.py` (OpenAI-compatible, Hermes 3 tool calls, `/nap`).
+Hermes runs from its own install (`setup-hermes.sh`), pinned in `scripts/sagemaker_job.sh`.
 
-**Not run yet.** The loop is tested here with a fake model (`python -m pytest -q`); the real run
-needs a GPU.
+`HERMES_PYTHON=... HERMES_PYTHONPATH=... python experiments/context_loss/run.py --out runs/context_loss`
+
+Smoke-tested here with real Hermes and a fake model: both copies compress twice, only the
+dreamer naps. **Not run yet** on a real model: that needs a GPU.

@@ -203,6 +203,21 @@ class HFGenerator:
             f"expert={'on' if expert_seed else 'off'})")
         return [tok.decode(row[n_in:], skip_special_tokens=True).strip() for row in out]
 
+    def complete(self, messages: list, max_new_tokens: int = 512,
+                 temperature: float = 0.0) -> tuple:
+        """One multi-turn completion. Returns (text, prompt_tokens, completion_tokens)."""
+        model, tok = _load(self.cfg.model_id, self.adapter_path)
+        import torch
+        ids = tok.apply_chat_template(messages, add_generation_prompt=True,
+                                      return_tensors="pt").to(model.device)
+        with torch.no_grad():
+            out = model.generate(ids, attention_mask=torch.ones_like(ids),
+                                 max_new_tokens=max_new_tokens, do_sample=temperature > 0,
+                                 temperature=max(temperature, 1e-5),
+                                 pad_token_id=tok.pad_token_id)
+        new = out[0][ids.shape[1]:]
+        return tok.decode(new, skip_special_tokens=True).strip(), ids.shape[1], len(new)
+
     def loss_many(self, examples: list) -> list:
         """Mean per-token loss on each example's completion under this model."""
         model, tok = _load(self.cfg.model_id, self.adapter_path)
