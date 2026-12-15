@@ -18,7 +18,8 @@ from typing import Optional
 from .night import run_night
 
 AGENT_SYSTEM = ("You are a personal AI agent working with one user on their projects. "
-                "Do what they ask, concisely.")
+                "Do what they ask, concisely. You have no tools. When asked to do something, "
+                "say exactly what you would do: where, when, which system.")
 
 
 def render(turns: list) -> str:
