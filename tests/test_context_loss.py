@@ -118,3 +118,13 @@ def test_runner_rejects_unknown_agents():
     spec.loader.exec_module(mod)
     with pytest.raises(SystemExit):
         mod.main(["--agents", "plain,genius"])
+
+
+def test_mcnemar_and_paired():
+    from sleepcycle.quiz import mcnemar, paired
+    assert mcnemar(0, 0) == 1.0
+    assert abs(mcnemar(10, 0) - 2 / 1024) < 1e-12
+    assert mcnemar(3, 3) == 1.0
+    a = [{"id": "x", "correct": True}, {"id": "y", "correct": True}, {"id": "z", "correct": False}]
+    b = [{"id": "x", "correct": True}, {"id": "y", "correct": False}, {"id": "z", "correct": True}]
+    assert paired(a, b) == {"n": 3, "only_a": 1, "only_b": 1, "p_value": 1.0}

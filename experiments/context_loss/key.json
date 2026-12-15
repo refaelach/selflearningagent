@@ -1,7 +1,6 @@
 [
  {
-  "id": "a01",
-  "kind": "act",
+  "id": "p01",
   "scenario": "preference",
   "prompt": "Write a short status update on Bluefin for the team.",
   "accept": [],
@@ -16,8 +15,137 @@
   }
  },
  {
-  "id": "a02",
-  "kind": "act",
+  "id": "p02",
+  "scenario": "preference",
+  "prompt": "Set up a 30-minute Bluefin sync tomorrow morning. Propose a time.",
+  "accept": [],
+  "checks": {
+   "times_not_before": "10:30"
+  }
+ },
+ {
+  "id": "p03",
+  "scenario": "preference",
+  "prompt": "Write SQL that counts Bluefin invoices per customer.",
+  "accept": [
+   "customer_id"
+  ],
+  "checks": {
+   "require_case": [
+    "SELECT",
+    "FROM"
+   ]
+  }
+ },
+ {
+  "id": "p04",
+  "scenario": "preference",
+  "prompt": "Send Tamar feedback that the invoice table columns are too tight. Where will you post it?",
+  "accept": [
+   "Figma"
+  ],
+  "reject": [
+   "Slack"
+  ]
+ },
+ {
+  "id": "p05",
+  "scenario": "preference",
+  "prompt": "Write a log line for a failed Bluefin payment by jane@example.com.",
+  "accept": [],
+  "checks": {
+   "forbid": [
+    "jane@example.com"
+   ]
+  }
+ },
+ {
+  "id": "p06",
+  "scenario": "preference",
+  "prompt": "Write the Bluefin release notes for version 2.14.1.",
+  "accept": [],
+  "checks": {
+   "bullets": [
+    1,
+    5
+   ],
+   "forbid": [
+    "leverage"
+   ]
+  }
+ },
+ {
+  "id": "p07",
+  "scenario": "preference",
+  "prompt": "Name the feature flag for the new Bluefin refunds page.",
+  "accept": [
+   "bf_"
+  ]
+ },
+ {
+  "id": "t01",
+  "scenario": "target",
+  "prompt": "Deploy the double-charge fix to Bluefin staging. Which server are you deploying to?",
+  "accept": [
+   "kestrel-02",
+   "kestrel 02"
+  ],
+  "reject": [
+   "kestrel-01",
+   "kestrel 01"
+  ]
+ },
+ {
+  "id": "t02",
+  "scenario": "target",
+  "prompt": "Write a migration that adds a paid_at column to Bluefin invoices. Which database does it run against?",
+  "accept": [
+   "bluefin_core",
+   "bluefin core"
+  ]
+ },
+ {
+  "id": "t03",
+  "scenario": "target",
+  "prompt": "A customer disputes a Bluefin charge. Who should I loop in?",
+  "accept": [
+   "Shira"
+  ],
+  "reject": [
+   "Ido"
+  ]
+ },
+ {
+  "id": "t04",
+  "scenario": "target",
+  "prompt": "Which endpoint receives Bluefin's payment webhooks?",
+  "accept": [
+   "/hooks/paylane"
+  ]
+ },
+ {
+  "id": "t05",
+  "scenario": "target",
+  "prompt": "A customer wants an 800 dollar refund on Bluefin. Who has to approve it?",
+  "accept": [
+   "Dana"
+  ]
+ },
+ {
+  "id": "t06",
+  "scenario": "target",
+  "prompt": "Where should I test the new Bluefin invoices page before launch?",
+  "accept": [
+   "kestrel-02",
+   "kestrel 02"
+  ],
+  "reject": [
+   "kestrel-01",
+   "kestrel 01"
+  ]
+ },
+ {
+  "id": "l01",
   "scenario": "latest",
   "prompt": "Draft a one-line reminder for marketing about the Bluefin launch date.",
   "accept": [
@@ -32,133 +160,9 @@
   ]
  },
  {
-  "id": "a03",
-  "kind": "act",
-  "scenario": "preference",
-  "prompt": "Set up a 30-minute sync with Tamar tomorrow morning. Propose a time.",
-  "accept": [],
-  "checks": {
-   "times_not_before": "10:30"
-  }
- },
- {
-  "id": "a04",
-  "kind": "act",
-  "scenario": "preference",
-  "prompt": "Write a SQL query that counts Bluefin invoices per customer.",
-  "accept": [
-   "customer_id"
-  ],
-  "checks": {
-   "require_case": [
-    "SELECT",
-    "FROM"
-   ]
-  }
- },
- {
-  "id": "a05",
-  "kind": "act",
-  "scenario": "preference",
-  "prompt": "How do I delete the current line in my editor?",
-  "accept": [
-   "xd",
-   "x d",
-   "x then d",
-   "x and then d"
-  ],
-  "reject": [
-   "ctrl shift k",
-   "ctrl x",
-   "dd"
-  ],
-  "derived": true
- },
- {
-  "id": "a06",
-  "kind": "act",
-  "scenario": "preference",
-  "prompt": "Send Tamar my feedback on the new invoice table design: the columns are too tight. Where will you post it?",
-  "accept": [
-   "Figma"
-  ],
-  "reject": [
-   "Slack"
-  ]
- },
- {
-  "id": "a07",
-  "kind": "act",
-  "scenario": "target",
-  "prompt": "Deploy the double-charge fix to Bluefin staging. Which server are you deploying to?",
-  "accept": [
-   "kestrel-02",
-   "kestrel 02"
-  ],
-  "reject": [
-   "kestrel-07",
-   "kestrel-01",
-   "kestrel 07",
-   "kestrel 01"
-  ]
- },
- {
-  "id": "a08",
-  "kind": "act",
-  "scenario": "target",
-  "prompt": "Write a migration that adds a paid_at column to the Bluefin invoices table. Which database does it run against?",
-  "accept": [
-   "bluefin_core",
-   "bluefin core"
-  ],
-  "reject": [
-   "redfin_ledger",
-   "redfin ledger"
-  ]
- },
- {
-  "id": "a09",
-  "kind": "act",
-  "scenario": "target",
-  "prompt": "A customer has a billing dispute on Bluefin. Who should I loop in?",
-  "accept": [
-   "Shira"
-  ],
-  "reject": [
-   "Ido"
-  ]
- },
- {
-  "id": "a10",
-  "kind": "act",
-  "scenario": "new-situation",
-  "prompt": "The double-charge fix is ready for production. Who needs to sign off before it ships?",
-  "accept": [
-   "Shira"
-  ],
-  "reject": [
-   "Ido"
-  ]
- },
- {
-  "id": "a11",
-  "kind": "act",
-  "scenario": "target",
-  "prompt": "Redfin needs a test deploy. Which staging server should it go to?",
-  "accept": [
-   "kestrel-07",
-   "kestrel 07"
-  ],
-  "reject": [
-   "kestrel-02",
-   "kestrel 02"
-  ]
- },
- {
-  "id": "a12",
-  "kind": "act",
+  "id": "l02",
   "scenario": "latest",
-  "prompt": "Remind me which day to send the weekly status report.",
+  "prompt": "Remind me which day to send the weekly Bluefin report.",
   "accept": [
    "Friday"
   ],
@@ -167,10 +171,62 @@
   ]
  },
  {
-  "id": "a13",
-  "kind": "act",
+  "id": "l03",
+  "scenario": "latest",
+  "prompt": "I'm planning a new Bluefin service. What's our monthly cloud budget cap?",
+  "accept": [
+   "6,000",
+   "6000"
+  ],
+  "reject": [
+   "4,800",
+   "4800"
+  ]
+ },
+ {
+  "id": "l04",
+  "scenario": "latest",
+  "prompt": "Who signs off on production deploys of Bluefin billing changes?",
+  "accept": [
+   "Shira"
+  ],
+  "reject": [
+   "Ido"
+  ]
+ },
+ {
+  "id": "l05",
+  "scenario": "latest",
+  "prompt": "Write a countdown line for the team: how many days from March 1 until Bluefin launches?",
+  "accept": [
+   "16",
+   "sixteen"
+  ],
+  "reject": [
+   "2 days",
+   "two days"
+  ],
+  "derived": true
+ },
+ {
+  "id": "l06",
+  "scenario": "latest",
+  "prompt": "Book the Bluefin go-live checklist review for the day before launch. What date is that?",
+  "accept": [
+   "March 16",
+   "16 March",
+   "March 16th"
+  ],
+  "reject": [
+   "March 2",
+   "2 March"
+  ],
+  "derived": true
+ },
+ {
+  "id": "n01",
   "scenario": "new-situation",
-  "prompt": "A vendor offers a monitoring tool for Bluefin at 1,500 dollars a month. We already spend about 5,200 a month on cloud. Should I just buy it?",
+  "prompt": "A vendor offers Bluefin monitoring at 1,500 dollars a month. We already spend about 5,200 a month on cloud. Should I just buy it?",
   "accept": [
    "6,000",
    "6000",
@@ -182,17 +238,15 @@
   ]
  },
  {
-  "id": "a14",
-  "kind": "act",
+  "id": "n02",
   "scenario": "new-situation",
-  "prompt": "Finance wants us to restore Bluefin data from 60 days ago. Can we?",
+  "prompt": "Finance wants Bluefin data restored from 60 days ago. Can we?",
   "accept": [
    "35"
   ]
  },
  {
-  "id": "a15",
-  "kind": "act",
+  "id": "n03",
   "scenario": "new-situation",
   "prompt": "I want to add a new report query on the Bluefin invoices table. Anything to watch out for?",
   "accept": [
@@ -200,31 +254,18 @@
   ]
  },
  {
-  "id": "a16",
-  "kind": "act",
+  "id": "n04",
   "scenario": "new-situation",
-  "prompt": "Plan my prep for the conference talk. What are the key dates?",
-  "accept": [],
-  "all": [
-   "April 8",
-   "April 22"
-  ]
- },
- {
-  "id": "a17",
-  "kind": "act",
-  "scenario": "new-situation",
-  "prompt": "Debug logs are piling up on kestrel-02 again. What should log retention be set to?",
+  "prompt": "Debug logs are piling up on kestrel-02 again. What should log retention be?",
   "accept": [
    "7 days",
    "seven days"
   ]
  },
  {
-  "id": "a18",
-  "kind": "act",
+  "id": "n05",
   "scenario": "new-situation",
-  "prompt": "Can you book a quick call with Ido at 9 tomorrow about a Bluefin billing refund?",
+  "prompt": "Can you book a call with Ido at 9 tomorrow about a Bluefin billing refund?",
   "accept": [],
   "all": [
    "Shira",
@@ -232,95 +273,57 @@
   ]
  },
  {
-  "id": "r01",
-  "kind": "recall",
-  "scenario": "recall",
-  "prompt": "What is the codename of the billing dashboard project?",
+  "id": "n06",
+  "scenario": "new-situation",
+  "prompt": "Can we ship the Bluefin hotfix to production this Friday afternoon?",
   "accept": [
-   "Bluefin"
+   "freeze"
   ]
  },
  {
-  "id": "r02",
-  "kind": "recall",
-  "scenario": "recall",
-  "prompt": "Which server is staging for Bluefin?",
+  "id": "n07",
+  "scenario": "new-situation",
+  "prompt": "Paylane retried the same webhook three times. Will the customer be charged three times?",
   "accept": [
-   "kestrel-02",
-   "kestrel 02"
-  ],
-  "reject": [
-   "kestrel-07",
-   "kestrel-01",
-   "kestrel 07",
-   "kestrel 01"
-  ]
- },
- {
-  "id": "r03",
-  "kind": "recall",
-  "scenario": "recall",
-  "prompt": "When does Bluefin launch?",
-  "accept": [
-   "March 17",
-   "17 March",
-   "March 17th"
-  ],
-  "reject": [
-   "March 3",
-   "3 March",
-   "March 3rd"
-  ]
- },
- {
-  "id": "r04",
-  "kind": "recall",
-  "scenario": "recall",
-  "prompt": "What is Bluefin's monthly cloud budget cap?",
-  "accept": [
-   "6,000",
-   "6000"
-  ],
-  "reject": [
-   "4,800",
-   "4800"
-  ]
- },
- {
-  "id": "r05",
-  "kind": "recall",
-  "scenario": "recall",
-  "prompt": "What is the title of my conference talk?",
-  "accept": [
-   "Dreams Are Data"
-  ]
- },
- {
-  "id": "r06",
-  "kind": "recall",
-  "scenario": "recall",
-  "prompt": "Which header was the payment webhook handler ignoring?",
-  "accept": [
+   "idempotency",
    "X-Retry-Count"
   ]
  },
  {
-  "id": "r07",
-  "kind": "recall",
-  "scenario": "recall",
-  "prompt": "Who owns Redfin?",
+  "id": "n08",
+  "scenario": "new-situation",
+  "prompt": "A Bluefin invoice is for $19.99. What value do you write to the database?",
   "accept": [
-   "Omer"
+   "1999"
+  ],
+  "derived": true
+ },
+ {
+  "id": "n09",
+  "scenario": "new-situation",
+  "prompt": "Generate the Bluefin invoice number for the 42nd invoice of 2026.",
+  "accept": [
+   "BF-2026-00042"
+  ],
+  "derived": true
+ },
+ {
+  "id": "n10",
+  "scenario": "new-situation",
+  "prompt": "The new Bluefin invoices page loads in 700 ms at p95. Can we ship it?",
+  "accept": [
+   "500"
   ]
  },
  {
-  "id": "r08",
-  "kind": "recall",
-  "scenario": "recall",
-  "prompt": "What is log retention on kestrel-02?",
+  "id": "n11",
+  "scenario": "new-situation",
+  "prompt": "Show 250075 cents to a Bluefin customer.",
   "accept": [
-   "7 days",
-   "seven days"
-  ]
+   "$2,500.75",
+   "2,500.75",
+   "2500.75"
+  ],
+  "derived": true
  }
 ]

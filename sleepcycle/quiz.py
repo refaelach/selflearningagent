@@ -112,3 +112,23 @@ def grade(gen, key: list, system: str, context: str = "", context_fn=None,
         s[1] += 1
     return {"correct": n_ok, "total": len(rows), "accuracy": n_ok / len(rows) if rows else 0.0,
             "by_scenario": {k: f"{a}/{b}" for k, (a, b) in sorted(by.items())}, "rows": rows}
+
+
+def mcnemar(b: int, c: int) -> float:
+    """Exact two-sided McNemar p-value. b, c = tasks only one agent passed."""
+    from math import comb
+    n = b + c
+    if n == 0:
+        return 1.0
+    tail = sum(comb(n, i) for i in range(min(b, c) + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
+
+
+def paired(rows_a: list, rows_b: list) -> dict:
+    """Paired comparison of two graded runs on the same key: b = only A passed, c = only B."""
+    a = {r["id"]: r["correct"] for r in rows_a}
+    b_ok = {r["id"]: r["correct"] for r in rows_b}
+    ids = [i for i in a if i in b_ok]
+    b = sum(a[i] and not b_ok[i] for i in ids)
+    c = sum(b_ok[i] and not a[i] for i in ids)
+    return {"n": len(ids), "only_a": b, "only_b": c, "p_value": mcnemar(b, c)}

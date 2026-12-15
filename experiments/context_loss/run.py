@@ -63,6 +63,11 @@ def summary(results: list) -> str:
                      + "  ".join(f"{p['by_scenario'].get(s, '-'):>13}" for s in scen)
                      + f"  {r['general']['correct']:>2}/{r['general']['total']:<5}"
                      + f"  {sum(n['slept'] for n in r['naps'])}/{len(r['naps'])}")
+    by = {r["agent"]: r for r in results}
+    if "plain" in by and "dreamer" in by:
+        t = quiz.paired(by["dreamer"]["probes"]["rows"], by["plain"]["probes"]["rows"])
+        lines.append(f"only dreamer passed {t['only_a']}, only plain passed {t['only_b']}, "
+                     f"McNemar exact p = {t['p_value']:.4f}")
     return "\n".join(lines)
 
 
@@ -89,6 +94,11 @@ def main(argv=None):
         results.append(run_agent(name == "dreamer", trainer, cfg, a.out, a.window, a.keep_frac))
         with open(os.path.join(a.out, "results.json"), "w") as f:
             json.dump(results, f, indent=2)
+    by = {r["agent"]: r for r in results}
+    if len(by) == 2:
+        with open(os.path.join(a.out, "paired.json"), "w") as f:
+            json.dump(quiz.paired(by["dreamer"]["probes"]["rows"], by["plain"]["probes"]["rows"]),
+                      f, indent=2)
     print("\n" + summary(results))
 
 
