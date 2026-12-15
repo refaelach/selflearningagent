@@ -11,7 +11,7 @@ import re
 
 from sleepcycle import gate, nrem, rem
 
-_FACT = re.compile(r"^\s*([\w ]+?)\s*=\s*(.+?)\s*$", re.M)
+_FACT = re.compile(r"^\s*(?:user:\s*)?([\w ]+?)\s*=\s*(.+?)\s*$", re.M)
 
 
 def facts_in(text):
@@ -45,7 +45,7 @@ class FakeGenerator:
         exact = [c for q, c in self.memory if q == p]
         if exact:
             return exact[-1]
-        m = re.match(r"What is the (.+)\?$", p)          # recall a fact seen in a dream
+        m = re.search(r"(?:^|\n)What is the (.+)\?$", p)          # recall a fact seen in a dream
         if m:
             for _, text in self.memory:
                 hit = re.search(rf"The {re.escape(m.group(1))} is ([^.]+)", text)

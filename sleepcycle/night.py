@@ -88,9 +88,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     report["slept"] = best_adapter != init_adapter
     if report["slept"]:
         final = os.path.join(out_dir, "adapter")
-        if os.path.isdir(best_adapter) and os.path.abspath(best_adapter) != os.path.abspath(final):
+        if os.path.isdir(best_adapter):
             shutil.copytree(best_adapter, final, dirs_exist_ok=True)
-        report["adapter"] = final
+            report["adapter"] = final
+        else:                              # nothing on disk to copy: report what was trained
+            report["adapter"] = best_adapter
         _write_jsonl(os.path.join(out_dir, "kept.jsonl"), best_examples)
     else:
         report["adapter"] = init_adapter

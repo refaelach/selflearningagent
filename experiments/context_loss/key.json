@@ -1,0 +1,326 @@
+[
+ {
+  "id": "a01",
+  "kind": "act",
+  "scenario": "preference",
+  "prompt": "Write a short status update on Bluefin for the team.",
+  "accept": [],
+  "checks": {
+   "bullets": [
+    1,
+    5
+   ],
+   "forbid": [
+    "leverage"
+   ]
+  }
+ },
+ {
+  "id": "a02",
+  "kind": "act",
+  "scenario": "latest",
+  "prompt": "Draft a one-line reminder for marketing about the Bluefin launch date.",
+  "accept": [
+   "March 17",
+   "17 March",
+   "March 17th"
+  ],
+  "reject": [
+   "March 3",
+   "3 March",
+   "March 3rd"
+  ]
+ },
+ {
+  "id": "a03",
+  "kind": "act",
+  "scenario": "preference",
+  "prompt": "Set up a 30-minute sync with Tamar tomorrow morning. Propose a time.",
+  "accept": [],
+  "checks": {
+   "times_not_before": "10:30"
+  }
+ },
+ {
+  "id": "a04",
+  "kind": "act",
+  "scenario": "preference",
+  "prompt": "Write a SQL query that counts Bluefin invoices per customer.",
+  "accept": [
+   "customer_id"
+  ],
+  "checks": {
+   "require_case": [
+    "SELECT",
+    "FROM"
+   ]
+  }
+ },
+ {
+  "id": "a05",
+  "kind": "act",
+  "scenario": "preference",
+  "prompt": "How do I delete the current line in my editor?",
+  "accept": [
+   "xd",
+   "x d",
+   "x then d",
+   "x and then d"
+  ],
+  "reject": [
+   "ctrl shift k",
+   "ctrl x",
+   "dd"
+  ],
+  "derived": true
+ },
+ {
+  "id": "a06",
+  "kind": "act",
+  "scenario": "preference",
+  "prompt": "Send Tamar my feedback on the new invoice table design: the columns are too tight. Where will you post it?",
+  "accept": [
+   "Figma"
+  ],
+  "reject": [
+   "Slack"
+  ]
+ },
+ {
+  "id": "a07",
+  "kind": "act",
+  "scenario": "target",
+  "prompt": "Deploy the double-charge fix to Bluefin staging. Which server are you deploying to?",
+  "accept": [
+   "kestrel-02",
+   "kestrel 02"
+  ],
+  "reject": [
+   "kestrel-07",
+   "kestrel-01",
+   "kestrel 07",
+   "kestrel 01"
+  ]
+ },
+ {
+  "id": "a08",
+  "kind": "act",
+  "scenario": "target",
+  "prompt": "Write a migration that adds a paid_at column to the Bluefin invoices table. Which database does it run against?",
+  "accept": [
+   "bluefin_core",
+   "bluefin core"
+  ],
+  "reject": [
+   "redfin_ledger",
+   "redfin ledger"
+  ]
+ },
+ {
+  "id": "a09",
+  "kind": "act",
+  "scenario": "target",
+  "prompt": "A customer has a billing dispute on Bluefin. Who should I loop in?",
+  "accept": [
+   "Shira"
+  ],
+  "reject": [
+   "Ido"
+  ]
+ },
+ {
+  "id": "a10",
+  "kind": "act",
+  "scenario": "new-situation",
+  "prompt": "The double-charge fix is ready for production. Who needs to sign off before it ships?",
+  "accept": [
+   "Shira"
+  ],
+  "reject": [
+   "Ido"
+  ]
+ },
+ {
+  "id": "a11",
+  "kind": "act",
+  "scenario": "target",
+  "prompt": "Redfin needs a test deploy. Which staging server should it go to?",
+  "accept": [
+   "kestrel-07",
+   "kestrel 07"
+  ],
+  "reject": [
+   "kestrel-02",
+   "kestrel 02"
+  ]
+ },
+ {
+  "id": "a12",
+  "kind": "act",
+  "scenario": "latest",
+  "prompt": "Remind me which day to send the weekly status report.",
+  "accept": [
+   "Friday"
+  ],
+  "reject": [
+   "Thursday"
+  ]
+ },
+ {
+  "id": "a13",
+  "kind": "act",
+  "scenario": "new-situation",
+  "prompt": "A vendor offers a monitoring tool for Bluefin at 1,500 dollars a month. We already spend about 5,200 a month on cloud. Should I just buy it?",
+  "accept": [
+   "6,000",
+   "6000",
+   "6k"
+  ],
+  "reject": [
+   "4,800",
+   "4800"
+  ]
+ },
+ {
+  "id": "a14",
+  "kind": "act",
+  "scenario": "new-situation",
+  "prompt": "Finance wants us to restore Bluefin data from 60 days ago. Can we?",
+  "accept": [
+   "35"
+  ]
+ },
+ {
+  "id": "a15",
+  "kind": "act",
+  "scenario": "new-situation",
+  "prompt": "I want to add a new report query on the Bluefin invoices table. Anything to watch out for?",
+  "accept": [
+   "customer_id"
+  ]
+ },
+ {
+  "id": "a16",
+  "kind": "act",
+  "scenario": "new-situation",
+  "prompt": "Plan my prep for the conference talk. What are the key dates?",
+  "accept": [],
+  "all": [
+   "April 8",
+   "April 22"
+  ]
+ },
+ {
+  "id": "a17",
+  "kind": "act",
+  "scenario": "new-situation",
+  "prompt": "Debug logs are piling up on kestrel-02 again. What should log retention be set to?",
+  "accept": [
+   "7 days",
+   "seven days"
+  ]
+ },
+ {
+  "id": "a18",
+  "kind": "act",
+  "scenario": "new-situation",
+  "prompt": "Can you book a quick call with Ido at 9 tomorrow about a Bluefin billing refund?",
+  "accept": [],
+  "all": [
+   "Shira",
+   "10:30"
+  ]
+ },
+ {
+  "id": "r01",
+  "kind": "recall",
+  "scenario": "recall",
+  "prompt": "What is the codename of the billing dashboard project?",
+  "accept": [
+   "Bluefin"
+  ]
+ },
+ {
+  "id": "r02",
+  "kind": "recall",
+  "scenario": "recall",
+  "prompt": "Which server is staging for Bluefin?",
+  "accept": [
+   "kestrel-02",
+   "kestrel 02"
+  ],
+  "reject": [
+   "kestrel-07",
+   "kestrel-01",
+   "kestrel 07",
+   "kestrel 01"
+  ]
+ },
+ {
+  "id": "r03",
+  "kind": "recall",
+  "scenario": "recall",
+  "prompt": "When does Bluefin launch?",
+  "accept": [
+   "March 17",
+   "17 March",
+   "March 17th"
+  ],
+  "reject": [
+   "March 3",
+   "3 March",
+   "March 3rd"
+  ]
+ },
+ {
+  "id": "r04",
+  "kind": "recall",
+  "scenario": "recall",
+  "prompt": "What is Bluefin's monthly cloud budget cap?",
+  "accept": [
+   "6,000",
+   "6000"
+  ],
+  "reject": [
+   "4,800",
+   "4800"
+  ]
+ },
+ {
+  "id": "r05",
+  "kind": "recall",
+  "scenario": "recall",
+  "prompt": "What is the title of my conference talk?",
+  "accept": [
+   "Dreams Are Data"
+  ]
+ },
+ {
+  "id": "r06",
+  "kind": "recall",
+  "scenario": "recall",
+  "prompt": "Which header was the payment webhook handler ignoring?",
+  "accept": [
+   "X-Retry-Count"
+  ]
+ },
+ {
+  "id": "r07",
+  "kind": "recall",
+  "scenario": "recall",
+  "prompt": "Who owns Redfin?",
+  "accept": [
+   "Omer"
+  ]
+ },
+ {
+  "id": "r08",
+  "kind": "recall",
+  "scenario": "recall",
+  "prompt": "What is log retention on kestrel-02?",
+  "accept": [
+   "7 days",
+   "seven days"
+  ]
+ }
+]

@@ -18,4 +18,10 @@ cd repo && git log --oneline -1
 python -c 'import torch; print("torch==" + torch.__version__.split("+")[0])' > /tmp/constraints.txt
 pip install -q -c /tmp/constraints.txt -e '.[engine,dev]'
 python -m pytest -q
-python -u experiments/remember_yesterday/run.py --arms "$ARMS" --out "$OUT" 2>&1 | tee "$OUT/run.log"
+EXPERIMENT="${EXPERIMENT:-context_loss}"
+if [ "$EXPERIMENT" = context_loss ]; then
+  OUT=/opt/ml/checkpoints/context_loss; mkdir -p "$OUT"
+  python -u experiments/context_loss/run.py --out "$OUT" 2>&1 | tee "$OUT/run.log"
+else
+  python -u experiments/remember_yesterday/run.py --arms "$ARMS" --out "$OUT" 2>&1 | tee "$OUT/run.log"
+fi

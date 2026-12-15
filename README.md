@@ -36,5 +36,14 @@ prompt (upper bound), plain fine-tune on the transcripts (no dreaming), and one 
 
 On a GPU box (one A6000 is enough): `bash scripts/box_run.sh`
 
+## Experiment 2: plain agent vs dreamer agent
+
+Two identical agents, same tasks, same small context window (`experiments/context_loss/`).
+18 turns teach facts and preferences; 16 routine tasks push them out of view. The plain agent
+drops old turns; the dreamer naps on them first (`sleepcycle/agent.py`). Then 26 probes: mostly
+everyday tasks that only go right if the agent still knows what it was told.
+
+`python experiments/context_loss/run.py --out runs/context_loss`
+
 **Not run yet.** The loop is tested here with a fake model (`python -m pytest -q`); the real run
 needs a GPU.

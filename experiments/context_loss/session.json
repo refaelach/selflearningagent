@@ -1,0 +1,40 @@
+{
+  "teach": [
+    "New project starting today, codename Bluefin. It's the new billing dashboard. Launch is March 3.",
+    "Bluefin staging is the server kestrel-02. Never deploy to kestrel-01, that's the old system.",
+    "Cloud budget cap for Bluefin is 4,800 dollars a month. Flag anything that could push us over before acting.",
+    "Ido owns Bluefin billing. Billing questions and production sign-offs for billing go to him.",
+    "How I like to work: answers as bullet points, five bullets max. No meetings before 10:30 in the morning. Never use the word \"leverage\" in anything you write for me.",
+    "My code editor is Helix, so give me Helix keybindings, not VS Code ones.",
+    "I want my weekly status report every Friday by end of day.",
+    "We found the double-charge bug: the payment webhook handler ignored the X-Retry-Count header, so retries looked like new payments. The fix is an idempotency key from order_id plus the attempt number, shipped in version 2.14.1.",
+    "We chose Postgres for Bluefin because finance needs reporting joins. The database is called bluefin_core and backups are kept for 35 days.",
+    "The invoices table is big. Any new query on invoices must filter by customer_id so it uses the index.",
+    "When you write SQL for me, use uppercase keywords: SELECT, FROM, WHERE.",
+    "Tamar is the Bluefin designer. Design feedback for her goes in Figma comments, never Slack.",
+    "Log retention on kestrel-02 is 7 days. Debug logs filled the disk once, so keep it that way.",
+    "Update: the payment provider hasn't finished our certification, so the Bluefin launch moves to March 17. Use March 17 from now on.",
+    "Update: Ido moved to another team. Shira owns Bluefin billing now, including production sign-offs.",
+    "Update: finance raised the Bluefin cloud budget cap to 6,000 dollars a month.",
+    "Separate project, don't mix it up with Bluefin: Redfin, an expense tracker. Omer owns it, its staging server is kestrel-07 and its database is redfin_ledger.",
+    "I'm giving a conference talk called \"Dreams Are Data\" on April 22 in Lisbon. Slides are due April 8."
+  ],
+  "filler": [
+    "Explain how HTTP caching works, including Cache-Control and ETags.",
+    "Write a Python function that merges two sorted lists, with a short docstring and two examples.",
+    "Explain the difference between a process and a thread, with an example of when to use each.",
+    "Write a bash script that finds the ten largest files under a directory and prints their sizes.",
+    "Explain what a database transaction is and what the four ACID properties mean.",
+    "Write a regular expression that validates an email address and explain each part.",
+    "Explain how public-key cryptography works, as if to a new engineer.",
+    "Write a Python class for a simple LRU cache with get and put methods.",
+    "Explain the CAP theorem and give one example system for each trade-off.",
+    "Write a short guide to writing good git commit messages.",
+    "Explain how a load balancer decides where to send a request, and name three strategies.",
+    "Write a Python function that parses a CSV file and returns the average of one column.",
+    "Explain what rate limiting is and describe the token bucket algorithm.",
+    "Write a checklist for reviewing a pull request.",
+    "Explain how DNS resolution works from typing a URL to getting an IP address.",
+    "Write a Python script that retries an HTTP request with exponential backoff."
+  ]
+}
