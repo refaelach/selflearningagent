@@ -174,6 +174,20 @@ def run_arm(name: str, brain, port: int, out: str, compress_at: int) -> dict:
     return res
 
 
+def smoke_nap(brain, out: str) -> dict:
+    """One real nap on the first teaching messages before the arm starts; raises on a crash."""
+    with open(os.path.join(HERE, "session.json"), encoding="utf-8") as f:
+        teach = json.load(f)["teach"][:20]
+    msgs = [m for t in teach for m in ({"role": "user", "content": t},
+                                        {"role": "assistant", "content": "Noted."})]
+    row = brain.nap(msgs)
+    with open(os.path.join(out, "smoke_nap.json"), "w") as f:
+        json.dump(row, f, indent=2)
+    print(f"smoke nap ok: {row}", flush=True)
+    brain.reset()
+    return row
+
+
 def summary(results: list) -> str:
     scen = sorted({k for r in results for k in r["probes"]["by_scenario"]})
     lines = ["agent     exam    " + "  ".join(f"{s:>13}" for s in scen)
@@ -200,7 +214,15 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--compress-at", type=int, default=8000,
                     help="Hermes compresses when the prompt reaches this many tokens")
-    ap.add_argument("--nap-rounds", type=int, default=2, help="ReST-EM rounds per nap (cap)")
+    ap.add_argument("--nap-rounds", type=int, default=None,
+                    help="cap on REM rounds per nap (default: the engine's own)")
+    ap.add_argument("--dreams", type=int, default=None,
+                    help="dreams per REM round (default: the engine's own)")
+    ap.add_argument("--train-steps", type=int, default=None,
+                    help="optimizer steps per LoRA training (default: the engine's own)")
+    ap.add_argument("--baseline", help="results.json of an earlier run: reuse its hermes arm")
+    ap.add_argument("--no-smoke", action="store_true",
+                    help="skip the one-nap check that runs before the dreamer arm")
     ap.add_argument("--arm-home", help=argparse.SUPPRESS)
     ap.add_argument("--arm-out", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -212,13 +234,24 @@ def main(argv=None):
     from sleepcycle.backends import HFTrainer, preflight
     from sleepcycle.config import DEFAULT
     from sleepcycle.server import Brain, serve
-    cfg = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep,
-                                                                 rounds=a.nap_rounds))
+    cfg = DEFAULT
+    sleep = {k: v for k, v in (("rounds", a.nap_rounds), ("dreams_per_round", a.dreams))
+             if v is not None}
+    if sleep:
+        cfg = dataclasses.replace(cfg, sleep=dataclasses.replace(cfg.sleep, **sleep))
+    if a.train_steps is not None:
+        cfg = dataclasses.replace(cfg, train=dataclasses.replace(cfg.train,
+                                                                 train_steps=a.train_steps))
+    print(f"engine: rounds {cfg.sleep.rounds}, dreams {cfg.sleep.dreams_per_round}, "
+          f"keep {cfg.sleep.keep_per_round}, steps {cfg.train.train_steps}, "
+          f"lr {cfg.train.learning_rate}", flush=True)
     preflight(cfg)
     os.makedirs(a.out, exist_ok=True)
     brain = Brain(HFTrainer(cfg), cfg, os.path.join(a.out, "naps"))
     srv = serve(brain, a.port)
     results = []
+    if "dreamer" in agents and not a.no_smoke:
+        smoke_nap(brain, a.out)   # fail fast: a crash here costs minutes, not the whole run
     try:
         for name in agents:
             results.append(run_arm(name, brain, a.port, a.out, a.compress_at))
@@ -226,6 +259,10 @@ def main(argv=None):
                 json.dump(results, f, indent=2)
     finally:
         srv.shutdown()
+    if a.baseline and "hermes" not in agents:
+        with open(a.baseline, encoding="utf-8") as f:
+            base = [r for r in json.load(f) if r.get("agent") == "hermes"]
+        results = base[:1] + results
     by = {r["agent"]: r for r in results}
     if len(by) == 2:
         with open(os.path.join(a.out, "paired.json"), "w") as f:

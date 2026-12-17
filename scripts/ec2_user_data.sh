@@ -2,13 +2,14 @@
 # EC2 user-data (Deep Learning AMI, one GPU): runs experiment 2 (Hermes vs Hermes + dreamer),
 # syncs everything to S3 every 5 minutes, then the instance shuts down (= terminates).
 # Hard cap: shutdown after MAX_MINUTES whatever happens.
-# Placeholders filled at launch: __RUN_ID__, __BUCKET__, __COMMIT__.
-# Code comes from GitHub with a temporary read-only deploy key kept in SSM Parameter Store
-# (/selflearningagent/deploy_key); the box deletes the parameter right after cloning.
+# Placeholders filled at launch: __RUN_ID__, __BUCKET__, __COMMIT__, __RUN_ARGS__, __BASELINE__.
+# Code comes from S3: `git archive __COMMIT__ | xz | base64`, split into code/part* under the
+# run's prefix (no GitHub key on the box). __BASELINE__ (optional) is an S3 key under runs/
+# holding an earlier results.json whose hermes arm is reused (--baseline).
 export HOME=/root
 RUN=__RUN_ID__
 BUCKET=__BUCKET__
-MAX_MINUTES=360
+MAX_MINUTES=480
 HERMES_COMMIT=ae4b49798ccf21ca5bb35906522d5ec76d82c0cf
 OUT=/opt/run
 DEST="s3://$BUCKET/runs/$RUN"
@@ -33,18 +34,15 @@ for a in /opt/pytorch/bin/activate /opt/conda/bin/activate; do
 done
 python -c 'import torch; print(torch.__version__, torch.cuda.is_available())' || finish "no torch"
 
-KEY=/root/.ssh/deploy_key
-mkdir -p /root/.ssh && chmod 700 /root/.ssh
-aws ssm get-parameter --region us-east-1 --name /selflearningagent/deploy_key --with-decryption \
-  --query Parameter.Value --output text > "$KEY" && chmod 600 "$KEY" || finish "no deploy key"
-aws ssm delete-parameter --region us-east-1 --name /selflearningagent/deploy_key || true
-set +x
-GIT_SSH_COMMAND="ssh -i $KEY -o StrictHostKeyChecking=accept-new" \
-  git clone -q git@github.com:refaelach/selflearningagent.git /opt/repo || finish "clone failed"
-set -x
-rm -f "$KEY"
-cd /opt/repo && git checkout -q __COMMIT__ || finish "checkout failed"
-git log --oneline -1
+mkdir -p /opt/code /opt/repo
+aws s3 cp "$DEST/code/" /opt/code/ --recursive --quiet || finish "code download failed"
+cat /opt/code/part* | base64 -d | xz -d | tar -x -C /opt/repo || finish "code unpack failed"
+cd /opt/repo && echo "code: __COMMIT__"
+ARGS="__RUN_ARGS__"
+if [ -n "__BASELINE__" ]; then
+  aws s3 cp "s3://$BUCKET/runs/__BASELINE__" "$OUT/baseline.json" --quiet || finish "baseline download failed"
+  ARGS="$ARGS --baseline $OUT/baseline.json"
+fi
 python -c 'import torch; print("torch==" + torch.__version__.split("+")[0])' > /tmp/constraints.txt
 pip install -q -c /tmp/constraints.txt -e '.[engine,dev]' || finish "pip install failed"
 python -m pytest -q || finish "tests failed"
@@ -59,5 +57,5 @@ HERMES_PYTHON=$(cd /opt/hermes && bash -c 'source ./activate >/dev/null 2>&1; co
 export HERMES_PYTHONPATH HERMES_PYTHON
 
 cd /opt/repo
-python -u experiments/context_loss/run.py --out "$OUT/context_loss" 2>&1 | tee "$OUT/run.log"
+python -u experiments/context_loss/run.py --out "$OUT/context_loss" $ARGS 2>&1 | tee "$OUT/run.log"
 finish "run exited ${PIPESTATUS[0]}"

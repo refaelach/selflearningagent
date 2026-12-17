@@ -7,6 +7,7 @@ from sleepcycle import backends, gate, nrem, quiz, rem
 from sleepcycle.config import DEFAULT, SleepConfig
 from sleepcycle.day import Episode, load_day
 from sleepcycle.night import run_night
+from sleepcycle.experts import ExpertPool
 from sleepcycle.reward import imitation_reward, normalize, select_dreams
 
 from fakes import FakeGenerator, FakeTrainer
@@ -56,6 +57,8 @@ def test_backend_pure_helpers():
     assert backends.mask_prompt([1, 2, 3, 4], 2) == [-100, -100, 3, 4]
     assert backends.batch_plan(32, 4) == (4, 8)
     assert backends.resolve_max_steps(40, 8, 32) == 16          # 8 epochs x ceil(40/32)
+    assert backends.train_steps(DEFAULT.train, 7) == 100        # paper: fixed 100 steps
+    assert DEFAULT.train.learning_rate == 5e-6 and DEFAULT.sleep.expert_scale == 0.002
     padded = backends.pad_rows([{"input_ids": [1], "attention_mask": [1], "labels": [1]},
                                 {"input_ids": [1, 2], "attention_mask": [1, 1],
                                  "labels": [-100, 2]}], pad_id=0)
@@ -63,21 +66,49 @@ def test_backend_pure_helpers():
     assert padded["labels"][0] == [1, -100]
 
 
-def test_dream_seeds_are_never_zero_and_differ_per_batch():
+def test_comprehension_covers_every_line_in_batches():
+    lines = [f"k{i} = v{i}" for i in range(30)]
+    eps = [Episode("e1", "\n".join(lines))]
+    cfg = SleepConfig(comprehend_batch=12)
+    probes = nrem.comprehend(FakeGenerator(), eps, cfg)
+    assert len(probes) == 30 and len(nrem.line_batches(eps[0].text, 12)) == 3
+
+
+def test_dreams_use_bands_and_a_fresh_expert_per_micro_batch():
     gen = FakeGenerator()
-    cfg = SleepConfig(dreams_per_episode=4, micro_batch=3, seed=0)
-    eps = [Episode("e1", "codename = Bluefin"), Episode("e2", "db = Postgres")]
-    dreams = rem.dream(gen, eps, cfg, round_idx=0)
-    assert len(dreams) == 8
-    assert all(s for s in gen.expert_seeds) and len(set(gen.expert_seeds)) == 3
-    assert {d.kind for d in dreams} == {"implications", "rehearsal"}   # no memory -> 2 kinds
+    cfg = SleepConfig(dreams_per_round=12, micro_batch=3, seed=0)
+    eps = [Episode("e1", "codename = Bluefin\nlaunch = March 3"),
+           Episode("e2", "db = Postgres\nbackups = 35 days")]
+    dreams = rem.dream(gen, eps, cfg, round_idx=0, pool=ExpertPool())
+    assert {d.request for d in dreams} == {f"Remind me, what is the {k}?"
+                                           for k in ("codename", "launch", "db", "backups")}
+    # 8 focus (3 micro-batches of 3) + 4 wild (2): a fresh, non-zero expert per micro-batch
+    assert len(gen.expert_seeds) == 5 and all(gen.expert_seeds)
+    assert len(set(gen.expert_seeds)) == 5
+    off = FakeGenerator()
+    rem.dream(off, eps, SleepConfig(expert_mode="off", dreams_per_round=6), 0, pool=ExpertPool())
+    assert off.expert_seeds == []
 
 
-def test_ground_filter_drops_unsupported_dreams():
+def test_expert_pool_mixes_fresh_and_stable_experts():
+    import random
+    pool = ExpertPool(p_random=0.0)
+    assert pool.sample(random.Random(0))[0] == "__random__"        # empty pool: always fresh
+    pool.add("adapter-a")
+    h, seed = pool.sample(random.Random(0))
+    assert h == "adapter-a" and seed == pool.sample(random.Random(1))[1] and seed > 0
+
+
+def test_ground_and_novelty_filters():
     eps = [Episode("e1", "codename = Bluefin")]
-    ds = [rem.Dream("e1", "implications", "The codename is Bluefin"),
-          rem.Dream("e1", "implications", "INVENTED fact")]
-    assert [d.text for d in rem.ground_filter(FakeGenerator(), ds, eps)] == [ds[0].text]
+    ds = [rem.Dream("e1", "Remind me, what is the codename?", "The codename is Bluefin"),
+          rem.Dream("e1", "Say hi", "INVENTED fact")]
+    real = rem.ground_filter(FakeGenerator(), ds, eps)
+    assert [d.response for d in real] == ["The codename is Bluefin"]
+    assert rem.novel_filter(FakeGenerator(), real, set(), 0.7) == real
+    assert rem.novel_filter(FakeGenerator(), real, {normalize(real[0].request)}, 0.7) == []
+    knows = FakeGenerator(memory=[(real[0].request, real[0].response)])
+    assert rem.novel_filter(knows, real, set(), 0.7) == []          # already known: not novel
 
 
 def test_quiz_grading():
@@ -106,8 +137,12 @@ def test_night_improves_recall_and_writes_outputs(tmp_path):
     assert not rep["rounds"][-1]["kept"]            # stops at the first round that doesn't improve
     assert os.path.exists(tmp_path / "out" / "report.json")
     kept = (tmp_path / "out" / "kept.jsonl").read_text().splitlines()
-    assert kept and {json.loads(l)["source"] for l in kept} >= {"nrem"}
-    assert {json.loads(l)["source"] for l in kept} & {"rem:implications", "rem:rehearsal"}
+    assert rep["comprehension_adapter"] and rep["consolidation"]["kept"]
+    assert kept and {json.loads(l)["source"] for l in kept} == {"distill"}
+    comp = [c for c in trainer.calls if c[0].endswith("comprehension0")]
+    assert comp and set(comp[0][2]) == {"nrem"}                   # comprehension: its own adapter
+    rounds = [c for c in trainer.calls if "round" in c[0]]
+    assert rounds and all(src.startswith("rem:") for src in rounds[0][2])  # task: dreams only
 
 
 def test_holdout_probes_are_not_trained_on(tmp_path):
@@ -115,7 +150,7 @@ def test_holdout_probes_are_not_trained_on(tmp_path):
     day = _day(tmp_path)
     run_night(day, str(tmp_path / "out"), trainer, DEFAULT)
     eps = load_day(day)
-    probes = nrem.self_quiz(FakeGenerator(), eps, DEFAULT.sleep.probes_per_episode)
+    probes = nrem.comprehend(FakeGenerator(), eps, DEFAULT.sleep)
     _, hold = nrem.split_probes(probes, DEFAULT.sleep.probe_holdout_frac, DEFAULT.sleep.seed)
     trained = {json.loads(l)["prompt"]
                for l in (tmp_path / "out" / "kept.jsonl").read_text().splitlines()}
@@ -130,18 +165,23 @@ def test_retention_veto_reverts_the_night(tmp_path):
     assert len(rep["rounds"]) == 1
 
 
-def test_second_night_continues_from_first(tmp_path):
+def test_second_night_trains_fresh_on_replay_plus_new(tmp_path):
     trainer = FakeTrainer()
     r1 = run_night(_day(tmp_path), str(tmp_path / "n1"), trainer, DEFAULT)
     replay = [json.loads(l) for l in (tmp_path / "n1" / "kept.jsonl").read_text().splitlines()]
     d2 = tmp_path / "day2"
     d2.mkdir()
-    (d2 / "s.md").write_text("talk city = Lisbon\ntalk date = April 22\n")
-    r1_adapter = trainer.calls[0][0]
-    run_night(str(d2), str(tmp_path / "n2"), trainer, DEFAULT,
-              init_adapter=r1_adapter, replay=replay)
-    last = trainer.calls[-1]
-    assert last[2] == r1_adapter and last[1] > len(replay)
+    (d2 / "s.md").write_text("talk city = Lisbon\ntalk date = April 22\nvenue = Hall B\n"
+                             "host = Dana\n")
+    n = len(trainer.calls)
+    r2 = run_night(str(d2), str(tmp_path / "n2"), trainer, DEFAULT,
+                   init_adapter=r1["adapter"], replay=replay)
+    task = [c for c in trainer.calls[n:] if "round" in c[0] or "consolidated" in c[0]]
+    assert task and all(c[1] > len(replay) for c in task)          # replay + tonight, from scratch
+    assert r2["slept"]
+    gen = trainer.generator_with(r2["adapter"]) if r2["adapter"] in trainer.adapters else None
+    assert gen is None or gen.generate_many(nrem.MEMORY_SYSTEM, ["What is the codename?"])[0] \
+        == "Bluefin"                                               # night 1 not forgotten
 
 
 # ---------- experiment materials (the answer key must be honest) ----------

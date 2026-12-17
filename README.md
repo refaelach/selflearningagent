@@ -51,4 +51,16 @@ Hermes runs from its own install (`setup-hermes.sh`), pinned in `scripts/sagemak
 `HERMES_PYTHON=... HERMES_PYTHONPATH=... python experiments/context_loss/run.py --out runs/context_loss`
 
 Smoke-tested here with real Hermes and a fake model: both copies compress twice, only the
-dreamer naps. **Not run yet** on a real model: that needs a GPU.
+dreamer naps.
+
+**Run 1 (EC2, one 48 GB GPU, 2026-12-17):**
+- Hermes alone: **11/30** (latest 5/7, new-situation 2/8, preference 2/7, target 2/8),
+  general 12/12. Its notes filled up (2,178 of 2,200 characters) and kept stale facts
+  (old launch date, old owner, old budget).
+- Hermes + dreamer: **no valid result.** All 12 naps crashed inside LoRA training, so no adapter
+  was ever made, and the error text was lost. The run was stopped before the dreamer exam.
+  Naps now log full tracebacks.
+
+The engine is being rebuilt to follow the zero-day-proof dreamer and the paper closely. The next
+run uses `--agents dreamer --baseline <run 1 results.json>`: only the dreamer arm, compared to
+Hermes alone from run 1, with one real nap first that stops the run if it crashes.

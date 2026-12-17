@@ -101,3 +101,11 @@ def test_exam_grading_and_summary():
     bad = run.grade_rows(key[:2], ["We should leverage this.", "9:00 works."])
     text = run.summary([r("hermes", bad), r("dreamer", good)])
     assert "only dreamer passed 2, only hermes passed 0" in text
+
+
+def test_smoke_nap_runs_one_nap_then_resets(tmp_path):
+    mod = _runner()
+    brain = Brain(FakeTrainer(), DEFAULT, str(tmp_path / "naps"))
+    row = mod.smoke_nap(brain, str(tmp_path))
+    assert "slept" in row and (tmp_path / "smoke_nap.json").exists()
+    assert brain.state()["naps"] == []   # the arm starts from the base model

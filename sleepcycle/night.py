@@ -1,25 +1,35 @@
-"""One night of sleep: WAKE (load the day) -> NREM (self-quiz) -> REM (dream) -> gate.
+"""One night of sleep, following zero-day-proof `rig/dreaming/loop.py::dream_seq`:
+
+    WAKE -> DEEP SLEEP (comprehension adapter) -> REM rounds (ReST-EM, gated)
+         -> [RE-SLEEP cycles] -> upward distillation (gated) -> report
 
     python -m sleepcycle.night --day path/to/day --out runs/night1 [--memory MEMORY.md]
                                [--init-adapter runs/night0/adapter] [--replay runs/night0/kept.jsonl]
 
-ReST-EM loop: each round dreams on the current best model, trains a candidate adapter on
-everything kept so far (yesterday's replay + tonight's self-quiz + kept dreams), and keeps it
-only if held-out recall improves and retention stays above the floor. `rounds` is a cap; the
-night stops at the first round that doesn't improve.
+Two adapters, as in the original: the comprehension adapter (trained on the session's
+question -> answer pairs) is used ONLY to dream; the task adapter is trained as a FRESH LoRA from
+the base model on everything kept so far (replay from earlier nights + this night's learned
+self-edits), so the task learning is not diluted by comprehension. Each round's candidate is kept
+only if held-out recall improves AND retention vs the base model stays above the floor (this
+repo's oracle-free gate); `rounds` is a cap, and a cycle stops at the first round that doesn't
+improve (plateau).
 
 Outputs in --out: adapter/ (the night's best), kept.jsonl (replay for tomorrow), report.json.
 """
 import argparse
 import json
 import os
+import random
 import shutil
 from dataclasses import asdict
 
 from . import gate, nrem, rem
 from .backends import log
 from .config import DEFAULT, ModelConfig
+from .consolidate import distill_examples
 from .day import load_day
+from .experts import ExpertPool
+from .reward import normalize
 
 
 def _write_jsonl(path, rows):
@@ -35,65 +45,134 @@ def _read_jsonl(path):
         return [json.loads(l) for l in f if l.strip()]
 
 
+def _judge(trainer, adapter, hold_p, reference, best_recall, floor, strict=True):
+    gen = trainer.generator_with(adapter)
+    recall = gate.recall_score(gen, hold_p)
+    retention = gate.retention_score(gen, reference)
+    ok = (gate.accept(recall, best_recall, retention, floor) if strict
+          else recall >= best_recall and retention >= floor)
+    return recall, retention, ok
+
+
 def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
-              prior_memory: str = "", init_adapter=None, replay=None) -> dict:
+              prior_memory: str = "", init_adapter=None, replay=None, expert_pool=None) -> dict:
     s = cfg.sleep
     os.makedirs(out_dir, exist_ok=True)
     episodes = load_day(day_dir)
     if not episodes:
         raise SystemExit(f"no episodes in {day_dir}")
+    notes = {e.id: e.text for e in episodes}
     log(f"WAKE: {len(episodes)} episode(s) from {day_dir}")
 
-    self_gen = trainer.generator_with(init_adapter)       # who the agent is at bedtime
     base_gen = trainer.generator_with(None)
+    self_gen = trainer.generator_with(init_adapter)        # the agent at bedtime
 
-    # NREM: self-quiz with the notes open; hold some probes out as the gate.
-    probes = nrem.self_quiz(self_gen, episodes, s.probes_per_episode, s.gen_max_new_tokens)
+    # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.
+    probes = nrem.comprehend(base_gen, episodes, s)
     train_p, hold_p = nrem.split_probes(probes, s.probe_holdout_frac, s.seed)
-    seeds = nrem.seed_examples(train_p)
-    log(f"NREM: {len(probes)} probes ({len(train_p)} train / {len(hold_p)} held out)")
+    held = {normalize(p.question) for p in hold_p}
+    base_comp = nrem.comprehension_examples(train_p)
+    log(f"DEEP SLEEP: {len(probes)} understandings ({len(train_p)} train / {len(hold_p)} held out)")
+    comp_adapter = None
+    if s.comprehend and base_comp:
+        comp_adapter = trainer.train_lora(base_comp, os.path.join(out_dir, "comprehension0"))
+        log(f"DEEP SLEEP: comprehension adapter {comp_adapter} (used only to dream)")
 
     reference = gate.reference_answers(base_gen)
     best_recall = gate.recall_score(self_gen, hold_p)
     report = {"model_id": cfg.model_id, "day": day_dir, "episodes": [e.id for e in episodes],
-              "probes": len(probes), "holdout": len(hold_p),
-              "recall_before": best_recall, "rounds": [], "config": asdict(cfg)}
+              "probes": len(probes), "holdout": len(hold_p), "recall_before": best_recall,
+              "comprehension_adapter": comp_adapter, "rounds": [], "config": asdict(cfg)}
     log(f"gate before sleep: recall {best_recall:.3f}")
 
     replay = list(replay or [])
-    kept_dreams, best_adapter, best_examples = [], init_adapter, None
-    for r in range(s.rounds):
-        current = trainer.generator_with(best_adapter)    # dream on the best model so far
-        dreams = rem.dream(current, episodes, s, r, prior_memory)
-        grounded = rem.ground_filter(self_gen, dreams, episodes)
-        chosen = rem.select(current, grounded, s.keep_per_episode, s.random_keep, s.seed + r)
-        examples = replay + seeds + [d.example() for d in kept_dreams + chosen]
-        cand = trainer.train_lora(examples, os.path.join(out_dir, f"round{r}"), init_adapter)
-        cgen = trainer.generator_with(cand)
-        recall = gate.recall_score(cgen, hold_p)
-        retention = gate.retention_score(cgen, reference)
-        ok = gate.accept(recall, best_recall, retention, s.retention_floor)
-        report["rounds"].append({"round": r, "dreams": len(dreams), "grounded": len(grounded),
-                                 "selected": len(chosen), "examples": len(examples),
-                                 "recall": recall, "retention": retention, "kept": ok})
-        log(f"REM round {r}: {len(dreams)} dreams, {len(grounded)} grounded, {len(chosen)} kept;"
-            f" recall {recall:.3f} (best {best_recall:.3f}), retention {retention:.3f} -> "
-            + ("KEEP" if ok else "REVERT, stop"))
-        if not ok:
-            break
-        best_recall, best_adapter, best_examples = recall, cand, examples
-        kept_dreams += chosen
+    known = {normalize(e.get("prompt", "")) for e in replay} | held
+    pool = expert_pool if expert_pool is not None else ExpertPool(p_random=s.expert_p_random)
+    sel_rng = random.Random(42)
+    best_adapter, learned = init_adapter, []
+    replay_comp, cycle_landed = [], []
+    max_rounds, cycles = max(1, s.rounds), max(1, s.sleep_cycles)
+    cycle = r_in = 0
+    while cycle < cycles:
+        rnd = cycle * max_rounds + r_in
+        if r_in == 0 and cycle > 0:                       # RE-SLEEP on the cycle's findings
+            new = [x for x in nrem.findings_to_replay(cycle_landed) if x not in replay_comp]
+            replay_comp += new
+            cycle_landed = []
+            log(f"RE-SLEEP cycle {cycle + 1}/{cycles}: +{len(new)} finding(s), "
+                f"{len(replay_comp)} total")
+            if base_comp:
+                try:
+                    comp_adapter = trainer.train_lora(
+                        base_comp + replay_comp, os.path.join(out_dir, f"comprehension{cycle}"))
+                except Exception as e:
+                    log(f"re-sleep consolidation skipped ({type(e).__name__}: {e})")
+
+        current = trainer.generator_with(best_adapter)    # task model: writes self-edits
+        dream_gen = trainer.generator_with(comp_adapter if comp_adapter else best_adapter)
+        dreams = [d for d in rem.dream(dream_gen, episodes, s, rnd, pool, prior_memory)
+                  if normalize(d.request) not in held]     # never train on a gate question
+        edits = rem.write_responses(current, dreams, episodes, s)
+        real = rem.ground_filter(base_gen, edits, episodes, s.micro_batch)
+        novel = rem.novel_filter(current, real, known, s.novelty_threshold, s.micro_batch)
+        chosen = rem.select(current, novel, s.keep_per_round, s.random_keep, sel_rng)
+
+        row = {"round": rnd, "cycle": cycle, "dreams": len(dreams), "real": len(real),
+               "novel": len(novel), "selected": len(chosen), "examples": 0,
+               "recall": None, "retention": None, "kept": False}
+        cand = None
+        if chosen:
+            examples = replay + [d.example() for d in learned + chosen]
+            row["examples"] = len(examples)
+            cand = trainer.train_lora(examples, os.path.join(out_dir, f"round{rnd}"))
+        if cand is not None:
+            row["recall"], row["retention"], row["kept"] = _judge(
+                trainer, cand, hold_p, reference, best_recall, s.retention_floor)
+        report["rounds"].append(row)
+        log(f"REM round {rnd}: {len(dreams)} dreams, {len(real)} real, {len(novel)} novel, "
+            f"{len(chosen)} selected; recall {row['recall']} (best {best_recall:.3f}), "
+            f"retention {row['retention']} -> " + ("KEEP" if row["kept"] else "REVERT, plateau"))
+        cycle_landed += novel
+        if row["kept"]:
+            best_recall, best_adapter = row["recall"], cand
+            learned += chosen
+            known |= {normalize(d.request) for d in chosen}
+        if row["kept"] and r_in + 1 < max_rounds:
+            r_in += 1
+        else:
+            r_in, cycle = 0, cycle + 1
+
+    final_examples = replay + [d.example() for d in learned]
+    # Upward distillation (orig consolidate_fn): the dreamed model with the notes open teaches
+    # a fresh student without them; kept only if it holds recall and retention.
+    if s.consolidate and best_adapter != init_adapter:
+        items = ([(p.episode_id, p.question) for p in train_p]
+                 + [(d.episode_id, d.request) for d in learned])
+        distilled = distill_examples(trainer.generator_with(best_adapter), items, notes,
+                                     s.micro_batch, s.response_max_new_tokens)
+        cons_examples = replay + distilled
+        cons = trainer.train_lora(cons_examples, os.path.join(out_dir, "consolidated"))
+        entry = {"examples": len(cons_examples), "recall": None, "retention": None, "kept": False}
+        if cons is not None:
+            entry["recall"], entry["retention"], entry["kept"] = _judge(
+                trainer, cons, hold_p, reference, best_recall, s.retention_floor, strict=False)
+        if entry["kept"]:
+            best_recall, best_adapter, final_examples = entry["recall"], cons, cons_examples
+            pool.add(cons)                                 # a learned expert for later dreams
+        report["consolidation"] = entry
+        log(f"UPWARD DISTILLATION: {len(distilled)} distilled; recall {entry['recall']}, "
+            f"retention {entry['retention']} -> " + ("KEEP" if entry["kept"] else "skip"))
 
     report["recall_after"] = best_recall
     report["slept"] = best_adapter != init_adapter
     if report["slept"]:
         final = os.path.join(out_dir, "adapter")
-        if os.path.isdir(best_adapter):
+        if os.path.isdir(str(best_adapter)):
             shutil.copytree(best_adapter, final, dirs_exist_ok=True)
             report["adapter"] = final
         else:                              # nothing on disk to copy: report what was trained
             report["adapter"] = best_adapter
-        _write_jsonl(os.path.join(out_dir, "kept.jsonl"), best_examples)
+        _write_jsonl(os.path.join(out_dir, "kept.jsonl"), final_examples)
     else:
         report["adapter"] = init_adapter
         _write_jsonl(os.path.join(out_dir, "kept.jsonl"), replay)
@@ -108,7 +187,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--day", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--memory", help="long-term memory file (e.g. MEMORY.md) for connection dreams")
+    ap.add_argument("--memory", help="long-term memory file (e.g. MEMORY.md) for dreams")
     ap.add_argument("--init-adapter")
     ap.add_argument("--replay", help="kept.jsonl from the previous night")
     a = ap.parse_args(argv)

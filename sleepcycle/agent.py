@@ -85,27 +85,43 @@ class SessionAgent:
 
 @dataclass
 class Sleeper:
-    """Holds the dreamer's adapter and replay buffer; one nap = one run_night on some text."""
+    """Holds the dreamer's adapter, replay buffer and expert pool across naps; one nap = one
+    run_night on some text. A failed nap is recorded (with its error) and changes nothing."""
     trainer: object
     cfg: object
     work_dir: str
     adapter: Optional[str] = None
     replay: list = field(default_factory=list)
     naps: list = field(default_factory=list)
+    pool: Optional[object] = None
 
     def nap(self, text: str, n_turns: int = 0) -> dict:
-        i = len(self.naps)
-        day = os.path.join(self.work_dir, f"nap{i}", "episode")
+        i = len(self.naps)                    # every attempt gets its own folder and row
+        if self.pool is None:
+            from .experts import ExpertPool
+            self.pool = ExpertPool(p_random=self.cfg.sleep.expert_p_random)
+        night = os.path.join(self.work_dir, f"nap{i}")
+        day = os.path.join(night, "episode")
         os.makedirs(day, exist_ok=True)
         with open(os.path.join(day, f"turns-{i}.md"), "w", encoding="utf-8") as f:
             f.write(text)
-        rep = run_night(day, os.path.join(self.work_dir, f"nap{i}"), self.trainer, self.cfg,
-                        init_adapter=self.adapter, replay=self.replay)
+        row = {"nap": i, "turns": n_turns, "chars": len(text), "slept": False,
+               "recall_before": None, "recall_after": None}
+        try:
+            rep = run_night(day, night, self.trainer, self.cfg, init_adapter=self.adapter,
+                            replay=self.replay, expert_pool=self.pool)
+        except Exception as e:                # never leave the agent half-updated
+            import traceback
+            traceback.print_exc()
+            row["error"] = f"{type(e).__name__}: {e}"
+            row["traceback"] = traceback.format_exc()[-2000:]
+            self.naps.append(row)
+            return row
         if rep["slept"]:
             self.adapter = rep["adapter"]
-            with open(os.path.join(self.work_dir, f"nap{i}", "kept.jsonl"), encoding="utf-8") as f:
+            with open(os.path.join(night, "kept.jsonl"), encoding="utf-8") as f:
                 self.replay = [json.loads(l) for l in f if l.strip()]
-        row = {"nap": i, "turns": n_turns, "chars": len(text), "slept": rep["slept"],
-               "recall_before": rep["recall_before"], "recall_after": rep["recall_after"]}
+        row.update(slept=rep["slept"], recall_before=rep["recall_before"],
+                   recall_after=rep["recall_after"])
         self.naps.append(row)
         return row

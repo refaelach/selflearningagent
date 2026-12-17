@@ -1,29 +1,43 @@
-"""NREM / deep sleep: knowledge seeding (the paper's upward distillation, §3.3).
+"""DEEP SLEEP (NREM): comprehension, the paper's knowledge seeding. Follows zero-day-proof
+`rig/dreaming/comprehend.py`.
 
-Teacher = the model WITH the day's episode in its context. It writes probe questions about the
-episode and answers them from the notes (a self-quiz: no labels, no outside answer key).
-Student = the same model WITHOUT the notes. It is trained to give the teacher's answers, so
-what the model knew with its notes open is written into the adapter.
+Before dreaming, the BASE model reads the session (it is in its context) and writes grounded
+question -> answer pairs about it, walking the session `comprehend_batch` lines at a time so
+every part is covered (the original walks every endpoint in batches of 12, at temperature 0.4).
+These pairs train a SEPARATE comprehension adapter, used only to generate dreams: REM then
+dreams from a model that already knows the session.
 
-A share of the probes is held out and never trained on: that is the in-loop gate (gate.py).
+A share of the pairs is held out and never trained on: that is the in-loop gate (gate.py).
+`findings_to_replay` turns a cycle's confirmed dreams into comprehension replay for the
+re-sleep (orig findings_to_replay).
 """
 import random
 import re
 from dataclasses import dataclass
 
+from .reward import normalize
+
+# What the student is asked later, without the notes.
 MEMORY_SYSTEM = ("You are a personal AI agent. Answer from what you remember about your user "
                  "and your shared work. Be short and specific.")
 
+# The model with the notes open (comprehension, self-edits, grounding).
 TEACHER_SYSTEM = "You read your own session notes carefully and quote details exactly."
 
-PROBE_PROMPT = """Here are your notes from one of today's sessions:
+PROBE_PROMPT = """Here are your notes from one of your sessions:
 <notes>
 {notes}
 </notes>
 
-Write {n} short questions someone could ask you LATER, without these notes in front of you,
-about specific details in them: names, decisions, preferences, numbers, dates, reasons.
-Answer each from the notes only. Use exactly this format, nothing else:
+Focus on these lines of the notes:
+<focus>
+{focus}
+</focus>
+
+For every specific detail in the focus lines (names, decisions, preferences, numbers, dates,
+places, reasons, changes to earlier details), write a short question someone could ask you LATER,
+without these notes in front of you, and answer it from the notes only. If a detail was changed
+later in the notes, answer with the latest value. Use exactly this format, nothing else:
 Q: <question>
 A: <answer>"""
 
@@ -35,6 +49,10 @@ class Probe:
     episode_id: str
     question: str
     answer: str
+
+    def example(self) -> dict:
+        return {"system": MEMORY_SYSTEM, "prompt": self.question, "completion": self.answer,
+                "source": "nrem"}
 
 
 def parse_qa(text: str) -> list:
@@ -48,12 +66,34 @@ def parse_qa(text: str) -> list:
     return out
 
 
-def self_quiz(teacher, episodes: list, n: int, max_new_tokens: int = 512) -> list:
-    prompts = [PROBE_PROMPT.format(notes=e.text, n=n) for e in episodes]
-    outs = teacher.generate_many(TEACHER_SYSTEM, prompts, max_new_tokens=max_new_tokens)
-    probes = []
-    for ep, text in zip(episodes, outs):
-        probes += [Probe(ep.id, q, a) for q, a in parse_qa(text)[:n]]
+def line_batches(text: str, size: int) -> list:
+    lines = [l for l in (text or "").splitlines() if l.strip()]
+    size = max(1, size)
+    return [lines[i:i + size] for i in range(0, len(lines), size)]
+
+
+def generate_batched(gen, system, prompts, micro, **kw) -> list:
+    """generate_many in micro-batches, so a long session never becomes one giant batch."""
+    out = []
+    for i in range(0, len(prompts), max(1, micro)):
+        out += gen.generate_many(system, prompts[i:i + micro], **kw)
+    return out
+
+
+def comprehend(gen, episodes: list, cfg) -> list:
+    """Probes covering every line of every episode (one call per batch of lines)."""
+    jobs = [(ep, PROBE_PROMPT.format(notes=ep.text, focus="\n".join(batch)))
+            for ep in episodes for batch in line_batches(ep.text, cfg.comprehend_batch)]
+    outs = generate_batched(gen, TEACHER_SYSTEM, [p for _, p in jobs], cfg.micro_batch,
+                            max_new_tokens=cfg.max_new_tokens,
+                            temperature=cfg.comprehend_temperature)
+    probes, seen = [], set()
+    for (ep, _), text in zip(jobs, outs):
+        for q, a in parse_qa(text):
+            key = (ep.id, normalize(q))
+            if key not in seen:
+                seen.add(key)
+                probes.append(Probe(ep.id, q, a))
     return probes
 
 
@@ -73,6 +113,18 @@ def split_probes(probes: list, holdout_frac: float, seed: int = 0) -> tuple:
     return train, hold
 
 
-def seed_examples(probes: list) -> list:
-    return [{"system": MEMORY_SYSTEM, "prompt": p.question, "completion": p.answer,
-             "source": "nrem"} for p in probes]
+def comprehension_examples(probes: list) -> list:
+    return [dict(p.example(), source="nrem") for p in probes]
+
+
+def findings_to_replay(dreams: list) -> list:
+    """A cycle's confirmed (grounded + novel) dreams -> comprehension replay for the re-sleep,
+    de-duplicated by request (orig findings_to_replay)."""
+    out, seen = [], set()
+    for d in dreams:
+        k = normalize(d.request)
+        if k and k not in seen:
+            seen.add(k)
+            out.append({"system": MEMORY_SYSTEM, "prompt": d.request, "completion": d.response,
+                        "source": "replay"})
+    return out

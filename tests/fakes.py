@@ -1,15 +1,16 @@
 """A tiny stand-in for the GPU backend, so the sleep loop's logic is tested without torch.
 
-FakeGenerator follows the prompt shapes in nrem/rem/gate:
-- self-quiz prompts: turns each 'key = value' line in the notes into a Q/A pair;
-- dream prompts: restates the notes' facts;
-- grounding prompts: YES unless the dream contains 'INVENTED';
+FakeGenerator follows the prompt shapes in nrem/rem/gate/consolidate:
+- comprehension prompts: turns each 'key = value' line in the focus lines into a Q/A pair;
+- dream prompts: asks about the 'key = value' fact in the seeded line;
+- reply prompts (notes + request): answers from the notes;
+- grounding prompts: YES unless the text contains 'INVENTED';
 - plain questions: answers from what its adapter was trained on, else "I don't know";
 - retention prompts: a fixed answer, changed if the adapter is marked as damaging.
 """
 import re
 
-from sleepcycle import gate, nrem, rem
+from sleepcycle import gate
 
 _FACT = re.compile(r"^\s*(?:user:\s*)?([\w ]+?)\s*=\s*(.+?)\s*$", re.M)
 
@@ -33,13 +34,25 @@ class FakeGenerator:
 
     def _one(self, system, p):
         if p.startswith("Here are your notes"):
-            notes = p.split("<notes>")[1].split("</notes>")[0]
-            return "\n".join(f"Q: What is the {k}?\nA: {v}" for k, v in facts_in(notes))
+            focus = p.split("<focus>")[1].split("</focus>")[0]
+            return "\n".join(f"Q: What is the {k}?\nA: {v}" for k, v in facts_in(focus))
         if "Answer YES or NO" in p:
             return "NO" if "INVENTED" in p.split("<text>")[1] else "YES"
-        if "<notes>" in p:
-            notes = p.split("<notes>")[1].split("</notes>")[0]
-            return ". ".join(f"The {k} is {v}" for k, v in facts_in(notes)) + self.dream_suffix
+        if "Imagine your user sends you" in p:
+            line = p.split("about this line of the notes:\n")[1].split("\n")[0]
+            facts = facts_in(line)
+            return (f"REQUEST: Remind me, what is the {facts[0][0]}?" if facts
+                    else "REQUEST: How is it going?")
+        if "Your user says:" in p:
+            notes = dict(facts_in(p.split("<notes>")[1].split("</notes>")[0]))
+            req = p.split("Your user says:\n")[1].split("\n")[0]
+            m = re.match(r"^What is the (.+)\?$", req)
+            if m and m.group(1) in notes:
+                return notes[m.group(1)]
+            m = re.search(r"what is the (.+)\?", req, re.I)
+            if m and m.group(1) in notes:
+                return f"The {m.group(1)} is {notes[m.group(1)]}" + self.dream_suffix
+            return "INVENTED small talk"
         if system == gate.RETENTION_SYSTEM:
             return "garbled" if self.damaged else f"a sound answer to: {p}"
         exact = [c for q, c in self.memory if q == p]
@@ -70,10 +83,12 @@ class FakeTrainer:
         self.calls = []
         self.damage_from_round = damage_from_round
 
-    def train_lora(self, examples, out_dir, init_adapter=None):
-        self.calls.append((out_dir, len(examples), init_adapter))
-        memory = list(self.adapters.get(init_adapter, ([], False))[0])
-        memory += [(e["prompt"], e["completion"]) for e in examples]
+    def train_lora(self, examples, out_dir):
+        """A fresh adapter that knows exactly `examples` (like the real one: no continuation)."""
+        if not examples:
+            return None
+        self.calls.append((out_dir, len(examples), [e.get("source") for e in examples]))
+        memory = [(e["prompt"], e["completion"]) for e in examples]
         rnd = len(self.calls) - 1
         damaged = self.damage_from_round is not None and rnd >= self.damage_from_round
         self.adapters[out_dir] = (memory, damaged)

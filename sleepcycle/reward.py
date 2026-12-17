@@ -45,8 +45,9 @@ def imitation_reward(student: str, teacher: str, semantic_fn=None, gamma: float 
     return (1 - gamma) * lev + gamma * float(semantic_fn(student, teacher))
 
 
-def select_dreams(dreams: list, scores: list, k: int, b: int, seed: int = 0) -> list:
-    """Top-(k-b) by score, plus b drawn at random from the rest. Order: chosen top first."""
+def select_dreams(dreams: list, scores: list, k: int, b: int, seed: int = 0, rng=None) -> list:
+    """Top-(k-b) by score, plus b drawn at random from the rest. Order: chosen top first.
+    Pass `rng` to share one random stream across rounds (orig: one Random(42) per night)."""
     if k <= 0 or not dreams:
         return []
     if len(dreams) <= k:
@@ -55,6 +56,6 @@ def select_dreams(dreams: list, scores: list, k: int, b: int, seed: int = 0) -> 
     order = sorted(range(len(dreams)), key=lambda i: scores[i], reverse=True)
     top = order[: k - b]
     rest = order[k - b:]
-    rnd = random.Random(seed)
+    rnd = rng or random.Random(seed)
     extra = rnd.sample(rest, min(b, len(rest)))
     return [dreams[i] for i in top + extra]

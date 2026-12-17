@@ -1,14 +1,16 @@
 """GPU-box backends: generation, loss scoring and LoRA training (Hugging Face + PEFT).
 
-Ported from zero-day-proof `rig/model/backends.py` (same single-residency loader, random
-low-rank expert, batched generation, dynamic padding). Changes for this project:
+Ported from zero-day-proof `rig/model/backends.py`: the same single-residency loader, random
+low-rank expert, batched generation, dynamic padding, and the same training: a FRESH LoRA from
+the base model on every call, loss on the full sequence, fixed steps (paper Table 5). Additions
+for this project:
 
 - `preflight()` checks the model's architecture before anything runs on the GPU.
-- Training masks the prompt: loss is on the completion only, so the student learns the answer,
-  not to repeat the question.
-- `loss_many()` scores examples under the current model: the importance signal for dream
-  selection (a cheap stand-in for the paper's per-dream gradient).
-- `train_lora(..., init_adapter=...)` continues from a previous night's adapter.
+- `loss_many()` scores examples under the current model (completion-only loss): the importance
+  signal for dream selection, a cheap stand-in for the paper's per-dream gradient.
+- Models load from local files first (offline, as the original) and download only if the cache
+  is empty; `train_lora` logs every step between the load and the first optimizer step, and
+  returns None on zero examples instead of crashing.
 
 torch / transformers / peft are imported inside functions, so the rest of the package (and the
 test suite) runs without them.
@@ -84,9 +86,18 @@ def _free_live():
             pass
 
 
+def _pretrained(cls, model_id, **kw):
+    """Load from the local cache only (offline, as the original); download only on a cache miss."""
+    try:
+        return cls.from_pretrained(model_id, local_files_only=True, **kw)
+    except (OSError, ValueError) as e:
+        log(f"{model_id} not in the local cache ({type(e).__name__}); downloading")
+        return cls.from_pretrained(model_id, **kw)
+
+
 def _tokenizer(model_id):
     from transformers import AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(model_id)
+    tok = _pretrained(AutoTokenizer, model_id)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     return tok
@@ -102,8 +113,8 @@ def _load(model_id, adapter_path=None):
     t0 = time.time()
     log(f"loading {model_id}" + (f" + {os.path.basename(adapter_path)}" if adapter_path else ""))
     tok = _tokenizer(model_id)
-    model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.bfloat16,
-                                                 device_map="auto")
+    model = _pretrained(AutoModelForCausalLM, model_id, torch_dtype=torch.bfloat16,
+                        device_map="auto")
     if adapter_path:
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, adapter_path)
@@ -243,39 +254,58 @@ def encode_example(tok, ex: dict, max_len: int) -> dict:
             "labels": mask_prompt(ids, len(p_ids)), "length": len(ids)}
 
 
+def encode_full(tok, ex: dict, max_len: int) -> dict:
+    """Training row with loss on the full sequence (orig): labels = input_ids."""
+    text = tok.apply_chat_template(chat(ex["system"], ex["prompt"], ex["completion"]),
+                                   tokenize=False)
+    ids = tok(text, add_special_tokens=False, truncation=True, max_length=max_len)["input_ids"]
+    return {"input_ids": ids, "attention_mask": [1] * len(ids), "labels": list(ids),
+            "length": len(ids)}
+
+
+def train_steps(t, n_examples: int) -> int:
+    """Fixed t.train_steps (orig default), or a size-adaptive count when t.train_epochs > 0."""
+    if t.train_epochs and n_examples > 0:
+        return resolve_max_steps(n_examples, t.train_epochs, t.effective_batch_size)
+    return t.train_steps
+
+
 # ---------- trainer ----------
 
 @dataclass
 class HFTrainer:
     cfg: ModelConfig = DEFAULT
 
-    def train_lora(self, examples: list, out_dir: str,
-                   init_adapter: Optional[str] = None) -> str:
-        """LoRA SFT on {"system","prompt","completion"} examples. Returns the adapter path."""
+    def train_lora(self, examples: list, out_dir: str) -> Optional[str]:
+        """A FRESH LoRA from the base model on {"system","prompt","completion"} examples (orig:
+        never continues an old adapter; the caller passes everything kept so far). Returns the
+        adapter path, or None when there is nothing to train on."""
+        if not examples:
+            log("LoRA: 0 examples, nothing to train")
+            return None
         _free_live()
         import torch
+        log("LoRA: importing training libraries")
         from datasets import Dataset
-        from peft import LoraConfig, PeftModel, get_peft_model
+        from peft import LoraConfig, get_peft_model
         from transformers import (AutoModelForCausalLM, Trainer, TrainerCallback,
                                   TrainingArguments)
         t = self.cfg.train
         tok = _tokenizer(self.cfg.model_id)
-        model = AutoModelForCausalLM.from_pretrained(self.cfg.model_id,
-                                                     torch_dtype=torch.bfloat16,
-                                                     device_map="auto")
-        if init_adapter:
-            model = PeftModel.from_pretrained(model, init_adapter, is_trainable=True)
-        else:
-            model = get_peft_model(model, LoraConfig(
-                r=t.lora_rank, lora_alpha=t.lora_alpha, target_modules=list(t.lora_targets),
-                lora_dropout=0.0, bias="none", task_type="CAUSAL_LM"))
+        log("LoRA: loading base model")
+        model = _pretrained(AutoModelForCausalLM, self.cfg.model_id,
+                            torch_dtype=torch.bfloat16, device_map="auto")
+        log("LoRA: wrapping with a fresh adapter")
+        model = get_peft_model(model, LoraConfig(
+            r=t.lora_rank, lora_alpha=t.lora_alpha, target_modules=list(t.lora_targets),
+            lora_dropout=0.0, bias="none", task_type="CAUSAL_LM"))
         model.config.use_cache = False
         model.enable_input_require_grads()
-
-        rows = [encode_example(tok, ex, t.max_seq_len) for ex in examples]
+        log("LoRA: tokenizing")
+        rows = [encode_full(tok, ex, t.max_seq_len) for ex in examples]
         ds = Dataset.from_list(rows)
         micro, accum = batch_plan(t.effective_batch_size, t.train_micro_batch)
-        steps = resolve_max_steps(len(rows), t.train_epochs, t.effective_batch_size)
+        steps = train_steps(t, len(rows))
         import inspect
         kw = dict(output_dir=out_dir, per_device_train_batch_size=micro,
                   gradient_accumulation_steps=accum, learning_rate=t.learning_rate,
@@ -285,10 +315,11 @@ class HFTrainer:
                                                  if t.grad_checkpoint else None))
         ok = set(inspect.signature(TrainingArguments.__init__).parameters)
         for k, v in dict(group_by_length=True, length_column_name="length",
-                         remove_unused_columns=False, dataloader_num_workers=0).items():
+                         remove_unused_columns=False, dataloader_num_workers=0,
+                         tf32=torch.cuda.is_available()).items():
             if k in ok:
                 kw[k] = v
-        pad_id = tok.pad_token_id
+        pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
 
         def collate(batch):
             return {k: torch.tensor(v) for k, v in pad_rows(batch, pad_id).items()}
@@ -298,16 +329,19 @@ class HFTrainer:
                 h = state.log_history[-1] if state.log_history else {}
                 log(f"  step {state.global_step}/{state.max_steps} loss={h.get('loss', '?')}")
 
-        log(f"LoRA: {len(rows)} examples, {steps} steps, lr {t.learning_rate}"
-            + (f", continuing {os.path.basename(init_adapter)}" if init_adapter else ""))
+        log(f"LoRA: {len(rows)} examples, {steps} steps, lr {t.learning_rate}, "
+            f"batch {micro}x{accum}")
+        t0 = time.time()
         Trainer(model=model, args=TrainingArguments(**kw), train_dataset=ds,
                 data_collator=collate, callbacks=[Beat()]).train()
         os.makedirs(out_dir, exist_ok=True)
         model.save_pretrained(out_dir)
+        log(f"LoRA: done ({time.time() - t0:.0f}s) -> {out_dir}")
         del model
         import gc
         gc.collect()
-        torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         return out_dir
 
     def generator_with(self, adapter: Optional[str]) -> HFGenerator:
