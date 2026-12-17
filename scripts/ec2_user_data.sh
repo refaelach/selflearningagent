@@ -2,7 +2,9 @@
 # EC2 user-data (Deep Learning AMI, one GPU): runs experiment 2 (Hermes vs Hermes + dreamer),
 # syncs everything to S3 every 5 minutes, then the instance shuts down (= terminates).
 # Hard cap: shutdown after MAX_MINUTES whatever happens.
-# Placeholders filled at launch: __RUN_ID__, __BUCKET__.
+# Placeholders filled at launch: __RUN_ID__, __BUCKET__, __COMMIT__.
+# Code comes from GitHub with a temporary read-only deploy key kept in SSM Parameter Store
+# (/selflearningagent/deploy_key); the box deletes the parameter right after cloning.
 export HOME=/root
 RUN=__RUN_ID__
 BUCKET=__BUCKET__
@@ -31,9 +33,18 @@ for a in /opt/pytorch/bin/activate /opt/conda/bin/activate; do
 done
 python -c 'import torch; print(torch.__version__, torch.cuda.is_available())' || finish "no torch"
 
-mkdir -p /opt/repo && cd /opt/repo || finish "no repo dir"
-aws s3 cp "s3://$BUCKET/code/$RUN.tar.gz" /opt/code.tgz && tar xzf /opt/code.tgz -C /opt/repo \
-  || finish "code download failed"
+KEY=/root/.ssh/deploy_key
+mkdir -p /root/.ssh && chmod 700 /root/.ssh
+aws ssm get-parameter --region us-east-1 --name /selflearningagent/deploy_key --with-decryption \
+  --query Parameter.Value --output text > "$KEY" && chmod 600 "$KEY" || finish "no deploy key"
+aws ssm delete-parameter --region us-east-1 --name /selflearningagent/deploy_key || true
+set +x
+GIT_SSH_COMMAND="ssh -i $KEY -o StrictHostKeyChecking=accept-new" \
+  git clone -q git@github.com:refaelach/selflearningagent.git /opt/repo || finish "clone failed"
+set -x
+rm -f "$KEY"
+cd /opt/repo && git checkout -q __COMMIT__ || finish "checkout failed"
+git log --oneline -1
 python -c 'import torch; print("torch==" + torch.__version__.split("+")[0])' > /tmp/constraints.txt
 pip install -q -c /tmp/constraints.txt -e '.[engine,dev]' || finish "pip install failed"
 python -m pytest -q || finish "tests failed"
