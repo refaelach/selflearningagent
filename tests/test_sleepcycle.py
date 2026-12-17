@@ -206,3 +206,19 @@ def test_experiment_rejects_unknown_arms():
     spec.loader.exec_module(mod)
     with pytest.raises(SystemExit):
         mod.main(["--arms", "sleepless,dreamy"])
+
+
+def test_pretrained_downloads_when_the_local_cache_is_partial():
+    from sleepcycle.backends import _pretrained
+    calls = []
+
+    class Tok:
+        @staticmethod
+        def from_pretrained(model_id, local_files_only=False, **kw):
+            calls.append(local_files_only)
+            if local_files_only:   # what a config-only cache does to the tokenizer
+                raise AttributeError("'NoneType' object has no attribute 'endswith'")
+            return "tok"
+
+    assert _pretrained(Tok, "m") == "tok"
+    assert calls == [True, False]

@@ -87,10 +87,13 @@ def _free_live():
 
 
 def _pretrained(cls, model_id, **kw):
-    """Load from the local cache only (offline, as the original); download only on a cache miss."""
+    """Load from the local cache only (offline, as the original); download only on a cache miss.
+
+    A partial cache (e.g. only config.json, fetched by preflight) does not raise OSError: the
+    tokenizer then fails inside transformers with AttributeError. Any local failure downloads."""
     try:
         return cls.from_pretrained(model_id, local_files_only=True, **kw)
-    except (OSError, ValueError) as e:
+    except Exception as e:
         log(f"{model_id} not in the local cache ({type(e).__name__}); downloading")
         return cls.from_pretrained(model_id, **kw)
 

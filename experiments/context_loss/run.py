@@ -183,6 +183,8 @@ def smoke_nap(brain, out: str) -> dict:
     row = brain.nap(msgs)
     with open(os.path.join(out, "smoke_nap.json"), "w") as f:
         json.dump(row, f, indent=2)
+    if row.get("error"):
+        raise SystemExit(f"smoke nap crashed: {row['error']}")
     print(f"smoke nap ok: {row}", flush=True)
     brain.reset()
     return row

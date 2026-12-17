@@ -109,3 +109,19 @@ def test_smoke_nap_runs_one_nap_then_resets(tmp_path):
     row = mod.smoke_nap(brain, str(tmp_path))
     assert "slept" in row and (tmp_path / "smoke_nap.json").exists()
     assert brain.state()["naps"] == []   # the arm starts from the base model
+
+
+def test_smoke_nap_aborts_when_the_nap_crashed(tmp_path):
+    mod = _runner()
+
+    class Crashing:
+        def nap(self, msgs):
+            return {"nap": 0, "slept": False, "error": "AttributeError: boom"}
+
+        def reset(self):
+            raise AssertionError("must not reset after a crash")
+
+    import pytest
+    with pytest.raises(SystemExit, match="smoke nap crashed"):
+        mod.smoke_nap(Crashing(), str(tmp_path))
+    assert (tmp_path / "smoke_nap.json").exists()
