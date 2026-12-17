@@ -37,6 +37,9 @@ python -c 'import torch; print(torch.__version__, torch.cuda.is_available())' ||
 mkdir -p /opt/code /opt/repo
 aws s3 cp "$DEST/code/" /opt/code/ --recursive --quiet || finish "code download failed"
 cat /opt/code/part* | base64 -d | xz -d | tar -x -C /opt/repo || finish "code unpack failed"
+if aws s3 ls "$DEST/fix.b64" >/dev/null 2>&1; then
+  aws s3 cp "$DEST/fix.b64" - | base64 -d | xz -d | (cd /opt/repo && git apply) || finish "patch failed"
+fi
 cd /opt/repo && echo "code: __COMMIT__"
 ARGS="__RUN_ARGS__"
 if [ -n "__BASELINE__" ]; then
@@ -45,6 +48,10 @@ if [ -n "__BASELINE__" ]; then
 fi
 python -c 'import torch; print("torch==" + torch.__version__.split("+")[0])' > /tmp/constraints.txt
 pip install -q -c /tmp/constraints.txt -e '.[engine,dev]' || finish "pip install failed"
+# The DLAMI ships transformer_engine; peft imports it when present and its CUDA libs fail to load
+# (libcudnn_graph.so.9), which crashed every LoRA step. We do not use it: remove it, then check.
+pip uninstall -y -q transformer_engine transformer_engine_torch transformer_engine_cu12 transformer-engine 2>/dev/null || true
+python -c 'import peft, transformers; from peft import LoraConfig; print("peft", peft.__version__)' || finish "peft import failed"
 python -m pytest -q || finish "tests failed"
 
 # Hermes Agent, pinned, installed its own way (setup-hermes.sh: pinned Python + deps in ~/.hermes)
