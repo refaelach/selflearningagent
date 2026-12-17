@@ -16,3 +16,14 @@ Not needed for this test; needed for a real niche agent (office manager, finance
 
 ## To measure from this run
 - GPU minutes per sleep (dreaming + checks + training + gate).
+
+## Run 2210 problem (found 23:50 UTC, 17 Dec)
+- The dreamer arm's Hermes never compressed. Hermes waits 300s for a compression; the nap inside
+  it takes ~10 min, so every compression timed out and the turn was sent uncompressed.
+- Effect: the dreamer arm keeps the full conversation in context (~25k tokens at turn 47, window 65k).
+  The baseline (run 1) compressed 3 times. So a win here could come from the full context, not the
+  sleep. The result of this run is confounded and must be reported that way.
+- Side effects: naps repeat on the same messages (nap 1 and 2 on the same 40 turns), and the run is
+  slow (~10 min per turn once over the threshold).
+- Fix (committed): `compression.context_timeout_seconds: 3600` for both arms. It changes nothing for
+  a compression that finishes in time, so the run-1 baseline stays comparable.

@@ -85,6 +85,8 @@ def test_arms_differ_only_by_the_dreamer(tmp_path):
                                        "    - dreamer"}
     assert set(plain) <= set(dream)
     assert "  threshold_tokens: 8000" in plain and "  context_length: 65536" in plain
+    # a nap takes minutes: Hermes must wait for it instead of dropping the compression
+    assert "  context_timeout_seconds: 3600" in plain
     run.setup_home(str(tmp_path / "d"), 8765, True, 8000)
     assert (tmp_path / "d" / "plugins" / "dreamer" / "__init__.py").exists()
     run.setup_home(str(tmp_path / "h"), 8765, False, 8000)
