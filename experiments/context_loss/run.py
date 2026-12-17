@@ -218,6 +218,8 @@ def main(argv=None):
                     help="cap on REM rounds per nap (default: the engine's own)")
     ap.add_argument("--dreams", type=int, default=None,
                     help="dreams per REM round (default: the engine's own)")
+    ap.add_argument("--keep", type=int, default=None,
+                    help="dreams kept per round, top-(k-b) plus b random (default: the engine's own)")
     ap.add_argument("--train-steps", type=int, default=None,
                     help="optimizer steps per LoRA training (default: the engine's own)")
     ap.add_argument("--baseline", help="results.json of an earlier run: reuse its hermes arm")
@@ -235,7 +237,8 @@ def main(argv=None):
     from sleepcycle.config import DEFAULT
     from sleepcycle.server import Brain, serve
     cfg = DEFAULT
-    sleep = {k: v for k, v in (("rounds", a.nap_rounds), ("dreams_per_round", a.dreams))
+    sleep = {k: v for k, v in (("rounds", a.nap_rounds), ("dreams_per_round", a.dreams),
+                                         ("keep_per_round", a.keep))
              if v is not None}
     if sleep:
         cfg = dataclasses.replace(cfg, sleep=dataclasses.replace(cfg.sleep, **sleep))
