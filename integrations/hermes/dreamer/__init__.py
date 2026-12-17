@@ -36,7 +36,13 @@ class DreamerProvider(MemoryProvider):
             with urllib.request.urlopen(req, timeout=None) as r:
                 out = json.loads(r.read())
         except Exception as e:  # a failed nap must not break the agent
-            out = {"slept": False, "error": f"{type(e).__name__}: {e}"}
+            detail = ""
+            if hasattr(e, "read"):  # HTTPError: keep the server's own message
+                try:
+                    detail = e.read().decode(errors="replace")[:2000]
+                except Exception:
+                    pass
+            out = {"slept": False, "error": f"{type(e).__name__}: {e}", "detail": detail}
         if self.log:
             with open(self.log, "a", encoding="utf-8") as f:
                 f.write(json.dumps(out) + "\n")

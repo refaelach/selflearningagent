@@ -125,7 +125,12 @@ def make_handler(brain: Brain):
                     return self._send(200, brain.state())
                 self._send(404, {"error": "not found"})
             except Exception as e:  # report, don't kill the server
-                self._send(500, {"error": {"message": f"{type(e).__name__}: {e}"}})
+                import traceback
+                traceback.print_exc()
+                try:
+                    self._send(500, {"error": {"message": f"{type(e).__name__}: {e}"}})
+                except OSError:  # client already gone
+                    pass
     return H
 
 
