@@ -5,6 +5,7 @@ FakeGenerator follows the prompt shapes in nrem/rem/gate/consolidate:
 - dream prompts: asks about the 'key = value' fact in the seeded line;
 - reply prompts (notes + request): answers from the notes;
 - grounding prompts: YES unless the text contains 'INVENTED';
+- same-meaning prompts: SAME if the answer holds the reference's value (after "is");
 - plain questions: answers from what its adapter was trained on, else "I don't know";
 - retention prompts: a fixed answer, changed if the adapter is marked as damaging.
 """
@@ -36,6 +37,11 @@ class FakeGenerator:
         if p.startswith("Here are your notes"):
             focus = p.split("<focus>")[1].split("</focus>")[0]
             return "\n".join(f"Q: What is the {k}?\nA: {v}" for k, v in facts_in(focus))
+        if "Answer SAME or DIFFERENT" in p:
+            ref = p.split("<reference>\n")[1].split("\n</reference>")[0]
+            ans = p.split("<answer>\n")[1].split("\n</answer>")[0]
+            value = ref.rsplit(" is ", 1)[-1].strip().lower()
+            return "SAME" if value and value in ans.lower() else "DIFFERENT"
         if "Answer YES or NO" in p:
             return "NO" if "INVENTED" in p.split("<text>")[1] else "YES"
         if "Imagine your user sends you" in p:

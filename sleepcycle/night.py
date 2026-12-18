@@ -114,7 +114,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                   if normalize(d.request) not in held]     # never train on a gate question
         edits = rem.write_responses(current, dreams, episodes, s)
         real = rem.ground_filter(base_gen, edits, episodes, s.micro_batch)
-        novel = rem.novel_filter(current, real, known, s.novelty_threshold, s.micro_batch)
+        novel = rem.novel_filter(current, real, known, s.novelty_threshold, s.micro_batch,
+                                 judge=base_gen if s.novelty_judge else None)
         chosen = rem.select(current, novel, s.keep_per_round, s.random_keep, sel_rng)
 
         row = {"round": rnd, "cycle": cycle, "dreams": len(dreams), "real": len(real),

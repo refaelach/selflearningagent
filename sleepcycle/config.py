@@ -62,6 +62,9 @@ class SleepConfig:
     # "real"  = the model, reading the session, says the dream's answer is supported by it;
     # "novel" = the current model, without the session, does not already give that answer.
     novelty_threshold: float = 0.7    # imitation >= this means "already known" (not novel)
+    # Also ask the base model whether the two answers give the same details (meaning, not
+    # letters). Off = Levenshtein only, as in the original; it let every dream through.
+    novelty_judge: bool = True
 
     # Gate (this repo's CLAUDE.md, replaces the original's attack-coverage reward): held-out
     # recall must improve AND general answers must stay close to the base model's.

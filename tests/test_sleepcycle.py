@@ -109,6 +109,12 @@ def test_ground_and_novelty_filters():
     assert rem.novel_filter(FakeGenerator(), real, {normalize(real[0].request)}, 0.7) == []
     knows = FakeGenerator(memory=[(real[0].request, real[0].response)])
     assert rem.novel_filter(knows, real, set(), 0.7) == []          # already known: not novel
+    # Reworded but the same fact: letters say new, the judge says same -> not novel.
+    reworded = FakeGenerator(memory=[(real[0].request, "Bluefin, that's our codename")])
+    assert rem.novel_filter(reworded, real, set(), 0.7) == real
+    assert rem.novel_filter(reworded, real, set(), 0.7, judge=FakeGenerator()) == []
+    wrong = FakeGenerator(memory=[(real[0].request, "It's Redfin")])
+    assert rem.novel_filter(wrong, real, set(), 0.7, judge=FakeGenerator()) == real
 
 
 def test_quiz_grading():
