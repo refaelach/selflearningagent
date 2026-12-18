@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 
 from .nrem import MEMORY_SYSTEM, TEACHER_SYSTEM, generate_batched
 from . import judge as J
+from .experts import RANDOM_EXPERT
 from .reward import normalize, select_dreams
 
 # The 'unrelated experts' to mix (orig TECHNIQUES / TWISTS, for a general assistant).
@@ -84,6 +85,14 @@ class Dream:
     request: str
     response: str = ""
     band: str = "focus"
+    expert: str = "none"           # which weight-noise expert dreamed it (for the dream log)
+    temperature: float = 0.0
+
+    def log_row(self, fate: str) -> dict:
+        """One line of the dream log: every dream, with why it was kept or dropped."""
+        return {"episode": self.episode_id, "band": self.band, "expert": self.expert,
+                "temperature": self.temperature, "request": self.request,
+                "reply": self.response, "fate": fate}
 
     def example(self) -> dict:
         return {"system": MEMORY_SYSTEM, "prompt": self.request, "completion": self.response,
@@ -133,9 +142,10 @@ def dream(gen, episodes: list, cfg, round_idx: int, pool=None, prior_memory: str
         bj = [j for j in jobs if j[1] == band]
         for b in range(0, len(bj), max(1, cfg.micro_batch)):
             batch = bj[b:b + cfg.micro_batch]
-            seed = None
+            seed, label = None, "none"
             if cfg.expert_mode != "off" and pool is not None:
-                seed = pool.sample(rng)[1]
+                handle, seed = pool.sample(rng)
+                label = f"{'random' if handle == RANDOM_EXPERT else 'learned'}:{seed}"
             outs = gen.generate_many(TEACHER_SYSTEM, [j[2] for j in batch],
                                      max_new_tokens=cfg.dream_max_new_tokens,
                                      temperature=temps[band], expert_seed=seed)
@@ -144,7 +154,8 @@ def dream(gen, episodes: list, cfg, round_idx: int, pool=None, prior_memory: str
                 k = normalize(req)
                 if req and k not in seen:
                     seen.add(k)
-                    dreams.append(Dream(ep_id, req, band=bnd))
+                    dreams.append(Dream(ep_id, req, band=bnd, expert=label,
+                                        temperature=temps[band]))
     return dreams
 
 
@@ -186,6 +197,23 @@ def drop_gate_questions(judge, dreams: list, holdout: list, micro: int = 6) -> l
     same = J.same_question(judge, [(dreams[i].request, q) for i, q in pairs], micro)
     hit = {i for (i, _), s in zip(pairs, same) if s}
     return [d for i, d in enumerate(dreams) if i not in hit]
+
+
+def dream_log(dreamt, dreams, edits, real, ungated, novel, chosen) -> list:
+    """Every dream of a round with its fate, in pipeline order: gate question (word for word),
+    no reply, not real (unsupported by the notes), gate question (same meaning), not novel
+    (already known), not selected, selected."""
+    key = lambda d: normalize(d.request)  # noqa: E731  (requests are unique within a round)
+    stages = [("gate question", {key(d) for d in dreams}), ("no reply", {key(d) for d in edits}),
+              ("not real", {key(d) for d in real}), ("gate question", {key(d) for d in ungated}),
+              ("not novel", {key(d) for d in novel}), ("not selected", {key(d) for d in chosen})]
+    final = {key(d): d for d in edits}
+    rows = []
+    for d in dreamt:
+        d = final.get(key(d), d)
+        fate = next((name for name, passed in stages if key(d) not in passed), "selected")
+        rows.append(d.log_row(fate))
+    return rows
 
 
 def select(current, dreams: list, k: int, b: int, rng) -> list:

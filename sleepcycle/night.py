@@ -14,7 +14,8 @@ only if held-out recall improves AND retention vs the base model stays above the
 repo's oracle-free gate); `rounds` is a cap, and a cycle stops at the first round that doesn't
 improve (plateau).
 
-Outputs in --out: adapter/ (the night's best), kept.jsonl (replay for tomorrow), report.json.
+Outputs in --out: adapter/ (the night's best), kept.jsonl (replay for tomorrow), report.json,
+dreams.jsonl (every dream with its band, expert and why it was kept or dropped).
 """
 import argparse
 import json
@@ -34,6 +35,12 @@ from .reward import normalize
 
 def _write_jsonl(path, rows):
     with open(path, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def _append_jsonl(path, rows):
+    with open(path, "a", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
@@ -109,13 +116,16 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
         current = trainer.generator_with(best_adapter)    # task model: writes self-edits
         dream_gen = trainer.generator_with(comp_adapter if comp_adapter else best_adapter)
-        dreams = [d for d in rem.dream(dream_gen, episodes, s, rnd, pool, prior_memory)
-                  if normalize(d.request) not in held]     # never train on a gate question
+        dreamt = rem.dream(dream_gen, episodes, s, rnd, pool, prior_memory)
+        dreams = [d for d in dreamt if normalize(d.request) not in held]  # never a gate question
         edits = rem.write_responses(current, dreams, episodes, s)
-        real = rem.ground_filter(base_gen, edits, episodes, s.micro_batch)
-        real = rem.drop_gate_questions(base_gen, real, hold_p, s.micro_batch)
+        grounded = rem.ground_filter(base_gen, edits, episodes, s.micro_batch)
+        real = rem.drop_gate_questions(base_gen, grounded, hold_p, s.micro_batch)
         novel = rem.novel_filter(current, real, known, base_gen, s.micro_batch)
         chosen = rem.select(current, novel, s.keep_per_round, s.random_keep, sel_rng)
+        _append_jsonl(os.path.join(out_dir, "dreams.jsonl"),
+                      [dict(r, round=rnd) for r in
+                       rem.dream_log(dreamt, dreams, edits, grounded, real, novel, chosen)])
 
         row = {"round": rnd, "cycle": cycle, "dreams": len(dreams), "real": len(real),
                "novel": len(novel), "selected": len(chosen), "examples": 0,

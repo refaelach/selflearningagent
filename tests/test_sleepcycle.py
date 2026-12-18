@@ -171,6 +171,28 @@ def test_night_improves_recall_and_writes_outputs(tmp_path):
     assert rounds and all(src.startswith("rem:") for src in rounds[0][2])  # task: dreams only
 
 
+def test_night_logs_every_dream_with_its_fate(tmp_path):
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), FakeTrainer(), DEFAULT)
+    rows = [json.loads(l) for l in (tmp_path / "out" / "dreams.jsonl").read_text().splitlines()]
+    fates = {"gate question", "no reply", "not real", "not novel", "not selected", "selected"}
+    assert rows and all(r["fate"] in fates for r in rows)
+    for row in rep["rounds"]:
+        mine = [r for r in rows if r["round"] == row["round"]]
+        assert len(mine) >= row["dreams"]
+        assert sum(r["fate"] == "selected" for r in mine) == row["selected"]
+    assert all(r["expert"].startswith(("random:", "learned:")) and r["temperature"] > 0
+               for r in rows)
+
+
+def test_dream_log_names_the_first_filter_a_dream_failed():
+    mk = lambda q: rem.Dream("e", q, response="r")  # noqa: E731
+    a, b, c, d, e = (mk(x) for x in "abcde")
+    rows = rem.dream_log([a, b, c, d, e], [a, b, c, d, e], [a, b, c, d], [a, b, c], [a, b],
+                         [a], [])
+    assert [r["fate"] for r in rows] == ["not selected", "not novel", "gate question",
+                                         "not real", "no reply"]
+
+
 def test_holdout_probes_are_not_trained_on(tmp_path):
     trainer = FakeTrainer()
     day = _day(tmp_path)
