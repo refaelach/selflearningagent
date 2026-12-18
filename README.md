@@ -65,5 +65,13 @@ dreamer naps.
 - Hermes + dreamer: **16/30** (latest 5/7, new-situation 3/8, preference 5/7, target 3/8),
   general 12/12. 20 naps, 7 kept. McNemar: dreamer-only 7, Hermes-only 2, **p = 0.18**.
 - **Confounded:** every compression timed out while the nap ran, so this arm kept the full chat
-  in context. Fixed since (Hermes now waits up to an hour for a compression); needs a re-run.
+  in context. Fixed since (Hermes now waits up to an hour for a compression).
+
+**Run 3 (night sleep, whole day as one episode):** the sleep made no adapter (0 dreams passed the
+"real" check), so the exam ran on the plain model: 13/30. Used as a noise check (±2 tasks).
+
+**Run 4 (night sleep, day cut into 20-turn episodes; clean, 3 compressions like run 1):**
+- Sleep worked: self-quiz recall 0.356 → 0.437, all rounds kept.
+- Hermes + dreamer: **11/30** (latest 3/7, new-situation 2/8, preference 3/7, target 3/8),
+  general 12/12. McNemar: 2 vs 2, **p = 1.0. No difference.**
 - Full write-up: `experiments/context_loss/REPORT.md`.

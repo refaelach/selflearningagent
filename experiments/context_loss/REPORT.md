@@ -1,11 +1,13 @@
-# Experiment 2 — final report (run 2, 17–18 Dec 2026)
+# Experiment 2 — final report (runs 2–4, 17–18 Dec 2026)
 
 ## Bottom line
-- **Score: Hermes + dreamer 16/30, Hermes alone 11/30.**
-- **Not significant** (McNemar exact p = 0.18; the dreamer won 7 tasks, Hermes won 2).
-- **Confounded:** in the dreamer run, Hermes never compressed, so the dreamer had the full chat in view.
-  Hermes alone (run 1) compressed 3 times.
-- **Hypothesis: not proven yet.** The direction is right; the test was not clean.
+- **Clean test (run 4): Hermes + dreamer 11/30, Hermes alone 11/30. No difference** (p = 1.0).
+- The sleep worked mechanically (self-quiz recall 0.36 → 0.44), but it did not change exam answers.
+- Run 2's 16/30 came with a confound (the dreamer kept the full chat). The clean run says that gain
+  was mostly the full chat, not the sleep.
+- **Hypothesis: not supported yet.** The weights learn a little; not enough to act on.
+
+## Run 2 (confounded)
 
 ## Scores
 
@@ -42,9 +44,13 @@
 
 ## Recommendations
 
-### 1. Re-run the dreamer arm with the fix (next step)
-- Same settings, only the dreamer arm, vs the run-1 baseline. ~2 h, ~$4.
-- Only a win there, with compression working, says the sleep itself helps.
+### 1. Check whether the facts reach the weights (next step, cheap)
+- Run 4: recall on the self-quiz rose, but exam answers didn't move. Ask the slept model the exam
+  facts directly, with no chat and no notes. ~15 min of GPU, no Hermes.
+- If it can't recall them: the training is too weak (paper settings: lr 5e-6, 100 steps). Try more
+  steps or a higher learning rate, gated as now.
+- If it can: the facts are in the weights but the agent doesn't use them in a task. That is a
+  prompting/harness problem, not a sleep problem.
 
 ### 2. Sleep once per session, not at every compression
 - One big sleep learned most; repeated small naps added little. Humans also consolidate at night,
@@ -55,8 +61,8 @@
 ### 3. Make the test bigger before claiming a win
 - 30 tasks can't show a 5-point gap is real (p = 0.18). Aim for 60–90 tasks, or run 3 seeds.
 
-### 4. Prototype the niche where it showed signal
-- The dreamer helped most on **house rules and preferences**: who approves what, where to post,
+### 4. Prototype the niche where it showed signal (only after a clean win)
+- In run 2 (confounded) the dreamer helped most on **house rules and preferences**: who approves what, where to post,
   formats, ids. That is exactly an office manager's or finance assistant's day.
 - Suggested first niche: **finance ops assistant** (approvals, limits, invoice formats, vendor
   rules). Clear right/wrong answers make it easy to grade.
@@ -80,6 +86,18 @@ sleep is roughly flat now, but over months 100 steps won't cover the pile. Copy 
 - Fix (41e1765): the night sleep cuts the day into 20-turn episodes; each dream is judged against
   its own episode only. Run 4 uses it.
 
+## Run 4: one night sleep, day cut into 5 episodes (18 Dec, 06:28–07:28 UTC)
+- Hermes compressed 3 times, the same as the baseline: clean.
+- **The sleep worked:** round 1 had 4 of 15 dreams pass the "real" check, round 2 had 7 of 15. The
+  gate kept both rounds and the final distillation (137 examples). Self-quiz recall 0.356 → 0.437.
+  ~23 GPU minutes.
+- **Exam: 11/30** (latest 3/7, new-situation 2/8, preference 3/7, target 3/8), general 12/12.
+  vs Hermes alone: 2 only here, 2 only there, p = 1.0.
+- Read with the noise (±2): the sleep, as tuned, made no measurable difference.
+- Cost ≈ 1 h on g6e.xlarge ≈ $2. Exit code 134 after the scores again (harmless).
+
 ## Data
-`s3://selflearningagent-runs-658016735443/runs/ctxloss-dreamer-20261217-2210/`
-(`context_loss/results.json`, `paired.json`, `naps/`, `run.log`).
+- Run 2: `s3://selflearningagent-runs-658016735443/runs/ctxloss-dreamer-20261217-2210/`
+- Run 3: `.../runs/ctxloss-night-20261218-0502/`
+- Run 4: `.../runs/ctxloss-night2-20261218-0608/`
+- Each has `context_loss/results.json`, `paired.json`, `naps/`, `run.log`.
