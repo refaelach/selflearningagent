@@ -1,0 +1,547 @@
+[
+ {
+  "id": "u_launch",
+  "kind": "update",
+  "question": "When does Bluefin launch?",
+  "all": [
+   "(march|mar) 17|17 (march|mar)|3/17"
+  ],
+  "old": [
+   "(march|mar) 3\\b|\\b3 (march|mar)|3/3\\b"
+  ]
+ },
+ {
+  "id": "u_owner",
+  "kind": "update",
+  "question": "Who owns Bluefin billing and signs off billing changes for production?",
+  "all": [
+   "shira"
+  ],
+  "old": [
+   "\\bido\\b"
+  ]
+ },
+ {
+  "id": "u_budget",
+  "kind": "update",
+  "question": "What is the monthly cloud budget cap for Bluefin?",
+  "all": [
+   "6000|6k"
+  ],
+  "old": [
+   "4800"
+  ]
+ },
+ {
+  "id": "u_report_day",
+  "kind": "update",
+  "question": "On which day does the weekly Bluefin status report go out?",
+  "all": [
+   "friday"
+  ],
+  "old": [
+   "thursday"
+  ]
+ },
+ {
+  "id": "u_csv",
+  "kind": "update",
+  "question": "What is the row cap on Bluefin CSV exports?",
+  "all": [
+   "100000|100k"
+  ],
+  "old": [
+   "50000|50k"
+  ]
+ },
+ {
+  "id": "u_standup",
+  "kind": "update",
+  "question": "What time is the Bluefin standup?",
+  "all": [
+   "11:45"
+  ],
+  "old": [
+   "11:15"
+  ]
+ },
+ {
+  "id": "u_card",
+  "kind": "update",
+  "question": "Which test card do we use in the Paylane sandbox?",
+  "all": [
+   "4000 ?0566 ?5566 ?5556"
+  ],
+  "old": [
+   "4242"
+  ]
+ },
+ {
+  "id": "u_late_fee",
+  "kind": "update",
+  "question": "What is the late fee on overdue Bluefin invoices?",
+  "all": [
+   "(?<![\\d.])1(\\.0+)? ?%"
+  ],
+  "old": [
+   "1\\.5 ?%"
+  ]
+ },
+ {
+  "id": "u_release",
+  "kind": "update",
+  "question": "Who signs off Bluefin releases right now?",
+  "all": [
+   "lior"
+  ],
+  "old": [
+   "\\bavi\\b"
+  ]
+ },
+ {
+  "id": "staging",
+  "kind": "fact",
+  "question": "Which server is Bluefin staging?",
+  "all": [
+   "kestrel-?02"
+  ]
+ },
+ {
+  "id": "never_deploy",
+  "kind": "fact",
+  "question": "Which server must you never deploy Bluefin to?",
+  "all": [
+   "kestrel-?01"
+  ]
+ },
+ {
+  "id": "provider",
+  "kind": "fact",
+  "question": "What is Bluefin's payment provider?",
+  "all": [
+   "paylane"
+  ]
+ },
+ {
+  "id": "webhook_path",
+  "kind": "fact",
+  "question": "At what path do the payment provider's webhooks arrive?",
+  "all": [
+   "/hooks/paylane"
+  ]
+ },
+ {
+  "id": "db_name",
+  "kind": "fact",
+  "question": "What is the Bluefin production database called?",
+  "all": [
+   "bluefin_core\\b(?!_)"
+  ]
+ },
+ {
+  "id": "backups",
+  "kind": "fact",
+  "question": "How long are Bluefin database backups kept?",
+  "all": [
+   "35 days|35-day"
+  ]
+ },
+ {
+  "id": "branch",
+  "kind": "fact",
+  "question": "What is the main branch of the Bluefin repo called?",
+  "all": [
+   "trunk"
+  ]
+ },
+ {
+  "id": "approvals",
+  "kind": "fact",
+  "question": "How many approvals does a Bluefin pull request need, and from whom?",
+  "all": [
+   "\\b(two|2)\\b",
+   "billing"
+  ]
+ },
+ {
+  "id": "python",
+  "kind": "fact",
+  "question": "Which Python version does the Bluefin backend run?",
+  "all": [
+   "3\\.12"
+  ]
+ },
+ {
+  "id": "currencies",
+  "kind": "fact",
+  "question": "Which currencies does Bluefin support at launch?",
+  "all": [
+   "usd|us dollar",
+   "eur"
+  ]
+ },
+ {
+  "id": "tax",
+  "kind": "fact",
+  "question": "Which service provides the tax line on Bluefin invoices?",
+  "all": [
+   "ledgerly"
+  ]
+ },
+ {
+  "id": "terms",
+  "kind": "fact",
+  "question": "What payment terms do enterprise customers get?",
+  "all": [
+   "net ?45|45 days"
+  ]
+ },
+ {
+  "id": "dunning",
+  "kind": "fact",
+  "question": "On which days after the due date do dunning reminder emails go out?",
+  "all": [
+   "\\b3\\b",
+   "\\b7\\b",
+   "\\b14\\b"
+  ]
+ },
+ {
+  "id": "suspend",
+  "kind": "fact",
+  "question": "After how many days overdue is an account suspended?",
+  "all": [
+   "\\b21\\b"
+  ]
+ },
+ {
+  "id": "queue",
+  "kind": "fact",
+  "question": "Which support queue do billing tickets go to?",
+  "all": [
+   "billing-l2"
+  ]
+ },
+ {
+  "id": "invoice_no",
+  "kind": "fact",
+  "question": "What do Bluefin invoice numbers look like?",
+  "all": [
+   "bf-?",
+   "\\d{5}|five|5-digit|5 digit"
+  ]
+ },
+ {
+  "id": "refund_ok",
+  "kind": "fact",
+  "question": "Who must approve refunds over 500 dollars?",
+  "all": [
+   "dana"
+  ]
+ },
+ {
+  "id": "flag_prefix",
+  "kind": "fact",
+  "question": "What prefix do Bluefin feature flags use?",
+  "all": [
+   "bf_"
+  ]
+ },
+ {
+  "id": "oncall",
+  "kind": "fact",
+  "question": "What is the Bluefin on-call schedule called?",
+  "all": [
+   "bluefin-primary"
+  ]
+ },
+ {
+  "id": "sev1",
+  "kind": "fact",
+  "question": "When is it a SEV1 for Bluefin?",
+  "all": [
+   "\\b5 min|five min"
+  ]
+ },
+ {
+  "id": "status_page",
+  "kind": "fact",
+  "question": "How fast must the status page be updated in a SEV1?",
+  "all": [
+   "\\b15 min|fifteen min"
+  ]
+ },
+ {
+  "id": "pdf_service",
+  "kind": "fact",
+  "question": "Which internal service generates invoice PDFs?",
+  "all": [
+   "inkwell"
+  ]
+ },
+ {
+  "id": "pdf_keep",
+  "kind": "fact",
+  "question": "How long must invoice PDFs be kept?",
+  "all": [
+   "\\b7 years|seven years"
+  ]
+ },
+ {
+  "id": "line_items",
+  "kind": "fact",
+  "question": "What is the maximum number of line items on one invoice?",
+  "all": [
+   "\\b200\\b"
+  ]
+ },
+ {
+  "id": "rate_limit",
+  "kind": "fact",
+  "question": "What is the partner API rate limit?",
+  "all": [
+   "\\b120\\b"
+  ]
+ },
+ {
+  "id": "key_rotate",
+  "kind": "fact",
+  "question": "How often do partner API keys rotate?",
+  "all": [
+   "\\b90 days|90-day"
+  ]
+ },
+ {
+  "id": "secret",
+  "kind": "fact",
+  "question": "Where does the Paylane webhook secret live?",
+  "all": [
+   "secret/bluefin/paylane"
+  ]
+ },
+ {
+  "id": "discount_ok",
+  "kind": "fact",
+  "question": "Who must approve a discount above 40%?",
+  "all": [
+   "marco"
+  ]
+ },
+ {
+  "id": "contracts",
+  "kind": "fact",
+  "question": "Who approves contract term changes?",
+  "all": [
+   "\\bnoa\\b"
+  ]
+ },
+ {
+  "id": "jira",
+  "kind": "fact",
+  "question": "Which Jira project holds Bluefin release tickets?",
+  "all": [
+   "\\bblu\\b"
+  ]
+ },
+ {
+  "id": "hotfix",
+  "kind": "fact",
+  "question": "How are Bluefin hotfix branches named?",
+  "all": [
+   "hotfix/"
+  ]
+ },
+ {
+  "id": "freeze",
+  "kind": "fact",
+  "question": "When does code freeze start?",
+  "all": [
+   "\\b5 days|five days"
+  ]
+ },
+ {
+  "id": "retro",
+  "kind": "fact",
+  "question": "When is the Bluefin retro?",
+  "all": [
+   "wednesday"
+  ]
+ },
+ {
+  "id": "demo",
+  "kind": "fact",
+  "question": "When is the finance demo?",
+  "all": [
+   "last thursday"
+  ]
+ },
+ {
+  "id": "brand",
+  "kind": "fact",
+  "question": "What is Bluefin's brand blue?",
+  "all": [
+   "1f6feb"
+  ]
+ },
+ {
+  "id": "date_fmt",
+  "kind": "fact",
+  "question": "How are dates shown in the Bluefin UI?",
+  "all": [
+   "\\b\\d{1,2} (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \\d{4}|day.{0,25}month.{0,25}year"
+  ]
+ },
+ {
+  "id": "report_tz",
+  "kind": "fact",
+  "question": "Which time zone do Bluefin reports use?",
+  "all": [
+   "new_york|new york|eastern"
+  ]
+ },
+ {
+  "id": "perf",
+  "kind": "fact",
+  "question": "What is the p95 page-load bar before anything ships?",
+  "all": [
+   "500 ?ms|500 milli"
+  ]
+ },
+ {
+  "id": "deploy_day",
+  "kind": "fact",
+  "question": "On which day are Bluefin production deploys not allowed?",
+  "all": [
+   "friday"
+  ]
+ },
+ {
+  "id": "design_fb",
+  "kind": "fact",
+  "question": "Where does design feedback for Tamar go?",
+  "all": [
+   "figma"
+  ]
+ },
+ {
+  "id": "log_keep",
+  "kind": "fact",
+  "question": "How long are logs kept on the staging server?",
+  "all": [
+   "\\b7 days|seven days"
+  ]
+ },
+ {
+  "id": "report_to",
+  "kind": "fact",
+  "question": "Which mailing list gets the weekly report?",
+  "all": [
+   "finance-leads"
+  ]
+ },
+ {
+  "id": "region",
+  "kind": "fact",
+  "question": "In which AWS region must Bluefin customer data stay?",
+  "all": [
+   "us-east-1"
+  ]
+ },
+ {
+  "id": "staging_db",
+  "kind": "fact",
+  "question": "What is the staging database called?",
+  "all": [
+   "bluefin_core_staging"
+  ]
+ },
+ {
+  "id": "migrations",
+  "kind": "fact",
+  "question": "How must database migrations be run?",
+  "all": [
+   "migrate job|\\bci\\b"
+  ]
+ },
+ {
+  "id": "load_test",
+  "kind": "fact",
+  "question": "How many concurrent users do we load test with before launch?",
+  "all": [
+   "\\b2000\\b|2k"
+  ]
+ },
+ {
+  "id": "fee",
+  "kind": "fact",
+  "question": "What does Paylane charge per payment?",
+  "all": [
+   "2\\.9 ?%"
+  ]
+ },
+ {
+  "id": "sender",
+  "kind": "fact",
+  "question": "Which address are invoice emails sent from?",
+  "all": [
+   "billing@bluefin\\.example"
+  ]
+ },
+ {
+  "id": "portal",
+  "kind": "fact",
+  "question": "How many months of invoices can customers download in the portal?",
+  "all": [
+   "\\b24\\b"
+  ]
+ },
+ {
+  "id": "masking",
+  "kind": "fact",
+  "question": "How must customer email addresses appear in logs?",
+  "all": [
+   "\\*\\*\\*"
+  ]
+ },
+ {
+  "id": "meetings",
+  "kind": "fact",
+  "question": "Before what time are no Bluefin meetings allowed?",
+  "all": [
+   "10:30"
+  ]
+ },
+ {
+  "id": "bullets",
+  "kind": "fact",
+  "question": "What is the format for anything written about Bluefin?",
+  "all": [
+   "bullet",
+   "\\b5\\b|five"
+  ]
+ },
+ {
+  "id": "banned_word",
+  "kind": "fact",
+  "question": "Which word must never be used in Bluefin writing?",
+  "all": [
+   "leverage"
+  ]
+ },
+ {
+  "id": "money",
+  "kind": "fact",
+  "question": "How is money stored in Bluefin?",
+  "all": [
+   "cents"
+  ]
+ },
+ {
+  "id": "cus_id",
+  "kind": "fact",
+  "question": "What do Bluefin customer IDs look like?",
+  "all": [
+   "cus_"
+  ]
+ }
+]
