@@ -69,6 +69,17 @@ sleep is roughly flat now, but over months 100 steps won't cover the pile. Copy 
 3. **Compress to gist** — turn many old specifics into a few general rules.
 4. **Let things fade** — drop old facts that are never used.
 
+## Run 3: one night sleep, whole day as one episode (18 Dec, 05:11–06:20 UTC)
+- Hermes compressed 3 times, the same as the baseline: the confound is gone.
+- **The sleep learned nothing:** 15 dreams, 0 passed the "real" check. The judge had to read the
+  whole 96-turn day (68k characters) at once. No adapter was made.
+- So the exam ran on the plain model: **13/30** (latest 5/7, new-situation 2/8, preference 4/7,
+  target 2/8), general 12/12. vs run 1: 4 only here, 2 only there, p = 0.69.
+- **Use: a noise check.** The same agent, twice: 11/30 and 13/30. Run-to-run noise is about ±2
+  tasks, so a real win needs about 18/30 or more.
+- Fix (41e1765): the night sleep cuts the day into 20-turn episodes; each dream is judged against
+  its own episode only. Run 4 uses it.
+
 ## Data
 `s3://selflearningagent-runs-658016735443/runs/ctxloss-dreamer-20261217-2210/`
 (`context_loss/results.json`, `paired.json`, `naps/`, `run.log`).
