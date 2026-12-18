@@ -40,3 +40,13 @@ def test_summary_and_arm_parsing():
     assert s["total"] == "2/4"
     assert probe.parse_arm("base=") == ("base", None)
     assert probe.parse_arm("slept=/x/a") == ("slept", "/x/a")
+
+
+def test_sweep_arms_change_only_the_training_settings():
+    import sweep
+    from sleepcycle.config import DEFAULT
+    for name, (lr, targets) in sweep.ARMS.items():
+        cfg = sweep.arm_config(DEFAULT, lr, targets)
+        assert cfg.train.learning_rate == lr and cfg.train.lora_targets == tuple(targets)
+        assert cfg.train.train_steps == DEFAULT.train.train_steps and cfg.sleep == DEFAULT.sleep
+    assert DEFAULT.train.learning_rate == 5e-6                     # the default is untouched
