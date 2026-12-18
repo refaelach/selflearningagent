@@ -30,8 +30,10 @@ ARMS = {                                   # name: (learning rate, target layers
 
 
 def arm_config(base, lr: float, targets: tuple):
+    """As run on 18 Dec: fixed 100 steps, loss on the full chat (the engine defaults then)."""
     return dataclasses.replace(base, train=dataclasses.replace(
-        base.train, learning_rate=lr, lora_targets=tuple(targets)))
+        base.train, learning_rate=lr, lora_targets=tuple(targets), train_epochs=0.0,
+        train_steps=100, loss_on="full"))
 
 
 def main(argv=None):

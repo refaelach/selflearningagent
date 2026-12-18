@@ -48,5 +48,5 @@ def test_sweep_arms_change_only_the_training_settings():
     for name, (lr, targets) in sweep.ARMS.items():
         cfg = sweep.arm_config(DEFAULT, lr, targets)
         assert cfg.train.learning_rate == lr and cfg.train.lora_targets == tuple(targets)
-        assert cfg.train.train_steps == DEFAULT.train.train_steps and cfg.sleep == DEFAULT.sleep
-    assert DEFAULT.train.learning_rate == 5e-6                     # the default is untouched
+        assert cfg.train.train_steps == 100 and cfg.train.train_epochs == 0
+        assert cfg.train.loss_on == "full" and cfg.sleep == DEFAULT.sleep   # as run on 18 Dec

@@ -92,14 +92,35 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     log(f"gate before sleep: recall {best_recall:.3f}")
 
     replay = list(replay or [])
+    # NREM consolidation: the self-quiz pairs persist in the task adapter (gated like a round).
+    quiz_ex = base_comp if s.nrem_consolidate else []
+    best_adapter = init_adapter
+    if quiz_ex:
+        if comp_adapter and not replay:      # same examples as the comprehension adapter
+            cand = comp_adapter
+        else:
+            cand = trainer.train_lora(replay + quiz_ex, os.path.join(out_dir, "nrem"))
+        row = {"examples": len(replay) + len(quiz_ex), "recall": None, "retention": None,
+               "kept": False}
+        if cand is not None:
+            row["recall"], row["retention"], row["kept"] = _judge(
+                trainer, cand, hold_p, reference, best_recall, s.retention_floor, base_gen)
+        if row["kept"]:
+            best_recall, best_adapter = row["recall"], cand
+        report["nrem"] = row
+        log(f"NREM CONSOLIDATION: {row['examples']} examples; recall {row['recall']}, "
+            f"retention {row['retention']} -> " + ("KEEP" if row["kept"] else "skip"))
+
     known = {normalize(e.get("prompt", "")) for e in replay} | held
     pool = expert_pool if expert_pool is not None else ExpertPool(p_random=s.expert_p_random)
     sel_rng = random.Random(42)
-    best_adapter, learned = init_adapter, []
+    learned = []
     replay_comp, cycle_landed = [], []
     max_rounds, cycles = max(1, s.rounds), max(1, s.sleep_cycles)
     cycle = r_in = 0
-    while cycle < cycles:
+    if not s.dream:
+        log("REM: off (no-dreaming arm)")
+    while s.dream and cycle < cycles:
         rnd = cycle * max_rounds + r_in
         if r_in == 0 and cycle > 0:                       # RE-SLEEP on the cycle's findings
             new = [x for x in nrem.findings_to_replay(cycle_landed) if x not in replay_comp]
@@ -132,7 +153,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                "recall": None, "retention": None, "kept": False}
         cand = None
         if chosen:
-            examples = replay + [d.example() for d in learned + chosen]
+            examples = replay + quiz_ex + [d.example() for d in learned + chosen]
             row["examples"] = len(examples)
             cand = trainer.train_lora(examples, os.path.join(out_dir, f"round{rnd}"))
         if cand is not None:
@@ -152,7 +173,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         else:
             r_in, cycle = 0, cycle + 1
 
-    final_examples = replay + [d.example() for d in learned]
+    slept_ex = quiz_ex if best_adapter != init_adapter else []
+    final_examples = replay + slept_ex + [d.example() for d in learned]
     # Upward distillation (orig consolidate_fn): the dreamed model with the notes open teaches
     # a fresh student without them; kept only if it holds recall and retention.
     if s.consolidate and best_adapter != init_adapter:

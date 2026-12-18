@@ -305,7 +305,8 @@ class HFTrainer:
         model.config.use_cache = False
         model.enable_input_require_grads()
         log("LoRA: tokenizing")
-        rows = [encode_full(tok, ex, t.max_seq_len) for ex in examples]
+        encode = encode_example if t.loss_on == "completion" else encode_full
+        rows = [encode(tok, ex, t.max_seq_len) for ex in examples]
         ds = Dataset.from_list(rows)
         micro, accum = batch_plan(t.effective_batch_size, t.train_micro_batch)
         steps = train_steps(t, len(rows))
@@ -333,7 +334,7 @@ class HFTrainer:
                 log(f"  step {state.global_step}/{state.max_steps} loss={h.get('loss', '?')}")
 
         log(f"LoRA: {len(rows)} examples, {steps} steps, lr {t.learning_rate}, "
-            f"batch {micro}x{accum}")
+            f"batch {micro}x{accum}, loss on {t.loss_on}, targets {','.join(t.lora_targets)}")
         t0 = time.time()
         Trainer(model=model, args=TrainingArguments(**kw), train_dataset=ds,
                 data_collator=collate, callbacks=[Beat()]).train()

@@ -7,9 +7,11 @@
   POST /freeze   {"on": true}   ignore naps (during the exam)
   GET  /state
 
-One lock serializes generation and naps, so a nap finishes before the next reply.
+One lock serializes generation and naps, so a nap finishes before the next reply. Every chat
+request is logged to <work_dir>/requests.jsonl (tokens in/out, finish reason, adapter, time).
 """
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,7 +25,9 @@ MODEL_NAME = "local-agent"
 class Brain:
     """The served model: base + the dreamer's latest adapter."""
 
-    def __init__(self, trainer, cfg, work_dir: str, max_new_tokens: int = 512):
+    # Hermes asks for up to ~3.3k tokens for a compression summary and retries a reply cut at the
+    # cap only when it is told so (finish_reason "length"); 512 silently cut summaries.
+    def __init__(self, trainer, cfg, work_dir: str, max_new_tokens: int = 4096):
         self.trainer, self.cfg, self.work_dir = trainer, cfg, work_dir
         self.max_new_tokens = max_new_tokens
         self.lock = threading.Lock()
@@ -31,10 +35,12 @@ class Brain:
         self.resets = 0
         self.sleeper = Sleeper(trainer, cfg, f"{work_dir}/run{self.resets}")
 
-    def reset(self):
+    def reset(self, cfg=None):
+        """Back to the base model. cfg: sleep settings for the next naps (e.g. no dreaming)."""
         with self.lock:
             self.resets += 1
-            self.sleeper = Sleeper(self.trainer, self.cfg, f"{self.work_dir}/run{self.resets}")
+            self.sleeper = Sleeper(self.trainer, cfg or self.cfg,
+                                   f"{self.work_dir}/run{self.resets}")
             self.frozen = False
 
     def gen(self):
@@ -43,16 +49,26 @@ class Brain:
     def chat(self, body: dict) -> dict:
         msgs = to_hermes(body.get("messages", []), body.get("tools"))
         max_new = min(int(body.get("max_tokens") or self.max_new_tokens), self.max_new_tokens)
+        t0 = time.time()
         with self.lock:
+            adapter = self.sleeper.adapter
             text, n_in, n_out = self.gen().complete(msgs, max_new_tokens=max_new,
                                                     temperature=float(body.get("temperature") or 0))
         msg = parse_reply(text)
+        finish = finish_reason(msg, n_out, max_new)
+        self._log({"t": round(t0, 1), "secs": round(time.time() - t0, 1), "in": n_in,
+                   "out": n_out, "max": max_new, "asked": body.get("max_tokens"),
+                   "finish": finish, "adapter": adapter})
         return {"id": f"chatcmpl-{int(time.time() * 1000)}", "object": "chat.completion",
                 "created": int(time.time()), "model": body.get("model", MODEL_NAME),
-                "choices": [{"index": 0, "message": msg,
-                             "finish_reason": "tool_calls" if msg.get("tool_calls") else "stop"}],
+                "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
                 "usage": {"prompt_tokens": n_in, "completion_tokens": n_out,
                           "total_tokens": n_in + n_out}}
+
+    def _log(self, row: dict):
+        os.makedirs(self.work_dir, exist_ok=True)
+        with open(os.path.join(self.work_dir, "requests.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
 
     def nap(self, messages: list, episode_turns: int = 0) -> dict:
         """episode_turns > 0: cut the messages into episodes of that many user turns. A long day
@@ -68,6 +84,14 @@ class Brain:
 
     def state(self) -> dict:
         return {"adapter": self.sleeper.adapter, "naps": self.sleeper.naps, "frozen": self.frozen}
+
+
+def finish_reason(msg: dict, n_out: int, max_new: int) -> str:
+    """OpenAI finish reason. "length" when the reply hit the cap, so Hermes can retry or drop a
+    cut summary instead of taking it as complete."""
+    if msg.get("tool_calls"):
+        return "tool_calls"
+    return "length" if n_out >= max_new else "stop"
 
 
 def episodes_of(messages: list, turns: int) -> list:

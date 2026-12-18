@@ -55,8 +55,10 @@ def test_backend_pure_helpers():
     assert backends.mask_prompt([1, 2, 3, 4], 2) == [-100, -100, 3, 4]
     assert backends.batch_plan(32, 4) == (4, 8)
     assert backends.resolve_max_steps(40, 8, 32) == 16          # 8 epochs x ceil(40/32)
-    assert backends.train_steps(DEFAULT.train, 7) == 100        # paper: fixed 100 steps
-    assert DEFAULT.train.learning_rate == 5e-6 and DEFAULT.sleep.expert_scale == 0.002
+    assert backends.train_steps(DEFAULT.train, 7) == 20         # 20 epochs x 1 batch
+    assert backends.train_steps(DEFAULT.train, 137) == 100      # = the sweep's 100 steps
+    assert DEFAULT.train.learning_rate == 2e-4 and DEFAULT.train.loss_on == "completion"
+    assert "down_proj" in DEFAULT.train.lora_targets and DEFAULT.sleep.expert_scale == 0.002
     padded = backends.pad_rows([{"input_ids": [1], "attention_mask": [1], "labels": [1]},
                                 {"input_ids": [1, 2], "attention_mask": [1, 1],
                                  "labels": [-100, 2]}], pad_id=0)
@@ -168,7 +170,19 @@ def test_night_improves_recall_and_writes_outputs(tmp_path):
     comp = [c for c in trainer.calls if c[0].endswith("comprehension0")]
     assert comp and set(comp[0][2]) == {"nrem"}                   # comprehension: its own adapter
     rounds = [c for c in trainer.calls if "round" in c[0]]
-    assert rounds and all(src.startswith("rem:") for src in rounds[0][2])  # task: dreams only
+    srcs = set(rounds[0][2])                         # task: the self-quiz pairs + dreams
+    assert rounds and srcs in ({"nrem", "rem:focus"}, {"nrem", "rem:focus", "rem:wild"})
+    assert "nrem" in rep and rep["nrem"]["examples"] > 0      # NREM consolidation was gated
+
+
+def test_no_dreaming_arm_sleeps_on_the_self_quiz_only(tmp_path):
+    from dataclasses import replace
+    cfg = replace(DEFAULT, sleep=replace(DEFAULT.sleep, dream=False))
+    trainer = FakeTrainer()
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, cfg)
+    assert rep["rounds"] == [] and not any("round" in c[0] for c in trainer.calls)
+    assert not (tmp_path / "out" / "dreams.jsonl").exists()
+    assert "nrem" in rep
 
 
 def test_night_logs_every_dream_with_its_fate(tmp_path):

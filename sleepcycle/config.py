@@ -16,16 +16,26 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class TrainConfig:
-    # Paper Table 5 (Sleep column) = orig TrainConfig.
+    # Rank/alpha/batch: paper Table 5 (Sleep column) = orig TrainConfig. Table 5 is the paper's
+    # math (GRPO/SFT/Sleep) comparison; its 5e-6 on attention only did not put facts into the
+    # weights here (recall probe: 6/64 base, 7/64 after a night). Sweep of 18 Dec on the same
+    # night's examples: 1e-4 attention 18/64, 1e-4 attention+MLP 28/64, 2e-4 attention+MLP 32/64.
+    # MLP targets are also closer to the paper, whose low-rank experts sit in the MLP (§3.2).
     lora_rank: int = 64
     lora_alpha: int = 128
-    learning_rate: float = 5e-6
-    train_steps: int = 100            # fixed optimizer steps (orig default; train_epochs=0)
-    train_epochs: float = 0.0         # >0 overrides train_steps with a size-adaptive count (orig)
+    learning_rate: float = 2e-4
+    train_steps: int = 100            # used only when train_epochs == 0 (orig default)
+    # Size-adaptive (orig option): a fixed 100 steps x 32 on 10 examples is 320 epochs. 20 epochs
+    # = the sweep's 100 steps on its 137 examples.
+    train_epochs: float = 20.0
     effective_batch_size: int = 32
     train_micro_batch: int = 4
     grad_checkpoint: bool = True
-    lora_targets: tuple = ("q_proj", "k_proj", "v_proj", "o_proj")
+    lora_targets: tuple = ("q_proj", "k_proj", "v_proj", "o_proj",
+                           "gate_proj", "up_proj", "down_proj")
+    # "completion": loss on the reply only (standard SFT). "full": the whole chat incl. the
+    # system prompt and request (orig), which spends most of the loss on the shared system prompt.
+    loss_on: str = "completion"
     max_seq_len: int = 4096           # orig truncation length
 
 
@@ -43,6 +53,11 @@ class SleepConfig:
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per
     # micro-batch of 6.
+    # NREM consolidation (paper §3.1: NREM first, and it persists): the self-quiz pairs also
+    # train a gated task-adapter candidate, and stay in every later round's training set.
+    nrem_consolidate: bool = True
+    # False = the paper's "removing Dreaming" ablation: NREM consolidation (+ distillation) only.
+    dream: bool = True
     rounds: int = 3                   # cap; a cycle stops at the first round that doesn't improve
     sleep_cycles: int = 1             # re-sleep cycles (orig default 1)
     dreams_per_round: int = 60

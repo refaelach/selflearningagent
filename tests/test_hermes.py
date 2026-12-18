@@ -6,7 +6,7 @@ import urllib.request
 from fakes import FakeTrainer
 from sleepcycle.config import DEFAULT
 from sleepcycle.hermes_format import parse_reply, to_hermes, transcript
-from sleepcycle.server import Brain, serve
+from sleepcycle.server import Brain, finish_reason, serve
 
 
 def _port():
@@ -42,6 +42,13 @@ def test_format_round_trip():
                        {"role": "tool", "content": "y"}]) == "user: a"
 
 
+def test_finish_reason_reports_the_cap():
+    assert finish_reason({"content": "x"}, 4096, 4096) == "length"
+    assert finish_reason({"content": "x"}, 10, 4096) == "stop"
+    assert finish_reason({"tool_calls": [{}]}, 10, 4096) == "tool_calls"
+    assert Brain(FakeTrainer(), DEFAULT, "/tmp/x").max_new_tokens == 4096
+
+
 def test_server_naps_resets_and_freezes(tmp_path):
     port = _port()
     srv = serve(Brain(FakeTrainer(), DEFAULT, str(tmp_path)), port)
@@ -58,6 +65,11 @@ def test_server_naps_resets_and_freezes(tmp_path):
         out = _post(port, "/v1/chat/completions", ask)
         assert out["choices"][0]["message"]["content"] == "kestrel-02"
         assert out["usage"]["prompt_tokens"] > 0
+        assert out["choices"][0]["finish_reason"] == "stop"
+        logged = [json.loads(l) for l in (tmp_path / "requests.jsonl").read_text().splitlines()]
+        assert len(logged) == 2 and logged[-1]["finish"] == "stop" and logged[-1]["adapter"]
+        cut = _post(port, "/v1/chat/completions", dict(ask, max_tokens=5))
+        assert cut["choices"][0]["finish_reason"] == "length"     # hit the cap: say so
         _post(port, "/freeze", {"on": True})
         assert _post(port, "/nap", {"messages": facts})["skipped"] == "frozen"
         _post(port, "/reset", {})
