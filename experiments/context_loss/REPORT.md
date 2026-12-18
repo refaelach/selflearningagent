@@ -1,15 +1,73 @@
-# Experiment 2 — final report (runs 2–4, 17–18 Dec 2026)
+# Experiment 2 — final report (runs 2–5, 17–18 Dec 2026)
 
-## Bottom line
-- **Clean test (run 4): Hermes + dreamer 11/30, Hermes alone 11/30. No difference** (p = 1.0).
-- The sleep worked mechanically (self-quiz recall 0.36 → 0.44), but it did not change exam answers.
-- Run 2's 16/30 came with a confound (the dreamer kept the full chat). The clean run says that gain
-  was mostly the full chat, not the sleep.
-- **Hypothesis: not supported yet.** The weights learn a little; not enough to act on.
+## Bottom line (run 5, the final run)
+- **Hermes + dreamer 15/30. Hermes alone 10/30. Hermes + sleep without dreams 11/30.**
+- The dreamer won 6 tasks Hermes missed and lost 1 (p = 0.125). Right direction, **not significant**.
+- Sleep without dreams barely moved (2 won, 1 lost, p = 1.0). So the gain points to the **dreams**,
+  not just to training on the day.
+- General skills held in every arm (12/12): sleep did not make the model dumber.
+- **Hypothesis: supported in direction, not yet proven.** Next: 60 tasks (see below).
 
-## Run 2 (confounded)
+## Run 5: all reviewer fixes, three arms, one shared day (18 Dec, 11:30–15:45 UTC)
+Setup: Hermes lives one 96-turn day once (8 compressions). All three arms sit the same 30-task
+exam from that same day. Only the night differs.
 
-## Scores
+| | exam | latest | new-situation | preference | target | general |
+|---|---|---|---|---|---|---|
+| Hermes alone | 10/30 | 3/7 | 2/8 | 3/7 | 2/8 | 12/12 |
+| Hermes + sleep, no dreams | 11/30 | 2/7 | 2/8 | 3/7 | 4/8 | 12/12 |
+| **Hermes + dreamer** | **15/30** | 3/7 | **4/8** | **4/7** | **4/8** | 12/12 |
+
+Paired (same tasks): dreamer vs Hermes 6–1 (p = 0.125); no-dreams vs Hermes 2–1 (p = 1.0);
+dreamer vs no-dreams 6–2 (p = 0.29).
+
+The dreamer's night (gate = its own held-out quiz, judged by meaning):
+- NREM pass (train on the day only): recall 0.23 → 0.14, **reverted** by the gate.
+- Dream round 0: 60 dreams → 31 real, 20 novel, 15 kept. Recall 0.27, retention 0.96 → kept.
+- Dream round 1: 60 dreams → 30 real, 7 novel, 7 kept. Recall 0.32, retention 1.0 → kept.
+- Distillation: recall 0.32, retention 1.0 → kept. Night ≈ 50 GPU minutes.
+- 22 dreams kept in all: 17 "focus", 5 "wild". Example: "What's the threshold for a SEV1 payment
+  failure?" → "payments fail for more than 5 minutes."
+
+The no-dreams night: recall 0.14 → 0.27 (NREM kept) → 0.36 (distillation kept). Each arm writes its
+own quiz, so recall numbers can't be compared across arms; the shared exam is the fair comparison.
+
+Checks that the run is sound:
+- The dreamer's exam was answered by its trained adapter (server log), Hermes' by the base model.
+- No answer was cut off (no "length" finishes). No tool errors.
+- Adapter switch check before the run: base answers identical before and after a swap.
+- Exit code 134 after the scores were written (the known thread-teardown crash; harmless).
+- Cost ≈ 4.3 h on g6.xlarge (L4) ≈ $3.5.
+
+Weak spots (honest):
+- 30 tasks: a 5-task gap is not significant. Run-to-run noise is about ±2 tasks (run 3).
+- The gate quiz is small (22 questions), so one keep/revert can be chance.
+- Most dreams are dropped (22 of 120 kept); 30% of rejects are "not real" (made-up details).
+- The dreamer's answers are shorter (median ~70 tokens vs ~100). Not worse here, but watch it.
+- Hermes' compression was often "blocked (ineffective)": its summaries run 500–1450 tokens.
+- One day, one seed. Not run: a second day, 60+ tasks, notes-off arm.
+
+## Before run 5: soundness check (18 Dec, ~10:00 UTC)
+- Judge vs 46 hand labels (written in this session): **46/46**.
+- Recall probe (64 hand-written fact questions, no chat, no notes) on run 4's day:
+  base 6/64, slept 33/64. The facts do reach the weights. Weakness: for updated facts it
+  recalled the old value (6/9) more than the new one (3/9).
+- Mini end-to-end (8 turns, 3 tasks): all arms 0/3, general 12/12; plumbing verified.
+
+## Next step
+- **60 tasks** on the same kind of day. If the dreamer keeps its 6:1 win rate, that is about 12–2,
+  p ≈ 0.01. Tasks written in the Claude Code session, as before. ~6–7 h, ≈ $6.
+- Then the niche prototype (finance ops / office manager): the dreamer gained most on
+  preferences, targets and new situations, which is that job.
+
+## Earlier runs
+
+Runs 2–4 in short: run 2's 16/30 was confounded (the dreamer kept the full chat); run 4, the first
+clean test, was 11/30 vs 11/30 (p = 1.0). Run 5 above has all the fixes since.
+
+### Run 2 (confounded)
+
+### Run 2 scores
 
 | | exam | latest | new-situation | preference | target | general |
 |---|---|---|---|---|---|---|
@@ -103,4 +161,6 @@ sleep is roughly flat now, but over months 100 steps won't cover the pile. Copy 
 - Run 2: `s3://selflearningagent-runs-658016735443/runs/ctxloss-dreamer-20261217-2210/`
 - Run 3: `.../runs/ctxloss-night-20261218-0502/`
 - Run 4: `.../runs/ctxloss-night2-20261218-0608/`
+- Soundness check: `.../runs/check5-20261218-1000/`
+- Run 5: `.../runs/ctxloss-run5-20261218-1100/` (dreams: `context_loss/naps/run3/nap0/dreams.jsonl`)
 - Each has `context_loss/results.json`, `paired.json`, `naps/`, `run.log`.
