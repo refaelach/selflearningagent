@@ -144,7 +144,10 @@ def test_night_mode_sleeps_once_on_the_whole_day(tmp_path, monkeypatch):
     run = _runner()
     log = [{"user": "Launch is March 3.", "reply": "Noted."},
            {"user": "Staging is kestrel-02.", "reply": "Saved."}]
-    assert run.day_messages(log) == [
+    assert run.day_messages(log) == [               # default: the user's words only
+        {"role": "user", "content": "Launch is March 3."},
+        {"role": "user", "content": "Staging is kestrel-02."}]
+    assert run.day_messages(log, "both") == [
         {"role": "user", "content": "Launch is March 3."},
         {"role": "assistant", "content": "Noted."},
         {"role": "user", "content": "Staging is kestrel-02."},
