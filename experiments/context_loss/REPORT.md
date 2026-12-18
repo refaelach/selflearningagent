@@ -1,12 +1,68 @@
-# Experiment 2 — final report (runs 2–5, 17–18 Dec 2026)
+# Experiment 2 — final report (runs 2–6, 17–18 Dec 2026)
 
-## Bottom line (run 5, the final run)
+## Bottom line (run 6, 60 tasks, the latest run)
+- **All three arms tied at 35/60:** Hermes alone, Hermes + dreamer, Hermes + sleep without dreams.
+- Dreamer vs Hermes: 7 won, 7 lost (p = 1.0). **Run 5's 15 vs 10 did not hold up.**
+- General skills held in every arm (12/12).
+- **Hypothesis: not supported.** Sleep changes answers (14 of 60 differ) but the gains and
+  losses cancel out.
+- Main cause found: the sleep **teaches stale values** (see below). Fix it before another run.
+
+## Run 6: dream fixes + 60 tasks (18 Dec, 21:00–23:45 UTC)
+Changes since run 5: dream replies may not invent details; dream checks and the self-quiz see the
+later updates of the day; small-talk lines are not dreamed on; 30 more hand-written tasks (60).
+
+| | exam | latest | new-situation | preference | target | general |
+|---|---|---|---|---|---|---|
+| Hermes alone | 35/60 | 11/15 | 6/16 | 9/14 | 9/15 | 12/12 |
+| Hermes + sleep, no dreams* | 35/60 | 10/15 | 8/16 | 9/14 | 8/15 | 12/12 |
+| Hermes + dreamer | 35/60 | 9/15 | 8/16 | 8/14 | 10/15 | 12/12 |
+
+\*Its only learning step was rejected by the gate, so it sat the exam as the plain model: a free
+repeat of Hermes alone. Same model twice: 2 won, 2 lost. So run-to-run noise is small here, and the
+dreamer's 14 changed answers are real changes, not noise. They just cancel out.
+
+Paired: dreamer vs Hermes 7–7 (p = 1.0); dreamer vs no-dreams 7–7 (p = 1.0).
+
+Why Hermes alone did better than in run 5: on the same first 30 tasks it scored 19/30 (run 5:
+10/30). The day's memory summaries kept more facts this time (7 compressions vs 8). The dreamer
+scored 22/30 on those 30 (run 5: 15/30). On the 30 new tasks: Hermes 16, dreamer 13.
+
+The dreamer's night:
+- NREM pass: recall 0.19 → 0.10, reverted.
+- Dream round 0: 59 dreams → **41 real** (run 5: 31 of 60), 32 novel, 15 kept. Recall 0.33 → kept.
+- Dream round 1: 34 real, 12 novel, 12 kept. Recall 0.29 → reverted.
+- Distillation: recall 0.38, retention 0.96 → kept. Night ≈ 16 GPU minutes on the L40S.
+- The small-talk filter dropped only 7 of 96 lines (16 are small talk). Weak.
+
+**What went wrong: stale values are taught during sleep.**
+- The dreamer lost "latest" tasks by giving the old value: sandbox card 4242 (twice), Ido as
+  billing owner. Hermes alone got these right.
+- The adapter's final training set (79 distilled examples) holds old values: budget $4,800, report
+  on Thursday, test card 4242. The distillation teacher writes them even though it now sees the
+  later updates; the 8B model often ignores "use the latest value". Distilled answers are never
+  run through the real-check.
+- A few stale dreams also passed the real-check ("fits the $4,800 budget").
+- Other dreamer misses: "$12.50" copied from an example; "eu-central-1" instead of us-east-1;
+  "SPRINGSALE2026X is valid" (codes are max 12 characters).
+
+**Fix for the next run (not run yet):**
+1. Before sleeping, merge the day into one "current facts" sheet: updates replace old values
+   (humans also reconsolidate a memory when it is updated).
+2. Quiz, dream and distill only from that sheet, never from raw early episodes.
+3. Run every training example, distilled ones included, through the real-check against the sheet.
+
+Checks that the run is sound: adapter-swap check passed; all 55 tests passed on the box; every
+arm sat the same 60 tasks after the same shared day; exit code 134 after the scores were written
+(the known harmless crash). Cost ≈ 2.75 h on g6e.xlarge ≈ $5.
+
+## Run 5 bottom line (kept for the record)
 - **Hermes + dreamer 15/30. Hermes alone 10/30. Hermes + sleep without dreams 11/30.**
 - The dreamer won 6 tasks Hermes missed and lost 1 (p = 0.125). Right direction, **not significant**.
 - Sleep without dreams barely moved (2 won, 1 lost, p = 1.0). So the gain points to the **dreams**,
   not just to training on the day.
 - General skills held in every arm (12/12): sleep did not make the model dumber.
-- **Hypothesis: supported in direction, not yet proven.** Next: 60 tasks (see below).
+- **Hypothesis: supported in direction, not yet proven.** Run 6 (60 tasks) then tested it: a tie.
 
 ## Run 5: all reviewer fixes, three arms, one shared day (18 Dec, 11:30–15:45 UTC)
 Setup: Hermes lives one 96-turn day once (8 compressions). All three arms sit the same 30-task
@@ -54,11 +110,10 @@ Weak spots (honest):
   recalled the old value (6/9) more than the new one (3/9).
 - Mini end-to-end (8 turns, 3 tasks): all arms 0/3, general 12/12; plumbing verified.
 
-## Next step
-- **60 tasks** on the same kind of day. If the dreamer keeps its 6:1 win rate, that is about 12–2,
-  p ≈ 0.01. Tasks written in the Claude Code session, as before. ~6–7 h, ≈ $6.
-- Then the niche prototype (finance ops / office manager): the dreamer gained most on
-  preferences, targets and new situations, which is that job.
+## Next step (after run 6)
+- Done: the 60-task run (run 6) — a tie, 35/60 for every arm.
+- Next: the "current facts" sheet fix (run 6 section), then rerun the same 60 tasks. ~3 h on
+  g6e ≈ $5. Hold the niche prototype until the dreamer beats Hermes alone on the 60 tasks.
 
 ## Earlier runs
 
@@ -163,4 +218,5 @@ sleep is roughly flat now, but over months 100 steps won't cover the pile. Copy 
 - Run 4: `.../runs/ctxloss-night2-20261218-0608/`
 - Soundness check: `.../runs/check5-20261218-1000/`
 - Run 5: `.../runs/ctxloss-run5-20261218-1100/` (dreams: `context_loss/naps/run3/nap0/dreams.jsonl`)
+- Run 6: `.../runs/ctxloss-run6-20261218-2100/` (training set: `context_loss/naps/run3/nap0/kept.jsonl`)
 - Each has `context_loss/results.json`, `paired.json`, `naps/`, `run.log`.
