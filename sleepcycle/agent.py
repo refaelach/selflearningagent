@@ -95,17 +95,23 @@ class Sleeper:
     naps: list = field(default_factory=list)
     pool: Optional[object] = None
 
-    def nap(self, text: str, n_turns: int = 0) -> dict:
+    def nap(self, text, n_turns: int = 0) -> dict:
+        """text: one episode, or a list of episodes (each judged and dreamed on its own)."""
         i = len(self.naps)                    # every attempt gets its own folder and row
+        parts = [text] if isinstance(text, str) else [t for t in text if t]
+        text = "\n".join(parts)
         if self.pool is None:
             from .experts import ExpertPool
             self.pool = ExpertPool(p_random=self.cfg.sleep.expert_p_random)
         night = os.path.join(self.work_dir, f"nap{i}")
         day = os.path.join(night, "episode")
         os.makedirs(day, exist_ok=True)
-        with open(os.path.join(day, f"turns-{i}.md"), "w", encoding="utf-8") as f:
-            f.write(text)
-        row = {"nap": i, "turns": n_turns, "chars": len(text), "slept": False,
+        for j, part in enumerate(parts):
+            name = f"turns-{i}.md" if len(parts) == 1 else f"turns-{i}-{j:02d}.md"
+            with open(os.path.join(day, name), "w", encoding="utf-8") as f:
+                f.write(part)
+        row = {"nap": i, "turns": n_turns, "chars": len(text), "episodes": len(parts),
+               "slept": False,
                "recall_before": None, "recall_after": None}
         try:
             rep = run_night(day, night, self.trainer, self.cfg, init_adapter=self.adapter,

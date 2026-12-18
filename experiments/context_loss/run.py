@@ -130,7 +130,8 @@ def day_messages(log: list) -> list:
                                      {"role": "assistant", "content": t["reply"]})]
 
 
-def arm_main(home: str, port: int, out_path: str, night: bool = False) -> None:
+def arm_main(home: str, port: int, out_path: str, night: int = 0) -> None:
+    """night > 0: sleep once after the day, on episodes of `night` user turns."""
     s = load_session()
     key = quiz.load_key(os.path.join(HERE, "key.json"))
     agent, history, log, compressions = _agent(port), [], [], 0
@@ -143,7 +144,7 @@ def arm_main(home: str, port: int, out_path: str, night: bool = False) -> None:
         print(f"turn {i + 1}: history {len(history)} msgs, compressions {compressions}",
               flush=True)
     if night:   # one sleep on the whole day, after work and before the exam
-        row = _post(port, "/nap", {"messages": day_messages(log)})
+        row = _post(port, "/nap", {"messages": day_messages(log), "episode_turns": night})
         print(f"night sleep: {row}", flush=True)
         if os.environ.get("DREAMER_LOG"):
             with open(os.environ["DREAMER_LOG"], "a", encoding="utf-8") as f:
@@ -170,11 +171,11 @@ def arm_main(home: str, port: int, out_path: str, night: bool = False) -> None:
 
 # ---------- the parent ----------
 
-def run_arm(name: str, brain, port: int, out: str, compress_at: int, night: bool = False) -> dict:
+def run_arm(name: str, brain, port: int, out: str, compress_at: int, night: int = 0) -> dict:
     brain.reset()
     home = os.path.join(out, name, "hermes_home")
     shutil.rmtree(home, ignore_errors=True)
-    night = night and ARMS[name]
+    night = night if ARMS[name] else 0
     # night mode: no nap plugin, so during the day both arms run the exact same Hermes
     setup_home(home, port, ARMS[name] and not night, compress_at)
     env = dict(os.environ, HERMES_HOME=home, OPENAI_BASE_URL=f"http://127.0.0.1:{port}/v1",
@@ -185,7 +186,7 @@ def run_arm(name: str, brain, port: int, out: str, compress_at: int, night: bool
     arm_out = os.path.join(out, name, "arm.json")
     py = os.environ.get("HERMES_PYTHON", sys.executable)   # Hermes may live in its own venv
     subprocess.run([py, os.path.abspath(__file__), "--arm-home", home,
-                    "--arm-out", arm_out, "--port", str(port)] + (["--arm-night"] if night else []),
+                    "--arm-out", arm_out, "--port", str(port)] + (["--arm-night", str(night)] if night else []),
                    env=env, check=True)
     with open(arm_out, encoding="utf-8") as f:
         res = json.load(f)
@@ -250,10 +251,12 @@ def main(argv=None):
                     help="skip the one-nap check that runs before the dreamer arm")
     ap.add_argument("--arm-home", help=argparse.SUPPRESS)
     ap.add_argument("--arm-out", help=argparse.SUPPRESS)
-    ap.add_argument("--arm-night", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--arm-night", type=int, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--sleep", choices=["naps", "night"], default="naps",
                     help="naps: nap before every Hermes compression; "
                          "night: one sleep on the whole day, before the exam")
+    ap.add_argument("--episode-turns", type=int, default=20,
+                    help="night mode: the day is cut into episodes of this many user turns")
     a = ap.parse_args(argv)
     if a.arm_home:
         return arm_main(a.arm_home, a.port, a.arm_out, a.arm_night)
@@ -285,7 +288,7 @@ def main(argv=None):
     try:
         for name in agents:
             results.append(run_arm(name, brain, a.port, a.out, a.compress_at,
-                                   night=a.sleep == "night"))
+                                   night=a.episode_turns if a.sleep == "night" else 0))
             with open(os.path.join(a.out, "results.json"), "w") as f:
                 json.dump(results, f, indent=2)
     finally:

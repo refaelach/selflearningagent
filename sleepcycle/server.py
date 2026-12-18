@@ -54,8 +54,13 @@ class Brain:
                 "usage": {"prompt_tokens": n_in, "completion_tokens": n_out,
                           "total_tokens": n_in + n_out}}
 
-    def nap(self, messages: list) -> dict:
+    def nap(self, messages: list, episode_turns: int = 0) -> dict:
+        """episode_turns > 0: cut the messages into episodes of that many user turns. A long day
+        as one episode is too much for the judge to read (a 96-turn day gave 0 real dreams)."""
         text = transcript(messages)
+        if episode_turns > 0:
+            text = [transcript(c) for c in episodes_of(messages, episode_turns)]
+            text = [t for t in text if t] or ""
         if self.frozen or not text:
             return {"slept": False, "skipped": "frozen" if self.frozen else "empty"}
         with self.lock:
@@ -63,6 +68,21 @@ class Brain:
 
     def state(self) -> dict:
         return {"adapter": self.sleeper.adapter, "naps": self.sleeper.naps, "frozen": self.frozen}
+
+
+def episodes_of(messages: list, turns: int) -> list:
+    """Split a message list into chunks that each start at a user message and hold `turns` of them."""
+    chunks, cur, n = [], [], 0
+    for m in messages:
+        if m.get("role") == "user":
+            if n == turns:
+                chunks.append(cur)
+                cur, n = [], 0
+            n += 1
+        cur.append(m)
+    if cur:
+        chunks.append(cur)
+    return chunks
 
 
 def make_handler(brain: Brain):
@@ -116,7 +136,8 @@ def make_handler(brain: Brain):
                     out = brain.chat(body)
                     return self._stream(out) if body.get("stream") else self._send(200, out)
                 if self.path == "/nap":
-                    return self._send(200, brain.nap(body.get("messages", [])))
+                    return self._send(200, brain.nap(body.get("messages", []),
+                                                     int(body.get("episode_turns") or 0)))
                 if self.path == "/reset":
                     brain.reset()
                     return self._send(200, brain.state())

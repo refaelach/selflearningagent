@@ -63,6 +63,17 @@ def test_server_naps_resets_and_freezes(tmp_path):
         _post(port, "/reset", {})
         assert _post(port, "/v1/chat/completions", ask)["choices"][0]["message"]["content"] \
             == "I don't know"
+        _post(port, "/freeze", {"on": False})
+        # a night sleep on one day cut into episodes: each episode gets its own file
+        more = facts + [{"role": "user", "content": f"{k} = {v}"} for k, v in
+                        [("owner", "Ido"), ("tracker", "BLU"), ("late fee", "1%"),
+                         ("refunds", "Dana")]]
+        night = _post(port, "/nap", {"messages": more, "episode_turns": 4})
+        assert night["slept"] is True and night["episodes"] == 2
+        assert sorted(p.name for p in tmp_path.glob("run1/nap0/episode/*")) == \
+            ["turns-0-00.md", "turns-0-01.md"]
+        assert _post(port, "/v1/chat/completions", ask)["choices"][0]["message"]["content"] \
+            == "kestrel-02"
     finally:
         srv.shutdown()
 
@@ -158,8 +169,19 @@ def test_night_mode_sleeps_once_on_the_whole_day(tmp_path, monkeypatch):
 
     monkeypatch.setattr(run.subprocess, "run", fake_run)
     monkeypatch.setattr(run.quiz, "grade", lambda *a, **k: {})
-    run.run_arm("dreamer", FakeBrain(), 8765, str(tmp_path), 8000, night=True)
+    run.run_arm("dreamer", FakeBrain(), 8765, str(tmp_path), 8000, night=20)
     assert not (tmp_path / "dreamer" / "hermes_home" / "plugins").exists()
-    assert "--arm-night" in calls[0]
-    run.run_arm("hermes", FakeBrain(), 8765, str(tmp_path), 8000, night=True)
+    assert calls[0][calls[0].index("--arm-night") + 1] == "20"
+    run.run_arm("hermes", FakeBrain(), 8765, str(tmp_path), 8000, night=20)
     assert "--arm-night" not in calls[1]
+
+
+def test_a_long_day_is_cut_into_episodes():
+    from sleepcycle.server import episodes_of
+    msgs = []
+    for i in range(5):
+        msgs += [{"role": "user", "content": f"fact {i}"}, {"role": "assistant", "content": "ok"}]
+    chunks = episodes_of(msgs, 2)
+    assert [len(c) for c in chunks] == [4, 4, 2]
+    assert all(c[0]["role"] == "user" for c in chunks)
+    assert sum(chunks, []) == msgs
