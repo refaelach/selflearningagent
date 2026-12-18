@@ -106,10 +106,33 @@ def _tokenizer(model_id):
     return tok
 
 
+def _swap_adapter(model, had_adapter: bool, adapter_path):
+    """Change the adapter on the resident base model, no reload from disk. unload() removes the
+    LoRA layers WITHOUT merging, so the base weights are untouched."""
+    if had_adapter:
+        model = model.unload()
+        try:
+            del model.peft_config
+        except AttributeError:
+            pass
+    if adapter_path:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, adapter_path)
+    model.eval()
+    return model
+
+
 def _load(model_id, adapter_path=None):
     key = (model_id, adapter_path)
     if _LIVE["key"] == key:
         return _LIVE["model"], _LIVE["tok"]
+    if _LIVE["model"] is not None and _LIVE["key"][0] == model_id:
+        t0 = time.time()
+        model = _swap_adapter(_LIVE["model"], bool(_LIVE["key"][1]), adapter_path)
+        _LIVE.update(key=key, model=model)
+        log(f"adapter swap -> {os.path.basename(adapter_path) if adapter_path else 'base'} "
+            f"({time.time() - t0:.0f}s)")
+        return model, _LIVE["tok"]
     _free_live()
     import torch
     from transformers import AutoModelForCausalLM

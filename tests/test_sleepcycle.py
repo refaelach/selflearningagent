@@ -284,3 +284,59 @@ def test_pretrained_downloads_when_the_local_cache_is_partial():
 
     assert _pretrained(Tok, "m") == "tok"
     assert calls == [True, False]
+
+
+def test_adapter_switch_reuses_the_resident_base(monkeypatch):
+    """Base <-> adapter switches swap LoRA layers on the loaded model; only a new model id
+    reloads from disk."""
+    import sys
+    import types
+    loads, events = [], []
+
+    class Base:
+        def eval(self):
+            return self
+
+    class Peft:
+        def __init__(self, base, path):
+            self.base, self.path = base, path
+            events.append(("wrap", path))
+
+        @classmethod
+        def from_pretrained(cls, base, path):
+            return cls(base, path)
+
+        def unload(self):
+            events.append(("unload", self.path))
+            return self.base
+
+        def eval(self):
+            return self
+
+    class Auto:
+        @staticmethod
+        def from_pretrained(model_id, **kw):
+            loads.append(model_id)
+            return Base()
+
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(bfloat16="bf16"))
+    monkeypatch.setitem(sys.modules, "transformers",
+                        types.SimpleNamespace(AutoModelForCausalLM=Auto))
+    monkeypatch.setitem(sys.modules, "peft", types.SimpleNamespace(PeftModel=Peft))
+    monkeypatch.setattr(backends, "_tokenizer", lambda mid: "tok")
+    monkeypatch.setattr(backends, "_free_live", lambda: backends._LIVE.update(
+        key=None, model=None, tok=None))
+    backends._LIVE.update(key=None, model=None, tok=None)
+    try:
+        m0, _ = backends._load("m")
+        m1, _ = backends._load("m", "/a/one")
+        m2, _ = backends._load("m", "/a/two")
+        m3, _ = backends._load("m")
+        assert loads == ["m"]
+        assert isinstance(m1, Peft) and m1.base is m0 and m2.base is m0 and m3 is m0
+        assert events == [("wrap", "/a/one"), ("unload", "/a/one"), ("wrap", "/a/two"),
+                          ("unload", "/a/two")]
+        backends._load("other")
+        assert loads == ["m", "other"]
+    finally:
+        backends._LIVE.update(key=None, model=None, tok=None)
