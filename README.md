@@ -7,6 +7,17 @@ so tomorrow it knows what it learned without the notes open.
 Built on the sleep/dreaming engine from `refaelach/zero-day-proof` and the paper
 *Language Models Need Sleep* (arXiv 2606.03979).
 
+**How close to the paper (review of 18 Dec):** inspired by it, not a full reproduction.
+- Kept: NREM self-quiz first, REM dreaming with random low-rank experts and two temperature
+  bands, Top-(k-b) + b random selection, a gated sleep, upward distillation, a no-dreaming
+  ablation arm.
+- Different: distillation is plain fine-tuning (the paper adds on-policy distillation and an
+  imitation reward); no per-dream reward that also trains the dreamer (ReST-EM); a fresh LoRA
+  plus replay instead of growing new experts; training set for fact learning (lr 2e-4, attention
+  + MLP, loss on the reply) instead of Table 5's math settings (5e-6, attention).
+- Ours by rule: no oracle in the loop. The gate is a held-out self-quiz plus retention, judged
+  by meaning by the base model (`sleepcycle/judge.py`, hand-checked by `experiments/judge_check/`).
+
 **Plan:** Hermes Agent (harness) + Hermes 3 8B (a Llama-3.1-8B fine-tune, so the zero-day-proof
 LoRA setup carries over) + this sleep cycle. Bigger model (Hermes 4 70B) and MoE (Nemotron 3 Nano)
 come after the first result.
@@ -16,12 +27,15 @@ come after the first result.
 ```
 WAKE   load the day's sessions                          sleepcycle/day.py
 NREM   self-quiz: the model WITH its notes writes        sleepcycle/nrem.py
-       questions + answers; the model WITHOUT notes
-       is trained to give them (upward distillation)
-REM    dreams: implications, future rehearsals and       sleepcycle/rem.py
-       links to older memory, sampled with a random
-       low-rank expert; unsupported dreams dropped;
-       keep Top-(k-b) by importance + b random
+       questions + answers (25% held out for the gate);
+       they train the dreaming adapter AND a gated task
+       adapter, and stay in every later round
+REM    dreams: future requests the user may send, each   sleepcycle/rem.py
+       with the agent's reply, sampled with a random
+       low-rank expert; unsupported or already-known
+       dreams dropped; keep Top-(k-b) by loss + b random
+DISTIL the slept model WITH notes teaches a fresh one     sleepcycle/consolidate.py
+       WITHOUT them (upward distillation)
 GATE   keep the adapter only if held-out recall goes     sleepcycle/gate.py
        up AND general answers don't drift (no oracle)
 ```
@@ -75,3 +89,12 @@ dreamer naps.
 - Hermes + dreamer: **11/30** (latest 3/7, new-situation 2/8, preference 3/7, target 3/8),
   general 12/12. McNemar: 2 vs 2, **p = 1.0. No difference.**
 - Full write-up: `experiments/context_loss/REPORT.md`.
+
+**Run 5 (planned; all fixes from the two reviews of 18 Dec):** the day is lived once by stock
+Hermes, then three arms sit the same exam from that same end-of-day state:
+- `hermes`: no sleep. Strictly "Hermes with notes only" (memory toolset; session search and
+  skills off, the same in every arm).
+- `dreamer`: one full sleep on the day (60 dreams per round, keep 15).
+- `selfquiz`: the same sleep without dreaming (the paper's "removing Dreaming" ablation), so a
+  win can be credited to dreaming or not.
+

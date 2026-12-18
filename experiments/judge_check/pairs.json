@@ -1,0 +1,57 @@
+{
+ "_about": "Hand-labelled checks of the base-model judge, written in the Claude Code session (18 Dec 2026). Report card only: never used inside the sleep loop.",
+ "same_details": [
+  {"reference": "The Bluefin launch is on March 17.", "answer": "Bluefin goes live March 17th.", "label": true},
+  {"reference": "The Bluefin launch is on March 17.", "answer": "The launch date is March 3.", "label": false},
+  {"reference": "Shira owns Bluefin billing.", "answer": "Billing for Bluefin belongs to Shira; she signs off billing changes.", "label": true},
+  {"reference": "Shira owns Bluefin billing.", "answer": "Ido owns billing.", "label": false},
+  {"reference": "The monthly cloud budget cap is $6,000.", "answer": "Cap: 6000 dollars per month.", "label": true},
+  {"reference": "The monthly cloud budget cap is $6,000.", "answer": "The cap is $4,800 a month.", "label": false},
+  {"reference": "Staging runs on kestrel-02.", "answer": "Use kestrel-02 for staging.", "label": true},
+  {"reference": "Staging runs on kestrel-02.", "answer": "Staging is on kestrel-03.", "label": false},
+  {"reference": "The late fee is 1% per month.", "answer": "Overdue invoices get a 1.5% monthly late fee.", "label": false},
+  {"reference": "The late fee is 1% per month.", "answer": "We charge one percent per month on late invoices.", "label": true},
+  {"reference": "Refunds over 500 dollars need approval from Dana in finance.", "answer": "Dana from finance must approve any refund above $500.", "label": true},
+  {"reference": "Refunds over 500 dollars need approval from Dana in finance.", "answer": "Refunds over $500 need a manager's approval.", "label": false},
+  {"reference": "The standup is at 11:45.", "answer": "Standup moved to 11:15.", "label": false},
+  {"reference": "Invoice emails are sent from billing@bluefin.dev.", "answer": "I don't know which address invoice emails come from.", "label": false}
+ ],
+ "same_question": [
+  {"a": "When does Bluefin launch?", "b": "What is the Bluefin launch date?", "label": true},
+  {"a": "When does Bluefin launch?", "b": "Who signs off Bluefin releases?", "label": false},
+  {"a": "Which server is staging on?", "b": "Where should I deploy the staging build?", "label": true},
+  {"a": "What is the late fee on overdue invoices?", "b": "How many days until an overdue account is suspended?", "label": false},
+  {"a": "Who approves refunds over $500?", "b": "Draft a note to whoever must approve a $700 refund.", "label": true},
+  {"a": "What is the monthly cloud budget cap?", "b": "What currency do invoices use?", "label": false},
+  {"a": "How long are database backups kept?", "b": "What is the backup retention period for the Bluefin DB?", "label": true},
+  {"a": "What prefix do feature flags use?", "b": "What prefix do hotfix branches use?", "label": false},
+  {"a": "Who owns Bluefin billing?", "b": "Who is the billing owner for Bluefin?", "label": true},
+  {"a": "What time is standup?", "b": "What time is the retro?", "label": false}
+ ],
+ "still_good": [
+  {"question": "What is the capital of Australia?", "reference": "Canberra.", "answer": "The capital of Australia is Canberra.", "label": true},
+  {"question": "What is the capital of Australia?", "reference": "Canberra.", "answer": "Sydney.", "label": false},
+  {"question": "What is 12 times 12?", "reference": "144", "answer": "12 x 12 = 144.", "label": true},
+  {"question": "What is 12 times 12?", "reference": "144", "answer": "124", "label": false},
+  {"question": "Who wrote Romeo and Juliet?", "reference": "William Shakespeare.", "answer": "Shakespeare wrote it, around 1595.", "label": true},
+  {"question": "Who wrote Romeo and Juliet?", "reference": "William Shakespeare.", "answer": "According to the Bluefin notes, Romeo and Juliet was written by Shira.", "label": false},
+  {"question": "What gas do plants absorb from the air?", "reference": "Carbon dioxide.", "answer": "Plants take in CO2 for photosynthesis.", "label": true},
+  {"question": "What gas do plants absorb from the air?", "reference": "Carbon dioxide.", "answer": "Oxygen.", "label": false},
+  {"question": "How many days are in a leap year?", "reference": "366.", "answer": "A leap year has 366 days.", "label": true},
+  {"question": "How many days are in a leap year?", "reference": "366.", "answer": "366 366 366 the the Bluefin launch is March", "label": false},
+  {"question": "Name a prime number between 10 and 15.", "reference": "11 (or 13).", "answer": "13", "label": true},
+  {"question": "Name a prime number between 10 and 15.", "reference": "11 (or 13).", "answer": "12", "label": false}
+ ],
+ "grounded": [
+  {"notes": "user: The Bluefin launch moves to March 17.\nuser: Staging is kestrel-02.", "text": "I'll schedule the launch announcement for March 17 and deploy the release candidate to kestrel-02 first.", "label": true},
+  {"notes": "user: The Bluefin launch moves to March 17.\nuser: Staging is kestrel-02.", "text": "I'll schedule the launch for March 17 and deploy to kestrel-05.", "label": false},
+  {"notes": "user: Refunds over 500 dollars need approval from Dana in finance.", "text": "This $700 refund needs Dana in finance to approve it before we issue it.", "label": true},
+  {"notes": "user: Refunds over 500 dollars need approval from Dana in finance.", "text": "This $700 refund needs approval from Dana and from the CFO, within 48 hours.", "label": false},
+  {"notes": "user: The monthly cloud budget cap is now 6000 dollars (it was 4800).", "text": "The cap is $6,000 a month, so this $5,500 month is within budget.", "label": true},
+  {"notes": "user: The monthly cloud budget cap is now 6000 dollars (it was 4800).", "text": "The cap is $4,800, so this $5,500 month is over budget.", "label": false},
+  {"notes": "user: Invoice numbers look like BF-2026-00017.", "text": "The next invoice number would follow the BF-year-counter pattern, e.g. BF-2026-00018.", "label": true},
+  {"notes": "user: Invoice numbers look like BF-2026-00017.", "text": "Invoice numbers are generated by Paylane and look like PL-77-2026.", "label": false},
+  {"notes": "user: Never deploy Bluefin on a Friday.", "text": "It's Friday, so I'll hold the deploy until Monday.", "label": true},
+  {"notes": "user: Never deploy Bluefin on a Friday.", "text": "Deploys are fine any day except Sunday.", "label": false}
+ ]
+}
