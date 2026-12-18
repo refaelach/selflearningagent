@@ -3,8 +3,10 @@
 Both arms are stock Hermes Agent (its own notes, summaries and compression) on the same local
 model. The only difference: in the dreamer arm, right before Hermes compresses old messages, a
 plugin naps on them (trains them into the model's LoRA). Then both take the same 30-task exam.
-With --sleep night the dreamer arm runs plain Hermes all day and sleeps once on the whole day
-before the exam (the way people consolidate at night).
+With --sleep night the day is lived ONCE by stock Hermes on the base model, then each arm starts
+from that same end-of-day state: hermes (no sleep; "Hermes with notes only": the memory toolset,
+no session search or skills), dreamer (one full sleep on the day), selfquiz (the same sleep
+without dreaming, the paper's "removing Dreaming" ablation). The exam is paired across arms.
 
   1. Onboarding: 80 Bluefin messages, then 16 busywork tasks, in one Hermes session.
   2. Exam: each task asked once, from that same point (notes restored each time). Naps are
@@ -58,6 +60,9 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
         # Both arms get the long window; it changes nothing for a compression that finishes in time.
         "  context_timeout_seconds: 3600", "  context_total_ceiling_seconds: 7200",
         "memory:", "  memory_enabled: true", "  user_profile_enabled: true",
+        # no hidden background memory review: it forks a second agent on the same GPU, its
+        # writes land at random times, and the next turn cancels it
+        "  nudge_interval: 0",
     ]
     if dreamer:
         lines.append("  provider: dreamer")
@@ -96,7 +101,7 @@ def _agent(port: int):
     from run_agent import AIAgent
     return AIAgent(base_url=f"http://127.0.0.1:{port}/v1", api_key="local", provider="custom",
                    model=MODEL_NAME, enabled_toolsets=["memory"], quiet_mode=True,
-                   skip_context_files=True, max_iterations=6)
+                   skip_context_files=True, skip_background_review=True, max_iterations=6)
 
 
 def _reply(res: dict) -> str:
@@ -173,7 +178,115 @@ def arm_main(home: str, port: int, out_path: str, night: int = 0, sleep_on: str 
                    "probes": grade_rows(key, answers)}, f, indent=2)
 
 
+TOOL_ERROR = ("memory limit", "batch operation")   # Hermes memory-tool failures (report only)
+
+
+def day_main(home: str, port: int, day_dir: str) -> None:
+    """Night mode: live the day once (stock Hermes, base model) and save it for every arm."""
+    s = load_session()
+    agent, history, log, compressions = _agent(port), [], [], 0
+    for i, msg in enumerate(s["teach"] + s["filler"]):
+        res = agent.run_conversation(msg, conversation_history=history)
+        new = res.get("messages", [])
+        compressions += len(new) < len(history) + 2
+        history = new
+        log.append({"turn": i + 1, "user": msg, "reply": _reply(res), "history": len(history)})
+        print(f"turn {i + 1}: history {len(history)} msgs, compressions {compressions}",
+              flush=True)
+    os.makedirs(day_dir, exist_ok=True)
+    with open(os.path.join(day_dir, "day.json"), "w", encoding="utf-8") as f:
+        json.dump({"compressions": compressions, "log": log, "history": history,
+                   "notes_chars": notes_chars(home)}, f, indent=2)
+
+
+def exam_main(home: str, port: int, day_dir: str, out_path: str) -> None:
+    """Night mode: the exam from the end of the shared day (its history, its notes restored
+    before every task), on whatever model the server serves now."""
+    with open(os.path.join(day_dir, "day.json"), encoding="utf-8") as f:
+        day = json.load(f)
+    key = quiz.load_key(os.path.join(HERE, "key.json"))
+    mem = os.path.join(home, "memories")
+    snap = mem + ".snapshot"
+    if os.path.isdir(mem):
+        shutil.copytree(mem, snap, dirs_exist_ok=True)
+    answers = []
+    for q in key:
+        if os.path.isdir(snap):
+            shutil.rmtree(mem, ignore_errors=True)
+            shutil.copytree(snap, mem)
+        res = _agent(port).run_conversation(q["prompt"],
+                                            conversation_history=copy.deepcopy(day["history"]))
+        answers.append(_reply(res))
+        print(f"exam {q['id']} done", flush=True)
+    probes = grade_rows(key, answers)
+    probes["tool_error_answers"] = sum(any(t in (a or "").lower() for t in TOOL_ERROR)
+                                       for a in answers)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"compressions": day["compressions"], "notes_chars": day["notes_chars"],
+                   "probes": probes}, f, indent=2)
+
+
 # ---------- the parent ----------
+
+NIGHT_ARMS = {"hermes": None, "dreamer": True, "selfquiz": False}   # sleep: none / full / no REM
+
+
+def _hermes(args: list, home: str, port: int, out: str) -> None:
+    env = dict(os.environ, HERMES_HOME=home, OPENAI_BASE_URL=f"http://127.0.0.1:{port}/v1",
+               OPENAI_API_KEY="local")
+    if os.environ.get("HERMES_PYTHONPATH"):
+        env["PYTHONPATH"] = os.environ["HERMES_PYTHONPATH"]
+    py = os.environ.get("HERMES_PYTHON", sys.executable)
+    subprocess.run([py, os.path.abspath(__file__), "--port", str(port)] + args,
+                   env=env, check=True)
+
+
+def run_shared_day(brain, port: int, out: str, compress_at: int, episode_turns: int,
+                   sleep_on: str, cfg, arms: list) -> list:
+    """Night mode, paired: one day (stock Hermes, base model), then per arm: back to the base
+    model, sleep on that day (or not), and the same exam from the same end-of-day state.
+    Arms: hermes (no sleep), dreamer (full sleep), selfquiz (sleep without dreaming)."""
+    day_dir = os.path.join(out, "day")
+    day_home = os.path.join(day_dir, "hermes_home")
+    shutil.rmtree(day_dir, ignore_errors=True)
+    brain.reset(cfg)
+    setup_home(day_home, port, False, compress_at)
+    _hermes(["--arm-home", day_home, "--arm-day", day_dir], day_home, port, out)
+    with open(os.path.join(day_dir, "day.json"), encoding="utf-8") as f:
+        log = json.load(f)["log"]
+    results = []
+    for name in arms:
+        sleep = NIGHT_ARMS[name]
+        arm_cfg = cfg if sleep is not False else dataclasses.replace(
+            cfg, sleep=dataclasses.replace(cfg.sleep, dream=False))
+        brain.reset(arm_cfg)
+        night = None
+        if sleep is not None:
+            night = brain.nap(day_messages(log, sleep_on), episode_turns)
+            print(f"{name} night: {night}", flush=True)
+        home = os.path.join(out, name, "hermes_home")
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.copytree(day_home, home)
+        arm_out = os.path.join(out, name, "arm.json")
+        _hermes(["--arm-home", home, "--arm-exam", day_dir, "--arm-out", arm_out], home, port,
+                out)
+        with open(arm_out, encoding="utf-8") as f:
+            res = json.load(f)
+        res.update(agent=name, naps=[night] if night else [],
+                   general=quiz.grade(brain.gen(), quiz.load_key(GENERAL_KEY), GENERAL_SYSTEM,
+                                      max_new_tokens=96))
+        results.append(res)
+        with open(os.path.join(out, "results.json"), "w") as f:
+            json.dump(results, f, indent=2)
+    return results
+
+
+def pairs(results: list) -> dict:
+    """McNemar for every arm against plain Hermes, and dreamer against selfquiz."""
+    by = {r["agent"]: r["probes"]["rows"] for r in results}
+    want = [(a, "hermes") for a in ("dreamer", "selfquiz")] + [("dreamer", "selfquiz")]
+    return {f"{a}_vs_{b}": quiz.paired(by[a], by[b]) for a, b in want if a in by and b in by}
+
 
 def run_arm(name: str, brain, port: int, out: str, compress_at: int, night: int = 0,
             sleep_on: str = "user") -> dict:
@@ -229,10 +342,9 @@ def summary(results: list) -> str:
                      + f"  {r['general']['correct']:>2}/{r['general']['total']:<5}"
                      + f"  {sum(n['slept'] for n in r['naps'])}/{len(r['naps']):<3}"
                      + f"  {sum(r.get('notes_chars', {}).values())}")
-    by = {r["agent"]: r for r in results}
-    if "hermes" in by and "dreamer" in by:
-        t = quiz.paired(by["dreamer"]["probes"]["rows"], by["hermes"]["probes"]["rows"])
-        lines.append(f"only dreamer passed {t['only_a']}, only hermes passed {t['only_b']}, "
+    for k, t in pairs(results).items():
+        a, b = k.split("_vs_")
+        lines.append(f"only {a} passed {t['only_a']}, only {b} passed {t['only_b']}, "
                      f"McNemar exact p = {t['p_value']:.4f}")
     return "\n".join(lines)
 
@@ -259,6 +371,10 @@ def main(argv=None):
     ap.add_argument("--arm-out", help=argparse.SUPPRESS)
     ap.add_argument("--arm-night", type=int, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--arm-sleep-on", default="user", help=argparse.SUPPRESS)
+    ap.add_argument("--arm-day", help=argparse.SUPPRESS)
+    ap.add_argument("--arm-exam", help=argparse.SUPPRESS)
+    ap.add_argument("--night-arms", default="hermes,dreamer,selfquiz",
+                    help="night mode: arms on the shared day (hermes = Hermes with notes only)")
     ap.add_argument("--sleep-on", choices=["user", "both"], default="user",
                     help="night mode: sleep on the user's messages only, or with the agent's replies")
     ap.add_argument("--sleep", choices=["naps", "night"], default="naps",
@@ -267,11 +383,20 @@ def main(argv=None):
     ap.add_argument("--episode-turns", type=int, default=20,
                     help="night mode: the day is cut into episodes of this many user turns")
     a = ap.parse_args(argv)
+    if a.arm_home and a.arm_day:
+        return day_main(a.arm_home, a.port, a.arm_day)
+    if a.arm_home and a.arm_exam:
+        return exam_main(a.arm_home, a.port, a.arm_exam, a.arm_out)
     if a.arm_home:
         return arm_main(a.arm_home, a.port, a.arm_out, a.arm_night, a.arm_sleep_on)
     agents = [x.strip() for x in a.agents.split(",") if x.strip()]
     if not agents or set(agents) - set(ARMS):
         raise SystemExit("--agents takes hermes and/or dreamer")
+    night_arms = [x.strip() for x in a.night_arms.split(",") if x.strip()]
+    if a.sleep == "night" and (not night_arms or set(night_arms) - set(NIGHT_ARMS)):
+        raise SystemExit("--night-arms takes hermes, dreamer and/or selfquiz")
+    if a.sleep == "night" and a.baseline:
+        raise SystemExit("night mode runs its own hermes arm on the shared day: no --baseline")
     from sleepcycle.backends import HFTrainer, preflight
     from sleepcycle.config import DEFAULT
     from sleepcycle.server import Brain, serve
@@ -284,16 +409,28 @@ def main(argv=None):
     if a.train_steps is not None:
         cfg = dataclasses.replace(cfg, train=dataclasses.replace(cfg.train,
                                                                  train_steps=a.train_steps))
+    t = cfg.train
     print(f"engine: rounds {cfg.sleep.rounds}, dreams {cfg.sleep.dreams_per_round}, "
-          f"keep {cfg.sleep.keep_per_round}, steps {cfg.train.train_steps}, "
-          f"lr {cfg.train.learning_rate}", flush=True)
+          f"keep {cfg.sleep.keep_per_round}, steps {t.train_steps}, epochs {t.train_epochs}, "
+          f"lr {t.learning_rate}, loss on {t.loss_on}, targets {','.join(t.lora_targets)}",
+          flush=True)
     preflight(cfg)
     os.makedirs(a.out, exist_ok=True)
     brain = Brain(HFTrainer(cfg), cfg, os.path.join(a.out, "naps"))
     srv = serve(brain, a.port)
     results = []
-    if "dreamer" in agents and not a.no_smoke:
+    if (("dreamer" in agents or a.sleep == "night") and not a.no_smoke):
         smoke_nap(brain, a.out)   # fail fast: a crash here costs minutes, not the whole run
+    if a.sleep == "night":
+        try:
+            results = run_shared_day(brain, a.port, a.out, a.compress_at, a.episode_turns,
+                                     a.sleep_on, cfg, night_arms)
+        finally:
+            srv.shutdown()
+        with open(os.path.join(a.out, "paired.json"), "w") as f:
+            json.dump(pairs(results), f, indent=2)
+        print("\n" + summary(results))
+        return
     try:
         for name in agents:
             results.append(run_arm(name, brain, a.port, a.out, a.compress_at,
@@ -307,11 +444,8 @@ def main(argv=None):
         with open(a.baseline, encoding="utf-8") as f:
             base = [r for r in json.load(f) if r.get("agent") == "hermes"]
         results = base[:1] + results
-    by = {r["agent"]: r for r in results}
-    if len(by) == 2:
-        with open(os.path.join(a.out, "paired.json"), "w") as f:
-            json.dump(quiz.paired(by["dreamer"]["probes"]["rows"], by["hermes"]["probes"]["rows"]),
-                      f, indent=2)
+    with open(os.path.join(a.out, "paired.json"), "w") as f:
+        json.dump(pairs(results), f, indent=2)
     print("\n" + summary(results))
 
 

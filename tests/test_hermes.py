@@ -1,5 +1,6 @@
 """The Hermes bridge: message format, the model server, the dreamer plugin's nap call."""
 import json
+import os
 import socket
 import urllib.request
 
@@ -200,3 +201,52 @@ def test_a_long_day_is_cut_into_episodes():
     assert [len(c) for c in chunks] == [4, 4, 2]
     assert all(c[0]["role"] == "user" for c in chunks)
     assert sum(chunks, []) == msgs
+
+
+def test_night_mode_lives_one_day_and_sleeps_each_arm_on_it(tmp_path, monkeypatch):
+    run = _runner()
+    from sleepcycle.config import DEFAULT
+    resets, naps, cmds = [], [], []
+
+    class FakeBrain:
+        def reset(self, cfg=None):
+            resets.append(cfg)
+
+        def nap(self, messages, episode_turns=0):
+            naps.append((resets[-1].sleep.dream, len(messages), episode_turns))
+            return {"slept": True}
+
+        def gen(self):
+            return None
+
+    def fake_run(cmd, env, check):
+        cmds.append(cmd)
+        if "--arm-day" in cmd:
+            d = cmd[cmd.index("--arm-day") + 1]
+            os.makedirs(os.path.join(d, "hermes_home", "memories"), exist_ok=True)
+            with open(os.path.join(d, "day.json"), "w") as f:
+                json.dump({"log": [{"user": "Launch is March 3.", "reply": "Noted."}],
+                           "history": [], "compressions": 0, "notes_chars": {}}, f)
+        else:
+            rows = [{"id": "t1", "correct": "dreamer" in cmd[cmd.index("--arm-out") + 1]}]
+            with open(cmd[cmd.index("--arm-out") + 1], "w") as f:
+                json.dump({"probes": {"rows": rows, "by_scenario": {}}}, f)
+
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run.quiz, "grade", lambda *a, **k: {"correct": 0, "total": 0})
+    res = run.run_shared_day(FakeBrain(), 8765, str(tmp_path), 8000, 20, "user", DEFAULT,
+                             ["hermes", "dreamer", "selfquiz"])
+    assert [r["agent"] for r in res] == ["hermes", "dreamer", "selfquiz"]
+    assert sum("--arm-day" in c for c in cmds) == 1               # the day is lived once
+    assert naps == [(True, 1, 20), (False, 1, 20)]                # dreamer dreams, selfquiz not
+    assert res[0]["naps"] == [] and res[1]["naps"] == [{"slept": True}]
+    homes = {c[c.index("--arm-home") + 1] for c in cmds if "--arm-exam" in c}
+    assert len(homes) == 3                                         # each arm its own copy
+    p = run.pairs(res)
+    assert set(p) == {"dreamer_vs_hermes", "selfquiz_vs_hermes", "dreamer_vs_selfquiz"}
+    assert p["dreamer_vs_hermes"]["only_a"] == 1
+
+
+def test_hermes_config_has_no_background_review():
+    run = _runner()
+    assert "nudge_interval: 0" in run.config_yaml(8765, False, 8000)
