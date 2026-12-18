@@ -250,3 +250,11 @@ def test_night_mode_lives_one_day_and_sleeps_each_arm_on_it(tmp_path, monkeypatc
 def test_hermes_config_has_no_background_review():
     run = _runner()
     assert "nudge_interval: 0" in run.config_yaml(8765, False, 8000)
+
+
+def test_smoke_limits_cut_only_when_set(monkeypatch):
+    run = _runner()
+    monkeypatch.delenv("CTX_LIMIT_DAY", raising=False)
+    assert run._limit("CTX_LIMIT_DAY", [1, 2, 3]) == [1, 2, 3]
+    monkeypatch.setenv("CTX_LIMIT_DAY", "2")
+    assert run._limit("CTX_LIMIT_DAY", [1, 2, 3]) == [1, 2]

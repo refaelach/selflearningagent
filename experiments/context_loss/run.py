@@ -181,11 +181,17 @@ def arm_main(home: str, port: int, out_path: str, night: int = 0, sleep_on: str 
 TOOL_ERROR = ("memory limit", "batch operation")   # Hermes memory-tool failures (report only)
 
 
+def _limit(name: str, items: list) -> list:
+    """Smoke checks only: CTX_LIMIT_DAY / CTX_LIMIT_EXAM cut the day / exam to the first n."""
+    n = int(os.environ.get(name) or 0)
+    return items[:n] if n > 0 else items
+
+
 def day_main(home: str, port: int, day_dir: str) -> None:
     """Night mode: live the day once (stock Hermes, base model) and save it for every arm."""
     s = load_session()
     agent, history, log, compressions = _agent(port), [], [], 0
-    for i, msg in enumerate(s["teach"] + s["filler"]):
+    for i, msg in enumerate(_limit("CTX_LIMIT_DAY", s["teach"] + s["filler"])):
         res = agent.run_conversation(msg, conversation_history=history)
         new = res.get("messages", [])
         compressions += len(new) < len(history) + 2
@@ -204,7 +210,7 @@ def exam_main(home: str, port: int, day_dir: str, out_path: str) -> None:
     before every task), on whatever model the server serves now."""
     with open(os.path.join(day_dir, "day.json"), encoding="utf-8") as f:
         day = json.load(f)
-    key = quiz.load_key(os.path.join(HERE, "key.json"))
+    key = _limit("CTX_LIMIT_EXAM", quiz.load_key(os.path.join(HERE, "key.json")))
     mem = os.path.join(home, "memories")
     snap = mem + ".snapshot"
     if os.path.isdir(mem):

@@ -223,12 +223,18 @@ def main(argv=None):
     ap.add_argument("--memory", help="long-term memory file (e.g. MEMORY.md) for dreams")
     ap.add_argument("--init-adapter")
     ap.add_argument("--replay", help="kept.jsonl from the previous night")
+    ap.add_argument("--rounds", type=int, help="cap on REM rounds (default: config)")
+    ap.add_argument("--dreams", type=int, help="dreams per round (default: config)")
+    ap.add_argument("--keep", type=int, help="dreams kept per round (default: config)")
     a = ap.parse_args(argv)
+    from dataclasses import replace
     from .backends import HFTrainer, preflight
-    preflight(DEFAULT)
+    over = {k: v for k, v in (("rounds", a.rounds), ("dreams_per_round", a.dreams),
+                              ("keep_per_round", a.keep)) if v is not None}
+    cfg = replace(DEFAULT, sleep=replace(DEFAULT.sleep, **over)) if over else DEFAULT
+    preflight(cfg)
     memory = open(a.memory, encoding="utf-8").read() if a.memory else ""
-    run_night(a.day, a.out, HFTrainer(DEFAULT), DEFAULT, memory, a.init_adapter,
-              _read_jsonl(a.replay))
+    run_night(a.day, a.out, HFTrainer(cfg), cfg, memory, a.init_adapter, _read_jsonl(a.replay))
 
 
 if __name__ == "__main__":
