@@ -2,8 +2,8 @@
 
 Each arm trains a fresh LoRA on the same examples (a kept.jsonl from a night) with its own
 learning rate and target layers, then answers the 64 recall questions (questions.json) and the
-gate's general prompts. Retention = closeness of the general answers to the base model's (the
-gate's own measure; the gate keeps a night only at >= 0.6).
+gate's general prompts. Retention = share of general answers the base model judges still correct
+next to its own (the gate's measure, judge.py; the gate keeps a night only at >= 0.9).
 
   python experiments/recall_probe/sweep.py --examples kept.jsonl --out runs/sweep
 """
@@ -47,7 +47,8 @@ def main(argv=None):
     rows = [json.loads(x) for x in open(a.examples, encoding="utf-8") if x.strip()]
     qs = json.load(open(os.path.join(HERE, "questions.json")))
     os.makedirs(a.out, exist_ok=True)
-    reference = gate.reference_answers(HFGenerator(cfg=DEFAULT))
+    base = HFGenerator(cfg=DEFAULT)
+    reference = gate.reference_answers(base)
     results = {}
     for name in a.arms.split(","):
         lr, targets = ARMS[name]
@@ -61,7 +62,7 @@ def main(argv=None):
         scored = [{"id": q["id"], "kind": q["kind"], "answer": ans, "score": probe.score(q, ans)}
                   for q, ans in zip(qs, answers)]
         summary = probe.summarize(scored)
-        summary["retention"] = round(gate.retention_score(gen, reference), 3)
+        summary["retention"] = round(gate.retention_score(gen, reference, base), 3)
         results[name] = {"lr": lr, "targets": list(targets), "summary": summary, "rows": scored}
         print(f"{name:18s} {json.dumps(summary)}", flush=True)
         with open(os.path.join(a.out, "results.json"), "w") as f:

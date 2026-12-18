@@ -8,7 +8,7 @@ from sleepcycle.config import DEFAULT, SleepConfig
 from sleepcycle.day import Episode, load_day
 from sleepcycle.night import run_night
 from sleepcycle.experts import ExpertPool
-from sleepcycle.reward import imitation_reward, normalize, select_dreams
+from sleepcycle.reward import normalize, select_dreams
 
 from fakes import FakeGenerator, FakeTrainer
 
@@ -46,8 +46,6 @@ def test_parse_qa_and_split():
 
 
 def test_imitation_reward_and_selection():
-    assert imitation_reward("Bluefin!", "bluefin") == 1.0
-    assert imitation_reward("abc", "xyz") == 0.0
     picked = select_dreams(list("abcdef"), [6, 5, 4, 3, 2, 1], k=3, b=1, seed=0)
     assert picked[:2] == ["a", "b"] and picked[2] in "cdef" and len(picked) == 3
     assert select_dreams(["a"], [1], k=3, b=1) == ["a"]
@@ -105,16 +103,38 @@ def test_ground_and_novelty_filters():
           rem.Dream("e1", "Say hi", "INVENTED fact")]
     real = rem.ground_filter(FakeGenerator(), ds, eps)
     assert [d.response for d in real] == ["The codename is Bluefin"]
-    assert rem.novel_filter(FakeGenerator(), real, set(), 0.7) == real
-    assert rem.novel_filter(FakeGenerator(), real, {normalize(real[0].request)}, 0.7) == []
+    judge = FakeGenerator()
+    assert rem.novel_filter(FakeGenerator(), real, set(), judge) == real
+    assert rem.novel_filter(FakeGenerator(), real, {normalize(real[0].request)}, judge) == []
     knows = FakeGenerator(memory=[(real[0].request, real[0].response)])
-    assert rem.novel_filter(knows, real, set(), 0.7) == []          # already known: not novel
-    # Reworded but the same fact: letters say new, the judge says same -> not novel.
+    assert rem.novel_filter(knows, real, set(), judge) == []        # already known: not novel
+    # Reworded but the same fact -> not novel; a different value -> novel.
     reworded = FakeGenerator(memory=[(real[0].request, "Bluefin, that's our codename")])
-    assert rem.novel_filter(reworded, real, set(), 0.7) == real
-    assert rem.novel_filter(reworded, real, set(), 0.7, judge=FakeGenerator()) == []
+    assert rem.novel_filter(reworded, real, set(), judge) == []
     wrong = FakeGenerator(memory=[(real[0].request, "It's Redfin")])
-    assert rem.novel_filter(wrong, real, set(), 0.7, judge=FakeGenerator()) == real
+    assert rem.novel_filter(wrong, real, set(), judge) == real
+
+
+def test_gate_questions_never_reach_training():
+    ds = [rem.Dream("e1", "What is the codename?", "Bluefin"),
+          rem.Dream("e1", "When is launch?", "March 17"),
+          rem.Dream("e2", "What is the codename?", "Bluefin")]
+    hold = [nrem.Probe("e1", "what is the codename", "Bluefin")]
+    kept = rem.drop_gate_questions(FakeGenerator(), ds, hold)
+    assert [(d.episode_id, d.request) for d in kept] == [("e1", "When is launch?"),
+                                                         ("e2", "What is the codename?")]
+
+
+def test_gate_scores_by_meaning():
+    probes = [nrem.Probe("e1", "What is the codename?", "Bluefin")]
+    student = FakeGenerator(memory=[("What is the codename?", "It is called Bluefin, I recall")])
+    judge = FakeGenerator()
+    ref = gate.reference_answers(judge)
+    recall, retention = gate.recall_and_retention(student, probes, ref, judge)
+    assert recall == 1.0 and retention == 1.0                        # reworded, still right
+    broken = FakeGenerator(memory=[("What is the codename?", "Redfin")], damaged=True)
+    assert gate.recall_and_retention(broken, probes, ref, judge) == (0.0, 0.0)
+    assert len(gate.RETENTION_PROMPTS) >= 20
 
 
 def test_quiz_grading():

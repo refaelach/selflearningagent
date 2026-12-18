@@ -6,12 +6,15 @@ FakeGenerator follows the prompt shapes in nrem/rem/gate/consolidate:
 - reply prompts (notes + request): answers from the notes;
 - grounding prompts: YES unless the text contains 'INVENTED';
 - same-meaning prompts: SAME if the answer holds the reference's value (after "is");
+- same-question prompts: SAME if both questions are equal after normalizing;
+- still-good prompts: BAD if the answer is 'garbled', else GOOD;
 - plain questions: answers from what its adapter was trained on, else "I don't know";
 - retention prompts: a fixed answer, changed if the adapter is marked as damaging.
 """
 import re
 
 from sleepcycle import gate
+from sleepcycle.reward import normalize
 
 _FACT = re.compile(r"^\s*(?:user:\s*)?([\w ]+?)\s*=\s*(.+?)\s*$", re.M)
 
@@ -37,6 +40,12 @@ class FakeGenerator:
         if p.startswith("Here are your notes"):
             focus = p.split("<focus>")[1].split("</focus>")[0]
             return "\n".join(f"Q: What is the {k}?\nA: {v}" for k, v in facts_in(focus))
+        if "<first>" in p and "Answer SAME or DIFFERENT" in p:
+            a = p.split("<first>\n")[1].split("\n</first>")[0]
+            b = p.split("<second>\n")[1].split("\n</second>")[0]
+            return "SAME" if normalize(a) == normalize(b) else "DIFFERENT"
+        if "Answer GOOD or BAD" in p:
+            return "BAD" if "garbled" in p.split("<answer>\n")[1] else "GOOD"
         if "Answer SAME or DIFFERENT" in p:
             ref = p.split("<reference>\n")[1].split("\n</reference>")[0]
             ans = p.split("<answer>\n")[1].split("\n</answer>")[0]

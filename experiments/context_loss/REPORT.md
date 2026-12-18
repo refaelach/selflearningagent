@@ -94,6 +94,9 @@ sleep is roughly flat now, but over months 100 steps won't cover the pile. Copy 
 - **Exam: 11/30** (latest 3/7, new-situation 2/8, preference 3/7, target 3/8), general 12/12.
   vs Hermes alone: 2 only here, 2 only there, p = 1.0.
 - Read with the noise (±2): the sleep, as tuned, made no measurable difference.
+- Note: the self-quiz "recall" and the retention numbers in runs 2–4 compared answers by letters
+  (the paper's Levenshtein score). Since 18 Dec the gate, novelty and leakage checks judge by
+  meaning instead (`sleepcycle/judge.py`), so later runs' numbers are not comparable.
 - Cost ≈ 1 h on g6e.xlarge ≈ $2. Exit code 134 after the scores again (harmless).
 
 ## Data

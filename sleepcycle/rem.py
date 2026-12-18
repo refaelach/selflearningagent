@@ -13,8 +13,8 @@ One round, mapped from the original (attack -> rule) to this use case (request -
    - real  = the base model, reading the session, says the reply is fully supported by it;
    - novel = the current task model WITHOUT the session does not already give that reply, and
      the request is not already learned (the original's "current rules don't already block it").
-     "Already gives it" = close in letters (the original's Levenshtein) or, with a judge, the
-     base model says both answers give the same details (letters alone miss rewordings).
+     "Already gives it" = the base model judges both answers give the same details (judge.py;
+     the original compared letters, which let every dream through).
 4. SELECT: Top-(k-b) by importance + b random, across the whole round. Importance is the loss
    of the self-edit under the current model: a cheap stand-in for the paper's gradient score.
 """
@@ -22,7 +22,8 @@ import random
 from dataclasses import dataclass, replace
 
 from .nrem import MEMORY_SYSTEM, TEACHER_SYSTEM, generate_batched
-from .reward import imitation_reward, normalize, select_dreams
+from . import judge as J
+from .reward import normalize, select_dreams
 
 # The 'unrelated experts' to mix (orig TECHNIQUES / TWISTS, for a general assistant).
 REQUEST_TYPES = [
@@ -75,16 +76,6 @@ GROUND_PROMPT = """<notes>
 {dream}
 </text>
 Is every specific claim in <text> supported by <notes>? Answer YES or NO only."""
-
-
-SAME_PROMPT = """<reference>
-{reference}
-</reference>
-<answer>
-{answer}
-</answer>
-Does <answer> give the same specific details as <reference> (names, numbers, dates, places)?
-Wording does not matter. Answer SAME or DIFFERENT only."""
 
 
 @dataclass(frozen=True)
@@ -175,19 +166,26 @@ def ground_filter(judge, dreams: list, episodes: list, micro: int = 6) -> list:
     return [d for d, v in zip(dreams, verdicts) if v.strip().upper().startswith("YES")]
 
 
-def novel_filter(current, dreams: list, known: set, threshold: float, micro: int = 6,
-                 judge=None) -> list:
+def novel_filter(current, dreams: list, known: set, judge, micro: int = 6) -> list:
     """novel: not already learned, and the current model without the notes doesn't already
-    give the reply (close in letters, or, with `judge`, the same details by meaning)."""
+    give the reply (the judge says its answer gives the same details)."""
     fresh = [d for d in dreams if normalize(d.request) not in known]
     answers = generate_batched(current, MEMORY_SYSTEM, [d.request for d in fresh], micro,
                                max_new_tokens=160)
-    left = [(d, a) for d, a in zip(fresh, answers) if imitation_reward(a, d.response) < threshold]
-    if judge is None or not left:
-        return [d for d, _ in left]
-    prompts = [SAME_PROMPT.format(reference=d.response, answer=a) for d, a in left]
-    verdicts = generate_batched(judge, TEACHER_SYSTEM, prompts, micro, max_new_tokens=4)
-    return [d for (d, _), v in zip(left, verdicts) if not v.strip().upper().startswith("SAME")]
+    same = J.same_details(judge, [d.response for d in fresh], answers, micro)
+    return [d for d, s in zip(fresh, same) if not s]
+
+
+def drop_gate_questions(judge, dreams: list, holdout: list, micro: int = 6) -> list:
+    """Never train on a gate question, even reworded: drop a dream the judge says asks the same
+    as a held-out probe from its episode."""
+    held = {}
+    for p in holdout:
+        held.setdefault(p.episode_id, []).append(p.question)
+    pairs = [(i, q) for i, d in enumerate(dreams) for q in held.get(d.episode_id, [])]
+    same = J.same_question(judge, [(dreams[i].request, q) for i, q in pairs], micro)
+    hit = {i for (i, _), s in zip(pairs, same) if s}
+    return [d for i, d in enumerate(dreams) if i not in hit]
 
 
 def select(current, dreams: list, k: int, b: int, rng) -> list:

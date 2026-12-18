@@ -45,10 +45,9 @@ def _read_jsonl(path):
         return [json.loads(l) for l in f if l.strip()]
 
 
-def _judge(trainer, adapter, hold_p, reference, best_recall, floor, strict=True):
+def _judge(trainer, adapter, hold_p, reference, best_recall, floor, judge, strict=True):
     gen = trainer.generator_with(adapter)
-    recall = gate.recall_score(gen, hold_p)
-    retention = gate.retention_score(gen, reference)
+    recall, retention = gate.recall_and_retention(gen, hold_p, reference, judge)
     ok = (gate.accept(recall, best_recall, retention, floor) if strict
           else recall >= best_recall and retention >= floor)
     return recall, retention, ok
@@ -79,7 +78,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         log(f"DEEP SLEEP: comprehension adapter {comp_adapter} (used only to dream)")
 
     reference = gate.reference_answers(base_gen)
-    best_recall = gate.recall_score(self_gen, hold_p)
+    best_recall = gate.recall_score(self_gen, hold_p, base_gen)
     report = {"model_id": cfg.model_id, "day": day_dir, "episodes": [e.id for e in episodes],
               "probes": len(probes), "holdout": len(hold_p), "recall_before": best_recall,
               "comprehension_adapter": comp_adapter, "rounds": [], "config": asdict(cfg)}
@@ -114,8 +113,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                   if normalize(d.request) not in held]     # never train on a gate question
         edits = rem.write_responses(current, dreams, episodes, s)
         real = rem.ground_filter(base_gen, edits, episodes, s.micro_batch)
-        novel = rem.novel_filter(current, real, known, s.novelty_threshold, s.micro_batch,
-                                 judge=base_gen if s.novelty_judge else None)
+        real = rem.drop_gate_questions(base_gen, real, hold_p, s.micro_batch)
+        novel = rem.novel_filter(current, real, known, base_gen, s.micro_batch)
         chosen = rem.select(current, novel, s.keep_per_round, s.random_keep, sel_rng)
 
         row = {"round": rnd, "cycle": cycle, "dreams": len(dreams), "real": len(real),
@@ -128,7 +127,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             cand = trainer.train_lora(examples, os.path.join(out_dir, f"round{rnd}"))
         if cand is not None:
             row["recall"], row["retention"], row["kept"] = _judge(
-                trainer, cand, hold_p, reference, best_recall, s.retention_floor)
+                trainer, cand, hold_p, reference, best_recall, s.retention_floor, base_gen)
         report["rounds"].append(row)
         log(f"REM round {rnd}: {len(dreams)} dreams, {len(real)} real, {len(novel)} novel, "
             f"{len(chosen)} selected; recall {row['recall']} (best {best_recall:.3f}), "
@@ -156,7 +155,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         entry = {"examples": len(cons_examples), "recall": None, "retention": None, "kept": False}
         if cons is not None:
             entry["recall"], entry["retention"], entry["kept"] = _judge(
-                trainer, cons, hold_p, reference, best_recall, s.retention_floor, strict=False)
+                trainer, cons, hold_p, reference, best_recall, s.retention_floor, base_gen,
+                strict=False)
         if entry["kept"]:
             best_recall, best_adapter, final_examples = entry["recall"], cons, cons_examples
             pool.add(cons)                                 # a learned expert for later dreams
