@@ -67,7 +67,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     episodes = load_day(day_dir)
     if not episodes:
         raise SystemExit(f"no episodes in {day_dir}")
-    notes = {e.id: e.text for e in episodes}
+    notes = rem.with_later(episodes)       # each episode sees what changed later that day
     log(f"WAKE: {len(episodes)} episode(s) from {day_dir}")
 
     base_gen = trainer.generator_with(None)
@@ -120,6 +120,12 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     cycle = r_in = 0
     if not s.dream:
         log("REM: off (no-dreaming arm)")
+    dream_lines = None
+    if s.dream:
+        dream_lines = rem.fact_lines(base_gen, episodes, s.micro_batch)
+        n_all = sum(len([l for l in e.text.splitlines() if l.strip()]) for e in episodes)
+        log(f"REM: dreaming on {sum(map(len, dream_lines.values()))} of {n_all} lines "
+            "(small talk dropped)")
     while s.dream and cycle < cycles:
         rnd = cycle * max_rounds + r_in
         if r_in == 0 and cycle > 0:                       # RE-SLEEP on the cycle's findings
@@ -137,7 +143,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
         current = trainer.generator_with(best_adapter)    # task model: writes self-edits
         dream_gen = trainer.generator_with(comp_adapter if comp_adapter else best_adapter)
-        dreamt = rem.dream(dream_gen, episodes, s, rnd, pool, prior_memory)
+        dreamt = rem.dream(dream_gen, episodes, s, rnd, pool, prior_memory,
+                           lines=dream_lines)
         dreams = [d for d in dreamt if normalize(d.request) not in held]  # never a gate question
         edits = rem.write_responses(current, dreams, episodes, s)
         grounded = rem.ground_filter(base_gen, edits, episodes, s.micro_batch)

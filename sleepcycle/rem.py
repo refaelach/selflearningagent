@@ -67,8 +67,8 @@ Your user says:
 {request}
 
 Reply to your user as their agent, briefly. Use the exact details from the notes (if a detail
-changed, use the latest value). If it is a task, say exactly what you will do: where, when,
-which system, who."""
+changed, use the latest value). If it is a task, say what you will do using only details the
+notes give. Never invent a time, place, file, name, number or result the notes don't state."""
 
 GROUND_PROMPT = """<notes>
 {notes}
@@ -76,7 +76,44 @@ GROUND_PROMPT = """<notes>
 <text>
 {dream}
 </text>
-Is every specific claim in <text> supported by <notes>? Answer YES or NO only."""
+Is every specific claim in <text> supported by <notes>, with the current value of any detail
+that changed later? Answer YES or NO only."""
+
+LATER_BLOCK = """
+
+Later the same day (newer; where a line here changes a detail above, this is the current value):
+{later}"""
+
+FACT_PROMPT = """<line>
+{line}
+</line>
+Does this line tell you something specific about this user, their work, their team or their
+rules: a fact, decision, preference or change you would need to remember later? A generic
+request or a general-knowledge question is NO. Answer YES or NO only."""
+
+
+def with_later(episodes: list) -> dict:
+    """episode id -> its notes plus every later episode's lines, so a check or reply written
+    from an early episode sees the details that changed after it (the latest value wins)."""
+    eps = list(episodes)
+    out = {}
+    for i, e in enumerate(eps):
+        later = "\n".join(x.text for x in eps[i + 1:] if x.text.strip())
+        out[e.id] = e.text + (LATER_BLOCK.format(later=later) if later else "")
+    return out
+
+
+def fact_lines(judge, episodes: list, micro: int = 6) -> dict:
+    """episode id -> the lines worth dreaming about: the base model says each states something
+    specific to remember (small talk and general-knowledge requests are dropped)."""
+    jobs = [(e.id, l) for e in episodes for l in e.text.splitlines() if l.strip()]
+    verdicts = generate_batched(judge, TEACHER_SYSTEM, [FACT_PROMPT.format(line=l) for _, l in jobs],
+                                micro, max_new_tokens=4)
+    out = {e.id: [] for e in episodes}
+    for (ep_id, line), v in zip(jobs, verdicts):
+        if v.strip().upper().startswith("YES"):
+            out[ep_id].append(line)
+    return out
 
 
 @dataclass(frozen=True)
@@ -120,13 +157,19 @@ def parse_request(text: str) -> str:
     return first.strip('"')
 
 
-def dream(gen, episodes: list, cfg, round_idx: int, pool=None, prior_memory: str = "") -> list:
+def dream(gen, episodes: list, cfg, round_idx: int, pool=None, prior_memory: str = "",
+          lines: dict = None) -> list:
     """cfg.dreams_per_round requests: a focused band (n - n//3) at t and a wild band (n//3) at
-    min(cap, t + boost); each micro-batch gets its own expert from the pool."""
+    min(cap, t + boost); each micro-batch gets its own expert from the pool. `lines` (episode
+    id -> lines) limits the dream seeds to those lines; episodes with none are skipped."""
     rng = random.Random(1000 + round_idx + 7919 * cfg.seed)
     n = max(1, cfg.dreams_per_round)
     eps = list(episodes)
-    per_ep = {e.id: creative_seeds(e.text.splitlines(), n, rng) for e in eps}
+    if lines is not None and any(lines.get(e.id) for e in eps):
+        eps = [e for e in eps if lines.get(e.id)]
+    src = {e.id: (lines.get(e.id) if lines is not None and lines.get(e.id)
+                  else e.text.splitlines()) for e in eps}
+    per_ep = {e.id: creative_seeds(src[e.id], n, rng) for e in eps}
     jobs = []
     for i in range(n):
         ep = eps[i % len(eps)]
@@ -160,7 +203,7 @@ def dream(gen, episodes: list, cfg, round_idx: int, pool=None, prior_memory: str
 
 
 def write_responses(gen, dreams: list, episodes: list, cfg) -> list:
-    notes = {e.id: e.text for e in episodes}
+    notes = with_later(episodes)
     prompts = [RESPOND_PROMPT.format(notes=notes[d.episode_id], request=d.request)
                for d in dreams]
     outs = generate_batched(gen, TEACHER_SYSTEM, prompts, cfg.micro_batch,
@@ -169,8 +212,9 @@ def write_responses(gen, dreams: list, episodes: list, cfg) -> list:
 
 
 def ground_filter(judge, dreams: list, episodes: list, micro: int = 6) -> list:
-    """real: keep dreams whose reply the judge (with the notes) says is fully supported."""
-    notes = {e.id: e.text for e in episodes}
+    """real: keep dreams whose reply the judge (with the notes and everything said later that
+    day) says is fully supported and current."""
+    notes = with_later(episodes)
     prompts = [GROUND_PROMPT.format(notes=notes[d.episode_id], dream=d.response)
                for d in dreams]
     verdicts = generate_batched(judge, TEACHER_SYSTEM, prompts, micro, max_new_tokens=4)

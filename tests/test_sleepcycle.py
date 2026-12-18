@@ -117,6 +117,45 @@ def test_ground_and_novelty_filters():
     assert rem.novel_filter(wrong, real, set(), judge) == real
 
 
+def test_later_episodes_correct_stale_values():
+    """A reply or check written from an early episode sees what changed later that day."""
+    eps = [Episode("e1", "fee = 1.5%\ncodename = Bluefin"), Episode("e2", "fee = 1%")]
+    notes = rem.with_later(eps)
+    assert "fee = 1%" in notes["e1"] and notes["e2"] == "fee = 1%"
+    cfg = SleepConfig()
+    stale = rem.Dream("e1", "Remind me, what is the fee?")
+    [edit] = rem.write_responses(FakeGenerator(), [stale], eps, cfg)
+    assert edit.response == "The fee is 1%"                  # latest value, not 1.5%
+    # the self-quiz and the real-check for the early episode are shown the later change too
+    seen = []
+
+    class Recording(FakeGenerator):
+        def generate_many(self, system, prompts, **kw):
+            seen.extend(prompts)
+            return super().generate_many(system, prompts, **kw)
+
+    nrem.comprehend(Recording(), eps, cfg)
+    rem.ground_filter(Recording(), [edit], eps)
+    early = [p for p in seen if "fee = 1.5%" in p]
+    assert len(early) == 2 and all("Later the same day" in p and "fee = 1%" in p for p in early)
+
+
+def test_dreams_skip_small_talk_lines():
+    gen = FakeGenerator()
+    eps = [Episode("e1", "codename = Bluefin\nexplain DNS please"),
+           Episode("e2", "tell me a joke\nhow does TCP work")]
+    lines = rem.fact_lines(gen, eps)
+    assert lines == {"e1": ["codename = Bluefin"], "e2": []}
+    dreams = rem.dream(gen, eps, SleepConfig(dreams_per_round=6, expert_mode="off"), 0,
+                       pool=ExpertPool(), lines=lines)
+    assert dreams and {d.episode_id for d in dreams} == {"e1"}
+    assert {d.request for d in dreams} == {"Remind me, what is the codename?"}
+    # no fact anywhere: fall back to every line rather than dream nothing
+    none = rem.dream(gen, eps, SleepConfig(dreams_per_round=4, expert_mode="off"), 0,
+                     pool=ExpertPool(), lines={"e1": [], "e2": []})
+    assert none
+
+
 def test_gate_questions_never_reach_training():
     ds = [rem.Dream("e1", "What is the codename?", "Bluefin"),
           rem.Dream("e1", "When is launch?", "March 17"),

@@ -82,7 +82,9 @@ def generate_batched(gen, system, prompts, micro, **kw) -> list:
 
 def comprehend(gen, episodes: list, cfg) -> list:
     """Probes covering every line of every episode (one call per batch of lines)."""
-    jobs = [(ep, PROBE_PROMPT.format(notes=ep.text, focus="\n".join(batch)))
+    from .rem import with_later        # late import: rem imports this module
+    notes = with_later(episodes)
+    jobs = [(ep, PROBE_PROMPT.format(notes=notes[ep.id], focus="\n".join(batch)))
             for ep in episodes for batch in line_batches(ep.text, cfg.comprehend_batch)]
     outs = generate_batched(gen, TEACHER_SYSTEM, [p for _, p in jobs], cfg.micro_batch,
                             max_new_tokens=cfg.max_new_tokens,
