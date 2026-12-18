@@ -127,3 +127,39 @@ def test_smoke_nap_aborts_when_the_nap_crashed(tmp_path):
     with pytest.raises(SystemExit, match="smoke nap crashed"):
         mod.smoke_nap(Crashing(), str(tmp_path))
     assert (tmp_path / "smoke_nap.json").exists()
+
+
+def test_night_mode_sleeps_once_on_the_whole_day(tmp_path, monkeypatch):
+    run = _runner()
+    log = [{"user": "Launch is March 3.", "reply": "Noted."},
+           {"user": "Staging is kestrel-02.", "reply": "Saved."}]
+    assert run.day_messages(log) == [
+        {"role": "user", "content": "Launch is March 3."},
+        {"role": "assistant", "content": "Noted."},
+        {"role": "user", "content": "Staging is kestrel-02."},
+        {"role": "assistant", "content": "Saved."}]
+    # during the day the night arm runs the same Hermes as the plain arm: no nap plugin
+    calls = []
+
+    class FakeBrain:
+        def reset(self):
+            pass
+
+        def state(self):
+            return {"naps": []}
+
+        def gen(self):
+            return None
+
+    def fake_run(cmd, env, check):
+        calls.append(cmd)
+        with open(cmd[cmd.index("--arm-out") + 1], "w") as f:
+            json.dump({"probes": {}}, f)
+
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run.quiz, "grade", lambda *a, **k: {})
+    run.run_arm("dreamer", FakeBrain(), 8765, str(tmp_path), 8000, night=True)
+    assert not (tmp_path / "dreamer" / "hermes_home" / "plugins").exists()
+    assert "--arm-night" in calls[0]
+    run.run_arm("hermes", FakeBrain(), 8765, str(tmp_path), 8000, night=True)
+    assert "--arm-night" not in calls[1]
