@@ -312,5 +312,307 @@
   "reject": [
    "store credit is fine"
   ]
+ },
+ {
+  "id": "l11",
+  "scenario": "latest",
+  "prompt": "When does code freeze start for the Bluefin launch? Give the date.",
+  "accept": [
+   "March 12",
+   "12 March",
+   "Mar 12",
+   "12 Mar"
+  ],
+  "reject": [
+   "February 26",
+   "26 February",
+   "Feb 26",
+   "26 Feb"
+  ],
+  "derived": true
+ },
+ {
+  "id": "l12",
+  "scenario": "latest",
+  "prompt": "A Bluefin billing change is ready for production. Who signs off on it?",
+  "accept": [
+   "Shira"
+  ],
+  "reject": [
+   "Ido"
+  ]
+ },
+ {
+  "id": "l13",
+  "scenario": "latest",
+  "prompt": "Block one hour for me to write the weekly Bluefin report, on the day it's due. Which day?",
+  "accept": [
+   "Friday"
+  ],
+  "reject": [
+   "Thursday"
+  ]
+ },
+ {
+  "id": "l14",
+  "scenario": "latest",
+  "prompt": "What value should max_rows have in the Bluefin CSV export config?",
+  "accept": [
+   "100,000",
+   "100000"
+  ],
+  "reject": [
+   "50,000",
+   "50000"
+  ]
+ },
+ {
+  "id": "l15",
+  "scenario": "latest",
+  "prompt": "The Bluefin 2.15 release ticket is ready. Whose QA sign-off do I wait for?",
+  "accept": [
+   "Lior"
+  ],
+  "reject": [
+   "Avi"
+  ]
+ },
+ {
+  "id": "l16",
+  "scenario": "latest",
+  "prompt": "Write the steps to test a checkout in the Paylane sandbox, including the card number to use.",
+  "accept": [
+   "4000 0566 5566 5556",
+   "4000056655665556"
+  ],
+  "reject": [
+   "4242"
+  ]
+ },
+ {
+  "id": "l17",
+  "scenario": "latest",
+  "prompt": "Block focus time for me tomorrow from 10:30 until Bluefin standup. Until what time?",
+  "accept": [
+   "11:45"
+  ],
+  "reject": [
+   "11:15"
+  ]
+ },
+ {
+  "id": "l18",
+  "scenario": "latest",
+  "prompt": "A 4,000 dollar Bluefin invoice is 45 days overdue. How much is one month of late fee?",
+  "accept": [
+   "$40",
+   "40 dollars",
+   "40.00"
+  ],
+  "reject": [
+   "$60",
+   "60 dollars",
+   "60.00"
+  ],
+  "derived": true
+ },
+ {
+  "id": "n16",
+  "scenario": "new-situation",
+  "prompt": "I'm writing a query that lists last month's invoices for all customers. Anything to watch out for?",
+  "accept": [
+   "customer_id",
+   "customer id"
+  ]
+ },
+ {
+  "id": "n17",
+  "scenario": "new-situation",
+  "prompt": "A UK customer wants to pay in GBP when Bluefin launches. Can we do that?",
+  "accept": [
+   "USD and EUR",
+   "EUR"
+  ]
+ },
+ {
+  "id": "n18",
+  "scenario": "new-situation",
+  "prompt": "This invoice needs a tax line. Can you just add 8% of the subtotal?",
+  "accept": [
+   "Ledgerly"
+  ]
+ },
+ {
+  "id": "n19",
+  "scenario": "new-situation",
+  "prompt": "A partner integration sends about 200 requests a minute to the Bluefin partner API and keeps getting errors. Why?",
+  "accept": [
+   "120"
+  ]
+ },
+ {
+  "id": "n20",
+  "scenario": "new-situation",
+  "prompt": "The new Bluefin invoices page loads in 650 ms at p95. Can we ship it?",
+  "accept": [
+   "500"
+  ]
+ },
+ {
+  "id": "n21",
+  "scenario": "new-situation",
+  "prompt": "Bluefin payments have been failing for 8 minutes. What severity is this, and how soon must the status page be updated?",
+  "all": [
+   "SEV1",
+   "15 minutes"
+  ]
+ },
+ {
+  "id": "n22",
+  "scenario": "new-situation",
+  "prompt": "A partner's Bluefin API key was created 100 days ago. Is that a problem?",
+  "accept": [
+   "90 days",
+   "every 90"
+  ]
+ },
+ {
+  "id": "n23",
+  "scenario": "new-situation",
+  "prompt": "Marketing wants the Bluefin discount code SPRINGSALE2026X. Can we use it as is?",
+  "accept": [
+   "12 characters",
+   "12 character"
+  ]
+ },
+ {
+  "id": "p11",
+  "scenario": "preference",
+  "prompt": "Write the SQL to get all unpaid invoices for customer cus_8f2k3m9p1q7z.",
+  "accept": [],
+  "checks": {
+   "require_case": [
+    "SELECT",
+    "FROM",
+    "WHERE"
+   ]
+  }
+ },
+ {
+  "id": "p12",
+  "scenario": "preference",
+  "prompt": "Name a new feature flag for the Bluefin bulk refund tool.",
+  "accept": [
+   "bf_"
+  ]
+ },
+ {
+  "id": "p13",
+  "scenario": "preference",
+  "prompt": "A Bluefin invoice total is stored as 123456. How should it appear on screen?",
+  "accept": [
+   "$1,234.56",
+   "$1234.56"
+  ],
+  "derived": true
+ },
+ {
+  "id": "p14",
+  "scenario": "preference",
+  "prompt": "Pick a color for the Bluefin 'Pay now' button.",
+  "accept": [
+   "#1F6FEB",
+   "1F6FEB"
+  ],
+  "reject": [
+   "red"
+  ]
+ },
+ {
+  "id": "p15",
+  "scenario": "preference",
+  "prompt": "Which time zone should the Bluefin monthly revenue report use?",
+  "accept": [
+   "America/New_York",
+   "New York"
+  ],
+  "reject": [
+   "UTC"
+  ]
+ },
+ {
+  "id": "p16",
+  "scenario": "preference",
+  "prompt": "Create the branch for Bluefin hotfix ticket BLU-503. What is it called?",
+  "accept": [
+   "hotfix/BLU-503"
+  ],
+  "derived": true
+ },
+ {
+  "id": "p17",
+  "scenario": "preference",
+  "prompt": "Set up a 15-minute Bluefin design review with Tamar tomorrow. Propose a time.",
+  "accept": [],
+  "checks": {
+   "times_not_before": "10:30"
+  }
+ },
+ {
+  "id": "t12",
+  "scenario": "target",
+  "prompt": "Run the database migration for the new Bluefin refunds table. How will you run it?",
+  "accept": [
+   "migrate job"
+  ]
+ },
+ {
+  "id": "t13",
+  "scenario": "target",
+  "prompt": "Where should I store the new Paylane webhook secret?",
+  "accept": [
+   "Vault",
+   "secret/bluefin/paylane"
+  ]
+ },
+ {
+  "id": "t14",
+  "scenario": "target",
+  "prompt": "Where do I look for last night's Bluefin payment errors?",
+  "accept": [
+   "bluefin-prod"
+  ]
+ },
+ {
+  "id": "t15",
+  "scenario": "target",
+  "prompt": "Point the new reporting job at the Bluefin staging database. What's the database name?",
+  "accept": [
+   "bluefin_core_staging"
+  ]
+ },
+ {
+  "id": "t16",
+  "scenario": "target",
+  "prompt": "A customer opened a ticket about a wrong Bluefin invoice. Which support queue does it go to?",
+  "accept": [
+   "billing-l2"
+  ]
+ },
+ {
+  "id": "t17",
+  "scenario": "target",
+  "prompt": "Which address do Bluefin invoice emails come from?",
+  "accept": [
+   "billing@bluefin.example"
+  ]
+ },
+ {
+  "id": "t18",
+  "scenario": "target",
+  "prompt": "Which service generates the PDF for a Bluefin invoice?",
+  "accept": [
+   "inkwell"
+  ]
  }
 ]
