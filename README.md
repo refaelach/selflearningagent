@@ -61,6 +61,9 @@ dreamer naps.
   was ever made, and the error text was lost. The run was stopped before the dreamer exam.
   Naps now log full tracebacks.
 
-The engine is being rebuilt to follow the zero-day-proof dreamer and the paper closely. The next
-run uses `--agents dreamer --baseline <run 1 results.json>`: only the dreamer arm, compared to
-Hermes alone from run 1, with one real nap first that stops the run if it crashes.
+**Run 2 (EC2, one 48 GB GPU, 2026-12-17/18; dreamer arm only, vs run 1's Hermes alone):**
+- Hermes + dreamer: **16/30** (latest 5/7, new-situation 3/8, preference 5/7, target 3/8),
+  general 12/12. 20 naps, 7 kept. McNemar: dreamer-only 7, Hermes-only 2, **p = 0.18**.
+- **Confounded:** every compression timed out while the nap ran, so this arm kept the full chat
+  in context. Fixed since (Hermes now waits up to an hour for a compression); needs a re-run.
+- Full write-up: `experiments/context_loss/REPORT.md`.
