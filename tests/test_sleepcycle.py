@@ -474,3 +474,24 @@ def test_organizer_reads_loose_answers_and_keeps_both_when_unsure():
     assert _choice("9", 5) is None
     assert _first("ONE", "ONE", "BOTH") and not _first("BOTH", "ONE", "BOTH")
     assert not _first("hmm", "ONE", "BOTH")               # unreadable: keep both facts
+
+
+def test_organizer_full_days_are_well_formed_and_scored():
+    import importlib.util
+    path = os.path.join(os.path.dirname(__file__), "..", "experiments", "context_loss",
+                        "organize_check.py")
+    spec = importlib.util.spec_from_file_location("organize_check", path)
+    oc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oc)
+    days = json.load(open(oc.DAYS, encoding="utf-8"))
+    assert len(days) == 3
+    for d in days:
+        assert len(d["hours"]) == 9 and all(2 <= len(v) <= 5 for v in d["hours"].values())
+        text = "\n".join(l for v in d["hours"].values() for l in v)
+        for c in d["changes"]:
+            assert c["by"] in text.splitlines()
+            assert all(v.lower() in text.lower() for v in c["stale"] + c["current"])
+        assert all(v.lower() in text.lower() for v in d["keep"])
+        raw = "\n".join(e.text for e in oc.day_episodes(d))
+        before = oc.score_day(d, raw)
+        assert before["changes_ok"] == 0 and before["lost"] == []   # unorganized: all stale

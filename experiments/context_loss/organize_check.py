@@ -3,8 +3,9 @@
     python experiments/context_loss/organize_check.py --day <episode dir> --out <dir>
 
 Runs the organizer (base model only) on the day's episodes and on the hand-written cases in
-organize_cases.json (one case per way a fact could slip through), and writes organized/*.md,
-organized.jsonl, cases.jsonl, trace.jsonl and check.json. The answer key is a report card here, never an input: for every
+organize_cases.json (one case per way a fact could slip through) and the three full workdays in
+organize_days.json, and writes organized/*.md,
+organized.jsonl, cases.jsonl, days.jsonl, trace.jsonl and check.json. The answer key is a report card here, never an input: for every
 "latest" task it counts whether the organized notes still hold a rejected (old) value and whether
 they hold an accepted (current) value, before and after organizing.
 """
@@ -21,6 +22,41 @@ from sleepcycle.organize import organize  # noqa: E402
 
 KEY = os.path.join(os.path.dirname(__file__), "key.json")
 CASES = os.path.join(os.path.dirname(__file__), "organize_cases.json")
+DAYS = os.path.join(os.path.dirname(__file__), "organize_days.json")
+
+
+def day_episodes(day: dict) -> list:
+    from sleepcycle.day import Episode
+    return [Episode(f"{day['id']}-{h}", "\n".join(f"user: {l}" for l in lines))
+            for h, lines in sorted(day["hours"].items())]
+
+
+def score_day(day: dict, out_text: str) -> dict:
+    """Per change: the current value is there and no old value is left outside that change's
+    updating line. Plus every value that should stay is still there."""
+    lines = out_text.splitlines()
+    low = out_text.lower()
+    rows = []
+    for c in day["changes"]:
+        rest = "\n".join(l for l in lines if l != f"user: {c['by']}").lower()
+        stale = [v for v in c["stale"] if v.lower() in rest]
+        missing = [v for v in c["current"] if v.lower() not in low]
+        rows.append({"what": c["what"], "pass": not stale and not missing, "stale": stale,
+                     "missing": missing})
+    lost = [v for v in day["keep"] if v.lower() not in low]
+    return {"id": day["id"], "changes_ok": sum(r["pass"] for r in rows),
+            "changes": len(rows), "lost": lost, "rows": rows}
+
+
+def run_days(gen, micro: int) -> list:
+    out = []
+    for d in json.load(open(DAYS, encoding="utf-8")):
+        eps = day_episodes(d)
+        trace = []
+        new, log = organize(gen, eps, micro, trace=trace)
+        text = "\n".join(e.text for e in new)
+        out.append(dict(score_day(d, text), out=text, log=log, trace=trace))
+    return out
 
 
 def score_case(case: dict, out_text: str) -> dict:
@@ -70,6 +106,16 @@ def main(argv=None):
             print(f"CASE {'PASS' if r['pass'] else 'FAIL'}  {r['id']} ({r['crack']})"
                   f"{'  stale ' + str(r['stale']) if r['stale'] else ''}"
                   f"{'  lost ' + str(r['lost']) if r['lost'] else ''}", flush=True)
+    days = run_days(gen, DEFAULT.sleep.micro_batch)
+    with open(os.path.join(a.out, "days.jsonl"), "w", encoding="utf-8") as f:
+        for r in days:
+            f.write(json.dumps(r) + "\n")
+            print(f"DAY {r['id']}: {r['changes_ok']}/{r['changes']} changes clean, "
+                  f"lost {r['lost'] or 'nothing'}", flush=True)
+            for row in r["rows"]:
+                if not row["pass"]:
+                    print(f"   FAIL {row['what']}: stale {row['stale']} missing {row['missing']}",
+                          flush=True)
     t0 = time.time()
     trace = []
     new, replaced = organize(gen, episodes, DEFAULT.sleep.micro_batch, trace=trace)
@@ -92,6 +138,8 @@ def main(argv=None):
     for r in replaced:
         kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
     res = {"cases_passed": sum(r["pass"] for r in cases), "cases": len(cases),
+           "days": {r["id"]: f"{r['changes_ok']}/{r['changes']} clean, lost {len(r['lost'])}"
+                    for r in days},
            "seconds": secs, "organizer_log": kinds, "lines_before": lines(episodes),
            "lines_after": lines(new), "latest_tasks": len(tasks),
            "before": {k: v for k, v in before.items() if k != "rows"},
