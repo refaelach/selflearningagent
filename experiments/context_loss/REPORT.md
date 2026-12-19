@@ -284,3 +284,21 @@ Same model (Mistral Small 3.1 24B, 4-bit), on a smaller GPU (L4; the L40S was so
 - Run 5: `.../runs/ctxloss-run5-20261218-1100/` (dreams: `context_loss/naps/run3/nap0/dreams.jsonl`)
 - Run 6: `.../runs/ctxloss-run6-20261218-2100/` (training set: `context_loss/naps/run3/nap0/kept.jsonl`)
 - Each has `context_loss/results.json`, `paired.json`, `naps/`, `run.log`.
+
+## Fact log with the wrong-number guard (runner1, 4-bit, L40S)
+
+Same day and 33 cases as organizer check 10. Code: fix20 (topic guard, confirm prompt covers
+instructions). The 8-bit job was stopped unrun: 4-bit was clean, so run 9 uses 4-bit.
+
+| | Cases | Workday changes clean | Facts lost | Run 7 day kept (of 20) | Run 7 day stale left (of 13) |
+|---|---|---|---|---|---|
+| Fact log, check 10 | 31/33 | 23/24 | 0 | 20 | 4 |
+| Fact log + wrong-number guard | 31/33 | 22/24 | 0 | 20 | 6 |
+
+- All 10 retirements on run 7's day were right. "Release sign-off: Avi" now goes to Lior
+  (check 10 wrongly retired "error color: red" there).
+- The style-change case now passes (the confirm prompt covers instructions).
+- Still failing: "relative" (raised by $1,200) and a new one, "number-in-other-fact".
+  Workday misses: IT tickets owner (Ronen left) and audit fieldwork date (March 2 left).
+- Stale left went 4 -> 6: the cue gate blocked some real changes (e.g. handoff 11:00 -> 11:15).
+- Not run: 8-bit.
