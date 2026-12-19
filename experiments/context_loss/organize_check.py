@@ -96,31 +96,47 @@ def main(argv=None):
     ap.add_argument("--organizers", default="base",
                     help="comma list of names in config.ORGANIZERS; each gets its own folder")
     a = ap.parse_args(argv)
-    from sleepcycle.backends import HFGenerator, drop_from_cache
-    from sleepcycle.config import DEFAULT, ORGANIZERS
-    episodes = load_day(a.day)
-    summary = {}
     names = a.organizers.split(",")
+    if len(names) == 1:
+        return run_one(names[0], a.day, a.out)
+    # Each organizer in its own process: a CUDA crash in one must not break the next.
+    import subprocess
+    from sleepcycle.config import ORGANIZERS
+    summary = {}
     for name in names:
-        org = ORGANIZERS[name]
-        gen = HFGenerator(cfg=DEFAULT, model_id=org.model_id or None,
-                          quant4=bool(org.model_id) and org.load_4bit,
-                          thinks=org.think_tokens > 0)
-        print(f"===== ORGANIZER {name} ({org.model_id or DEFAULT.model_id})", flush=True)
-        try:
-            summary[name] = check_one(gen, org.micro_batch, org.think_tokens, episodes,
-                                      os.path.join(a.out, name))
-        except Exception as e:                      # one model failing must not stop the next
-            import traceback
-            traceback.print_exc()
-            summary[name] = {"error": f"{type(e).__name__}: {e}"}
-            if org.fallback and org.fallback not in names:
-                names.append(org.fallback)
-        if org.model_id:
-            drop_from_cache(org.model_id)
+        subprocess.run([sys.executable, "-u", os.path.abspath(__file__), "--day", a.day,
+                        "--out", a.out, "--organizers", name])
+        path = os.path.join(a.out, name, "result.json")
+        summary[name] = (json.load(open(path, encoding="utf-8")) if os.path.exists(path)
+                         else {"error": "process died; see run.log"})
+        fb = ORGANIZERS[name].fallback
+        if "error" in summary[name] and fb and fb not in names:
+            names.append(fb)
         with open(os.path.join(a.out, "summary.json"), "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)
     print("SUMMARY " + json.dumps(summary), flush=True)
+
+
+def run_one(name: str, day: str, out_dir: str):
+    from sleepcycle.backends import HFGenerator, drop_from_cache
+    from sleepcycle.config import DEFAULT, ORGANIZERS
+    org = ORGANIZERS[name]
+    out = os.path.join(out_dir, name)
+    os.makedirs(out, exist_ok=True)
+    gen = HFGenerator(cfg=DEFAULT, model_id=org.model_id or None,
+                      quant4=bool(org.model_id) and org.load_4bit, thinks=org.think_tokens > 0)
+    print(f"===== ORGANIZER {name} ({org.model_id or DEFAULT.model_id})", flush=True)
+    try:
+        res = check_one(gen, org.micro_batch, org.think_tokens, load_day(day), out)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        res = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+    with open(os.path.join(out, "result.json"), "w", encoding="utf-8") as f:
+        json.dump(res, f, indent=2)
+    if org.model_id:
+        drop_from_cache(org.model_id)
+    return res
 
 
 def check_one(gen, micro: int, think: int, episodes: list, out: str) -> dict:

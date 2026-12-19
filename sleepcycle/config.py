@@ -112,6 +112,8 @@ class OrganizerConfig:
 # built on Mistral Small 3.1.
 ORGANIZERS = {
     "base": OrganizerConfig(),
+    # 3.2 ships only a Mistral-format tokenizer; the converted one gave out-of-range token ids
+    # and crashed the GPU (orgcheck5). Kept for reference; use 3.1.
     "mistral-small-24b": OrganizerConfig(model_id="mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                          micro_batch=16, fallback="mistral-small-3.1-24b"),
     "mistral-small-3.1-24b": OrganizerConfig(
