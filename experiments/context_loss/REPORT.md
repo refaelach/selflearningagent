@@ -302,3 +302,33 @@ instructions). The 8-bit job was stopped unrun: 4-bit was clean, so run 9 uses 4
   Workday misses: IT tickets owner (Ronen left) and audit fieldwork date (March 2 left).
 - Stale left went 4 -> 6: the cue gate blocked some real changes (e.g. handoff 11:00 -> 11:15).
 - Not run: 8-bit.
+
+## Run 9: fact log organizer, full night (hermes vs dreamer)
+
+New day (same user script), Hermes 8B agent, fact log on Mistral 3.1 24B (4-bit), 60 dreams,
+keep 15, fix21 code. One run.
+
+| Agent | Total | Latest | New situation | Preference | Target | General |
+|---|---|---|---|---|---|---|
+| hermes | 35/60 | 12/15 | 4/16 | 11/14 | 8/15 | 12/12 |
+| dreamer | 28/60 | 8/15 | 4/16 | 6/14 | 10/15 | 12/12 |
+
+Only dreamer passed 5 tasks, only hermes passed 12 (McNemar exact p = 0.14). **The dreamer lost.**
+
+- The fact log did its job: 10 updates on the day, all right, no real fact retired.
+- The REM round was reverted (60 dreams, 27 real, 8 novel; recall 0.25 -> 0.15). The kept
+  adapter came from the notes (recall 0.20 -> 0.35, retention 0.92), as in run 8.
+- Why it lost, from the answers:
+  1. **Terse voice.** The adapter was trained on one-line answers under "Be short and specific",
+     with the dreamed adapter as the distillation teacher. The dreamer answered every task in
+     one line and dropped the details the checks ask for (Figma comments, $1,234.56, #1F6FEB,
+     a meeting time). 8 of its 12 losses.
+  2. **A quarter of the facts never trained.** The 25% held-out quiz was never learned; it held
+     the late fee (1%), the billing owner (Shira) and the release sign-off (Lior). With the
+     adapter the agent read its context worse and gave 1.5% and Avi.
+  3. **A fact log rewrite.** "Standup is daily at 11:15" was also logged as "handoff time: 11:15"
+     (an UPDATE refused for want of a change word). When the standup moved, the line was
+     rewritten into that wrong fact, and the adapter learned it.
+- Fixes for run 10 (fix22): no "be short" in the memory prompt; the base model with the notes
+  teaches the final adapter in its own voice; after the gate keeps the recipe it is trained
+  once more on all quiz questions; a rewritten line drops facts with a guessed topic.
