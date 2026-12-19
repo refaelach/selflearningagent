@@ -259,6 +259,23 @@ Same model for both: Mistral Small 3.1 24B, 4-bit. Same inputs: 24 cases (8 new)
 - Pass criteria: fewer stale (4 < 5) passed; zero real facts lost **failed**.
 - Data: `.../runs/orgcheck9-20261219-1750/check/`
 
+## Fact log with change-cue and confirm guards (orgcheck10, 19 Dec, 18:27–19:20 UTC)
+
+Same model (Mistral Small 3.1 24B, 4-bit), on a smaller GPU (L4; the L40S was sold out). New since orgcheck9: an update needs a change word in the line and a yes to "is the old fact no longer true?". 9 new cases where a related fact is added and nothing changes, and a list of 20 facts from run 7's day that must survive (written after orgcheck9; the first 5 are the ones it lost).
+
+| Method | Cases | Day changes clean | Facts lost (scored) | Run 7 day: kept of 20 | Run 7 day: stale left of 13 |
+|---|---|---|---|---|---|
+| Old organizer | 27/33 | 17/24 | 1 | 18 | 5 |
+| **Fact log + guards** | **31/33** | **23/24** | **0** | **20** | **4** |
+
+- The change-word check blocked 8 wrong updates on run 7's day and none of the 10 real ones.
+- The confirm question did not block anything useful. On run 7's day it said yes to all 10 updates, including one wrong one. In the cases it said no to a real change ("Actually, write short paragraphs, not bullets"), which made that case fail.
+- One wrong update got through: "Update: Avi is on leave. Lior signs off releases" retired "red is only for errors". The model gave the wrong fact number. The keep list missed it because that line still holds "#1F6FEB". So 1 real fact was lost by hand count.
+- The fact log still fails "raised by $1,200" (no arithmetic).
+- The old organizer scored a little differently from orgcheck9 (17/24 vs 18/24 days) on the same inputs. The GPU changed, which changes some answers.
+- Fixes after this run: a wrong fact number is caught by topic (an update must keep the old fact's topic), and the confirm question now covers instructions. Not run yet.
+- Data: `.../runs/orgcheck10-20261219-1825/check/`
+
 ## Data
 - Run 2: `s3://selflearningagent-runs-658016735443/runs/ctxloss-dreamer-20261217-2210/`
 - Run 3: `.../runs/ctxloss-night-20261218-0502/`
