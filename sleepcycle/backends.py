@@ -100,7 +100,10 @@ def _pretrained(cls, model_id, **kw):
 
 def _tokenizer(model_id):
     from transformers import AutoTokenizer
-    tok = _pretrained(AutoTokenizer, model_id)
+    kw = {}
+    if model_id.lower().startswith("mistralai/"):
+        kw["fix_mistral_regex"] = True    # known bad pre-tokenizer regex in these repos
+    tok = _pretrained(AutoTokenizer, model_id, **kw)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     return tok
