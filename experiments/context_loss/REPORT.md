@@ -227,7 +227,7 @@ The organizer runs before sleep and keeps only the latest value of each fact. Ch
 - The Haiku arms are blocked by billing, not by the code. Anthropic models on Bedrock are sold through AWS Marketplace, which refused with INVALID_PAYMENT_INSTRUMENT: the account has credits but no payment card. The Haiku 5.5 offer is accepted (pending), and the code and the instance role are ready.
 - Mistral 3.1 still loses 1 real fact on 2 of the 3 workdays.
 
-## Run 8: one night, Mistral organizer, 60 tasks (19 Dec, 13:35–14:58 UTC)
+## Run 8: one night, Mistral organizer, 60 tasks (19 Dec, about 13:05–14:58 UTC)
 
 Same scripted day as run 7. Two arms: hermes (notes only) and dreamer (organizer, then full sleep). The selfquiz arm was not run.
 
