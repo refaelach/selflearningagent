@@ -212,6 +212,36 @@ sleep is roughly flat now, but over months 100 steps won't cover the pile. Copy 
   meaning instead (`sleepcycle/judge.py`), so later runs' numbers are not comparable.
 - Cost ≈ 1 h on g6e.xlarge ≈ $2. Exit code 134 after the scores again (harmless).
 
+## Memory organizer checks (19 Dec)
+
+The organizer runs before sleep and keeps only the latest value of each fact. Checked on its own, with no training: 16 hand-written cases, 3 simulated workdays (24 changes), and run 7's real day (13 stale answers to remove). Answer keys were written in the Claude Code session.
+
+| Organizer | Cases | Workday changes clean | Run 7 day: stale left (of 13) |
+|---|---|---|---|
+| Hermes 3 8B (orgcheck3) | 9/16 | 12/24 | 6 |
+| Mistral Small 3.1 24B, old prompt (orgcheck4) | 11/16 | 15/24 | 8 |
+| **Mistral Small 3.1 24B, new prompt (orgcheck6)** | **12/16** | **18/24** | **5** |
+| DictaLM 3.0 24B Thinking (orgcheck6) | at most 9/16 (7 of the 13 rows read failed) | not run: stopped to free the GPU for run 8 | not run |
+| Haiku 5.5 / 4.5 on Bedrock (orgcheck7) | not run | not run | not run |
+
+- The Haiku arms are blocked by billing, not by the code. Anthropic models on Bedrock are sold through AWS Marketplace, which refused with INVALID_PAYMENT_INSTRUMENT: the account has credits but no payment card. The Haiku 5.5 offer is accepted (pending), and the code and the instance role are ready.
+- Mistral 3.1 still loses 1 real fact on 2 of the 3 workdays.
+
+## Run 8: one night, Mistral organizer, 60 tasks (19 Dec, 13:35–14:58 UTC)
+
+Same scripted day as run 7. Two arms: hermes (notes only) and dreamer (organizer, then full sleep). The selfquiz arm was not run.
+
+| Agent | Total | Latest | New situation | Preference | Target | General |
+|---|---|---|---|---|---|---|
+| hermes | 23/60 | 5/15 | 4/16 | 8/14 | 6/15 | 12/12 |
+| dreamer | 21/60 | 2/15 | 6/16 | 7/14 | 6/15 | 12/12 |
+
+Only dreamer passed 6 tasks and only hermes passed 8 (McNemar exact p = 0.79): **no difference**.
+
+- This is the first time the dreamer actually slept: the gate kept the adapter, and self-quiz recall went from 0.10 to 0.35. Retention held at 0.96.
+- The dreamer is worse on "latest" (2 vs 5). It gives short, confident answers, and several of them are stale or invented ("launches in 5 days", "max_rows 5000"). Both arms gave the stale $4,800 cap and the stale 80,000 export limit.
+- The hermes score is 33/60 in run 7 and 23/60 here, on the same user script, so a single run moves about 10 points. One run cannot show a gain of this size.
+
 ## Data
 - Run 2: `s3://selflearningagent-runs-658016735443/runs/ctxloss-dreamer-20261217-2210/`
 - Run 3: `.../runs/ctxloss-night-20261218-0502/`
