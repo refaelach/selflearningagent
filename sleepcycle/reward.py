@@ -13,7 +13,7 @@ import re
 
 def normalize(text: str) -> str:
     text = (text or "").lower()
-    text = re.sub(r"[^a-z0-9\s]", " ", text)
+    text = re.sub(r"[^a-z0-9\u05d0-\u05ea\s]", " ", text)   # Hebrew letters are kept
     return re.sub(r"\s+", " ", text).strip()
 
 

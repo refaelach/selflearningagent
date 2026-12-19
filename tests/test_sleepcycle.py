@@ -495,3 +495,11 @@ def test_organizer_full_days_are_well_formed_and_scored():
         raw = "\n".join(e.text for e in oc.day_episodes(d))
         before = oc.score_day(d, raw)
         assert before["changes_ok"] == 0 and before["lost"] == []   # unorganized: all stale
+
+
+def test_normalize_keeps_hebrew_so_hebrew_notes_can_be_matched():
+    from sleepcycle.reward import normalize
+    assert normalize("תקציב הענן: 4,800 דולר!") == "תקציב הענן 4 800 דולר"
+    slots = [{"topic": "תקציב ענן", "value": "4,800 דולר", "line": 0},
+             {"topic": "שרת בדיקות", "value": "kestrel-02", "line": 1}]
+    assert candidates("תקציב ענן", "6,000 דולר", slots) == [0]
