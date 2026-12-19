@@ -8,7 +8,7 @@ from sleepcycle.config import DEFAULT, SleepConfig
 from sleepcycle.day import Episode, load_day
 from sleepcycle.night import run_night
 from sleepcycle.experts import ExpertPool
-from sleepcycle.reconsolidate import reconsolidate
+from sleepcycle.organize import candidates, organize, parse_facts
 from sleepcycle.reward import normalize, select_dreams
 
 from fakes import FakeGenerator, FakeTrainer
@@ -197,16 +197,35 @@ def _day(tmp_path):
     return str(d)
 
 
-def test_reconsolidate_rewrites_lines_a_later_line_changed():
+def test_organize_keeps_the_newest_value_and_logs_the_old_one():
     eps = [Episode("e1", "user: fee = 1.5%\nuser: codename = Bluefin"),
-           Episode("e2", "user: fee = 1%")]
-    new, log = reconsolidate(FakeGenerator(), eps)
+           Episode("e2", "user: hello there\nuser: fee = 1%")]
+    new, log = organize(FakeGenerator(), eps)
     assert [e.id for e in new] == ["e1", "e2"]
-    assert new[0].text == "user: fee = 1%\nuser: codename = Bluefin" and new[1].text == "user: fee = 1%"
-    assert log == [{"episode": "e1", "line": "user: fee = 1.5%", "result": "rewritten",
-                    "new": "user: fee = 1%"}]
-    same, none = reconsolidate(FakeGenerator(), [Episode("e1", "a = 1\nb = 2")])
-    assert same[0].text == "a = 1\nb = 2" and none == []
+    assert new[0].text == "user: codename = Bluefin"          # the line held only the old fee
+    assert new[1].text == "user: hello there\nuser: fee = 1%"   # word for word
+    assert log == [{"episode": "e1", "line": "user: fee = 1.5%", "old": "fee: 1.5%",
+                    "new": "fee: 1%", "by": "user: fee = 1%"}]
+    same, none = organize(FakeGenerator(), [Episode("e1", "a = 1\nb = 2\na = 1")])
+    assert same[0].text == "a = 1\nb = 2\na = 1" and none == []   # a repeat changes nothing
+
+
+def test_organize_rewrites_only_the_replaced_fact_of_a_line():
+    eps = [Episode("e1", "user: owner = Ido\nuser: billing = Paylane"),
+           Episode("e2", "user: owner = Shira")]
+    new, log = organize(FakeGenerator(), eps)
+    assert new[0].text == "user: billing = Paylane" and new[1].text == "user: owner = Shira"
+    assert len(log) == 1 and log[0]["old"] == "owner: Ido"
+
+
+def test_organizer_parses_facts_and_only_offers_related_candidates():
+    assert parse_facts("- customer service owner: Shira\n2. tickets go to: Shira\nNONE") == [
+        ("customer service owner", "Shira"), ("tickets go to", "Shira")]
+    assert parse_facts("NONE") == [] and parse_facts("no colon here") == []
+    slots = [{"topic": "customer service owner", "value": "Danny", "line": 0},
+             {"topic": "budget cap", "value": "$4,800 a month", "line": 1}, None]
+    assert candidates("customer service owner", "Shira", slots) == [0]
+    assert candidates("standup time", "11:45", slots) == []      # nothing shared: no model call
 
 
 def test_night_never_trains_on_a_stale_value(tmp_path):
@@ -220,8 +239,9 @@ def test_night_never_trains_on_a_stale_value(tmp_path):
     trained = [c for m, _ in trainer.adapters.values() for p in m for c in p]
     assert trained and not any("1.5%" in t for t in trained)
     assert any("1%" in t for t in trained)
-    recon = [json.loads(l) for l in (out / "reconsolidation.jsonl").read_text().splitlines()]
-    assert [r["result"] for r in recon] == ["rewritten"]
+    replaced = [json.loads(l) for l in (out / "organized.jsonl").read_text().splitlines()]
+    assert [r["old"] for r in replaced] == ["late fee: 1.5%"]
+    assert "1.5%" not in "".join(p.read_text() for p in (out / "organized").iterdir())
 
 
 def test_night_improves_recall_and_writes_outputs(tmp_path):
