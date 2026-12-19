@@ -1,0 +1,173 @@
+"""FACT LOG — keep each fact current the moment it is said, instead of judging the day overnight.
+
+The overnight organizer (organize.py) offered the model word-overlap candidates and asked, pair by
+pair, whether a later fact changed an earlier one. Facts that only shared a generic word ("owner",
+"weekly") were retired (organizer check 6), and research finds word or embedding overlap close to
+chance at telling "changed" from "restated".
+
+Here each line is handled in order, as if it had just been said, in ONE call. The model sees the
+whole current fact sheet, numbered, and answers per fact it hears:
+    UPDATE n | topic: value   the line changes fact n (the same thing, a new value)
+    ADD | topic: value        a new fact, or one more next to an existing fact (a second dog)
+    SAME n                    the line only repeats fact n
+    NONE                      no facts (small talk, questions, thanks)
+Code applies the answers, newest wins: an UPDATE retires fact n (kept in the log as history) and
+adds the new value. Code also guards the model: a value must be grounded in the line, an UPDATE
+must name a live fact, and one line may retire at most MAX_UPDATES facts. No answer key is used.
+
+The output has the same shape as organize(): the day's episodes with every fact current (a line
+stays word for word unless one of its facts was retired; then it is rewritten as its still-current
+facts) and log rows, so the same report card scores both.
+"""
+import re
+
+from .day import Episode
+from .nrem import TEACHER_SYSTEM
+from .organize import CHANGE_WORDS, CONTEXT_LINES, _BULLET, _JUNK_TOPICS, _split, grounded
+from .reward import normalize
+
+MAX_UPDATES = 3
+
+LOG_PROMPT = """You keep the fact sheet of a work chat up to date. Each fact on the sheet has a number.
+
+Current fact sheet:
+{sheet}
+
+Earlier lines, only to tell what "he", "it" or "that" means:
+{context}
+
+New line:
+<line>
+{line}
+</line>
+
+For each fact the new line states, write one line in one of these forms:
+UPDATE n | topic: value   the new line changes fact n: the very same thing now has a new value
+ADD | topic: value        a fact that is not on the sheet, or one more next to a fact that stays
+                          true (a second supplier, another approver)
+SAME n                    the new line only repeats fact n
+If the new line states no facts (small talk, questions, thanks), write NONE.
+
+Rules:
+- UPDATE only when the new line is about the very same thing as fact n. Sharing a word such as
+  "owner", "weekly" or "manager" is not enough: the weekly report and the weekly cleaning are
+  different things, and so are two different people's roles.
+- When you UPDATE, keep fact n's topic and write the new value.
+- If the line gives only the change ("raised by 300", "cancelled"), write it as said.
+- Copy names, numbers and dates exactly as the new line says them.
+
+Example sheet:
+1. forklift trainer: Omer
+2. loading dock hours: 7:00 to 15:00
+3. pallet supplier: Kadosh
+4. monthly fuel allowance: 900 shekels
+Example line: Omer left us, Yael runs forklift training from now on.
+UPDATE 1 | forklift trainer: Yael
+Example line: We also buy pallets from Hamagen now, Kadosh stays.
+ADD | pallet supplier: Hamagen
+Example line: The fuel allowance goes up by 150 shekels.
+UPDATE 4 | monthly fuel allowance: up by 150 shekels
+Example line: The dock opens at 7:00, as always.
+SAME 2
+Example line: The night shift manager is Boaz.
+ADD | night shift manager: Boaz
+Example line: Great, thanks!
+NONE
+
+Now the new line above. Write only the lines in these forms."""
+
+_OP = re.compile(r"^(UPDATE|ADD|SAME)\b\s*(\d+)?\s*(?:\|\s*(.*))?$", re.I)
+
+
+def render_sheet(slots: list) -> str:
+    live = [f"{i + 1}. {s['topic']}: {s['value']}" for i, s in enumerate(slots) if s is not None]
+    return "\n".join(live) or "(empty)"
+
+
+def parse_ops(text: str) -> list:
+    """[(op, n or None, topic or None, value or None)] from the model's reply; n is 1-based as
+    shown on the sheet. Lines that fit no form are dropped."""
+    out = []
+    for raw in (text or "").splitlines():
+        l = _BULLET.sub("", raw).strip().strip("`").strip()
+        m = _OP.match(l)
+        if not m:
+            continue
+        op, n, rest = m.group(1).upper(), m.group(2), m.group(3)
+        n = int(n) if n else None
+        topic = value = None
+        if rest and ":" in rest:
+            topic, value = (x.strip().strip('"') for x in rest.split(":", 1))
+            topic = topic.lower()
+            if not value or topic in _JUNK_TOPICS or len(topic) > 80 or normalize(topic) == normalize(value):
+                topic = value = None
+        if op in ("UPDATE", "ADD") and topic is None:
+            continue
+        if op in ("UPDATE", "SAME") and n is None:
+            continue
+        out.append((op, n, topic, value))
+    return out
+
+
+def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -> tuple:
+    """(episodes with every fact current, log rows), the same contract as organize(). Lines are
+    handled one at a time, oldest first, because each answer depends on the sheet the earlier
+    lines left. Log rows: kind replaced / unresolved change / refused."""
+    flat = [(i, l) for i, e in enumerate(episodes) for l in e.text.splitlines()]
+    body = [_split(l)[1].strip() for _, l in flat]
+
+    def context(k):
+        prev = [body[j] for j in range(max(0, k - CONTEXT_LINES), k) if body[j]]
+        return "\n".join(prev) or "(none)"
+
+    slots, line_facts, log = [], {k: [] for k in range(len(flat))}, []
+    for k, b in enumerate(body):
+        if not b:
+            continue
+        prompt = LOG_PROMPT.format(sheet=render_sheet(slots), context=context(k), line=b)
+        reply = judge.generate_many(TEACHER_SYSTEM, [prompt], max_new_tokens=120 + think)[0]
+        if trace is not None:
+            trace.append({"step": "log", "prompt": prompt, "reply": reply})
+        updates, adds = 0, []
+        for op, n, topic, value in parse_ops(reply):
+            if op == "SAME":
+                continue
+            if not grounded(value, b):
+                continue                                # copied, made up or from the context
+            i = n - 1 if n else None
+            if op == "UPDATE" and (i is None or not 0 <= i < len(slots) or slots[i] is None):
+                op = "ADD"                              # no live fact n: keep the value as new
+            if op == "UPDATE" and updates >= MAX_UPDATES:
+                log.append({"kind": "refused", "episode": episodes[flat[k][0]].id,
+                            "line": flat[k][1], "why": f"more than {MAX_UPDATES} updates",
+                            "old": f"{slots[i]['topic']}: {slots[i]['value']}"})
+                op = "ADD"
+            if op == "UPDATE":
+                old = slots[i]
+                log.append({"kind": "replaced", "episode": episodes[flat[old["line"]][0]].id,
+                            "line": flat[old["line"]][1], "old": f"{old['topic']}: {old['value']}",
+                            "new": f"{topic}: {value}", "by": flat[k][1]})
+                slots[i] = None                         # retired, kept in the log as history
+                updates += 1
+            adds.append((topic, value))
+        if CHANGE_WORDS.search(b) and adds and not updates:
+            log.append({"kind": "unresolved change", "episode": episodes[flat[k][0]].id,
+                        "line": flat[k][1], "facts": [f"{t}: {v}" for t, v in adds]})
+        for t, v in adds:
+            slots.append({"topic": t, "value": v, "line": k})
+            line_facts[k].append(len(slots) - 1)
+
+    new_lines = {}
+    for k, (_, l) in enumerate(flat):
+        ids = line_facts[k]
+        live = [slots[i] for i in ids if slots[i] is not None]
+        if len(live) == len(ids):
+            new_lines[k] = l                            # nothing retired: word for word
+        else:
+            speaker = _split(l)[0]
+            new_lines[k] = "\n".join(f"{speaker}{s['topic']}: {s['value']}" for s in live) or None
+    out_eps = []
+    for i, e in enumerate(episodes):
+        lines = [new_lines[k] for k, (ei, _) in enumerate(flat) if ei == i]
+        out_eps.append(Episode(e.id, "\n".join(l for l in lines if l is not None)))
+    return out_eps, log

@@ -18,7 +18,10 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from sleepcycle.day import load_day  # noqa: E402
+from sleepcycle.factlog import factlog  # noqa: E402
 from sleepcycle.organize import organize  # noqa: E402
+
+METHODS = {"organizer": organize, "factlog": factlog}
 
 KEY = os.path.join(os.path.dirname(__file__), "key.json")
 CASES = os.path.join(os.path.dirname(__file__), "organize_cases.json")
@@ -48,12 +51,12 @@ def score_day(day: dict, out_text: str) -> dict:
             "changes": len(rows), "lost": lost, "rows": rows}
 
 
-def run_days(gen, micro: int, think: int = 0) -> list:
+def run_days(gen, micro: int, think: int = 0, method=organize) -> list:
     out = []
     for d in json.load(open(DAYS, encoding="utf-8")):
         eps = day_episodes(d)
         trace = []
-        new, log = organize(gen, eps, micro, trace=trace, think=think)
+        new, log = method(gen, eps, micro, trace=trace, think=think)
         text = "\n".join(e.text for e in new)
         out.append(dict(score_day(d, text), out=text, log=log, trace=trace))
     return out
@@ -70,13 +73,13 @@ def score_case(case: dict, out_text: str) -> dict:
             "stale": stale, "lost": lost, "out": out_text}
 
 
-def run_cases(gen, micro: int, think: int = 0) -> list:
+def run_cases(gen, micro: int, think: int = 0, method=organize) -> list:
     from sleepcycle.day import Episode
     rows = []
     for c in json.load(open(CASES, encoding="utf-8")):
         ep = Episode(c["id"], "\n".join(f"user: {l}" for l in c["lines"]))
         trace = []
-        new, log = organize(gen, [ep], micro, trace=trace, think=think)
+        new, log = method(gen, [ep], micro, trace=trace, think=think)
         rows.append(dict(score_case(c, new[0].text), log=log, trace=trace))
     return rows
 
@@ -105,7 +108,7 @@ def main(argv=None):
     summary = {}
     for name in names:
         subprocess.run([sys.executable, "-u", os.path.abspath(__file__), "--day", a.day,
-                        "--out", a.out, "--organizers", name])
+                        "--out", a.out, "--organizers", name, "--methods", a.methods])
         path = os.path.join(a.out, name, "result.json")
         summary[name] = (json.load(open(path, encoding="utf-8")) if os.path.exists(path)
                          else {"error": "process died; see run.log"})
@@ -117,40 +120,52 @@ def main(argv=None):
     print("SUMMARY " + json.dumps(summary), flush=True)
 
 
-def run_one(name: str, day: str, out_dir: str):
+def run_one(name: str, day: str, out_dir: str, methods=("organizer",)):
+    """Every method on one loaded model; each writes <out>/<name>/result.json (the first method,
+    as before) or <out>/<name>-<method>/result.json, and <out>/<name>/result.json holds them all
+    when there is more than one."""
     from sleepcycle.backends import HFGenerator, drop_from_cache, organizer_generator
     from sleepcycle.config import DEFAULT, ORGANIZERS
     org = ORGANIZERS[name]
-    out = os.path.join(out_dir, name)
-    os.makedirs(out, exist_ok=True)
     gen = organizer_generator(DEFAULT, org) if org.model_id else HFGenerator(cfg=DEFAULT)
-    print(f"===== ORGANIZER {name} ({org.model_id or DEFAULT.model_id})", flush=True)
-    try:
-        res = check_one(gen, org.micro_batch, org.think_tokens, load_day(day), out)
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        res = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
-    if getattr(gen, "usage", None):
-        res["usage"] = dict(gen.usage)      # hosted model: calls and tokens, for the bill
-    with open(os.path.join(out, "result.json"), "w", encoding="utf-8") as f:
-        json.dump(res, f, indent=2)
+    episodes = load_day(day)
+    allres = {}
+    for m in methods:
+        out = os.path.join(out_dir, name if m == "organizer" else f"{name}-{m}")
+        os.makedirs(out, exist_ok=True)
+        print(f"===== ORGANIZER {name} ({org.model_id or DEFAULT.model_id}) METHOD {m}", flush=True)
+        try:
+            res = check_one(gen, org.micro_batch, org.think_tokens, episodes, out, METHODS[m])
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            res = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+        if getattr(gen, "usage", None):
+            res["usage"] = dict(gen.usage)  # hosted model: calls and tokens, for the bill
+        with open(os.path.join(out, "result.json"), "w", encoding="utf-8") as f:
+            json.dump(res, f, indent=2)
+        allres[m] = res
+    if len(methods) > 1:
+        os.makedirs(os.path.join(out_dir, name), exist_ok=True)
+        with open(os.path.join(out_dir, name, "result.json"), "w", encoding="utf-8") as f:
+            json.dump(allres, f, indent=2)
+        print("METHODS " + json.dumps(allres), flush=True)
     if org.model_id and not org.api:
         drop_from_cache(org.model_id)
-    return res
+    return allres if len(methods) > 1 else allres[methods[0]]
 
 
-def check_one(gen, micro: int, think: int, episodes: list, out: str) -> dict:
+def check_one(gen, micro: int, think: int, episodes: list, out: str, method=organize) -> dict:
     t_all = time.time()
     os.makedirs(out, exist_ok=True)
-    cases = run_cases(gen, micro, think)
+    cases = run_cases(gen, micro, think, method)
     with open(os.path.join(out, "cases.jsonl"), "w", encoding="utf-8") as f:
         for r in cases:
             f.write(json.dumps(r) + "\n")
             print(f"CASE {'PASS' if r['pass'] else 'FAIL'}  {r['id']} ({r['crack']})"
                   f"{'  stale ' + str(r['stale']) if r['stale'] else ''}"
                   f"{'  lost ' + str(r['lost']) if r['lost'] else ''}", flush=True)
-    days = run_days(gen, micro, think)
+    days = run_days(gen, micro, think, method)
     with open(os.path.join(out, "days.jsonl"), "w", encoding="utf-8") as f:
         for r in days:
             f.write(json.dumps(r) + "\n")
@@ -162,7 +177,7 @@ def check_one(gen, micro: int, think: int, episodes: list, out: str) -> dict:
                           flush=True)
     t0 = time.time()
     trace = []
-    new, replaced = organize(gen, episodes, micro, trace=trace, think=think)
+    new, replaced = method(gen, episodes, micro, trace=trace, think=think)
     with open(os.path.join(out, "trace.jsonl"), "w", encoding="utf-8") as f:
         for r in trace:
             f.write(json.dumps(r) + "\n")

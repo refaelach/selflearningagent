@@ -585,3 +585,57 @@ def test_hosted_organizer_answers_in_parallel_and_counts_tokens():
     g._client, g._model = Client(), "m"
     assert g.generate_many("sys", ["a", "b", "please refuse"], 24) == ["re:a", "re:b", ""]
     assert g.usage["calls"] == 3 and g.usage["input"] == 30 and g.usage["output"] == 9
+
+
+# ---------- fact log: one call per line, the whole sheet in view, code applies newest-wins ----------
+
+def test_factlog_keeps_the_newest_value_and_rewrites_only_the_retired_fact():
+    from sleepcycle.factlog import factlog
+    eps = [Episode("e1", "user: owner = Ido\nuser: billing = Paylane\nuser: fee = 1.5%"),
+           Episode("e2", "user: hello there\nuser: fee = 1%\nuser: update billing lead = Shira")]
+    new, log = factlog(FakeGenerator(), eps)
+    assert [e.id for e in new] == ["e1", "e2"]
+    assert new[0].text == "user: billing = Paylane"
+    assert new[1].text == ("user: hello there\nuser: fee = 1%\n"
+                           "user: update billing lead = Shira")
+    assert [(r["kind"], r["old"]) for r in log] == [("replaced", "fee: 1.5%"),
+                                                     ("replaced", "owner: Ido")]
+    assert log[1]["new"] == "owner: Shira"          # the update keeps the sheet's topic
+
+
+def test_factlog_leaves_repeats_and_additions_alone():
+    from sleepcycle.factlog import factlog
+    same, none = factlog(FakeGenerator(), [Episode("e1", "a = 1\nb = 2\na = 1")])
+    assert same[0].text == "a = 1\nb = 2\na = 1" and none == []
+    both, log = factlog(FakeGenerator(), [Episode("e1", "user: pet = a dog Rex\n"
+                                                         "user: pet = a second dog Max")])
+    assert both[0].text == "user: pet = a dog Rex\nuser: pet = a second dog Max" and log == []
+
+
+def test_factlog_guards_the_model_answers():
+    from sleepcycle.factlog import MAX_UPDATES, factlog, parse_ops, render_sheet
+    assert parse_ops("UPDATE 2 | Standup Time: 11:45\n- ADD | dog: Max\nSAME 1\nNONE\n"
+                     "UPDATE | x: y\nADD 3\nchatter") == [
+        ("UPDATE", 2, "standup time", "11:45"), ("ADD", None, "dog", "Max"), ("SAME", 1, None, None)]
+    assert render_sheet([None, {"topic": "a", "value": "1"}]) == "2. a: 1"
+
+    class Scripted:
+        def __init__(self, replies):
+            self.replies = list(replies)
+
+        def generate_many(self, system, prompts, **kw):
+            return [self.replies.pop(0) for _ in prompts]
+
+    lines = [f"user: f{i} = v{i}" for i in range(5)]
+    first = [f"ADD | f{i}: v{i}" for i in range(5)]
+    # one line tries to retire every fact; only MAX_UPDATES go, the rest are refused and kept
+    grab = "\n".join(f"UPDATE {i + 1} | f{i}: w" for i in range(5))
+    new, log = factlog(Scripted(first + [grab]), [Episode("e", "\n".join(lines + ["user: all w"]))])
+    kinds = [r["kind"] for r in log]
+    assert kinds.count("replaced") == MAX_UPDATES and kinds.count("refused") == 5 - MAX_UPDATES
+    # an UPDATE naming no live fact becomes an ADD; a value not in the line is dropped
+    new, log = factlog(Scripted(["ADD | a: 1", "UPDATE 9 | a: 2\nADD | b: 77"]),
+                       [Episode("e", "user: a = 1\nuser: a is 2 now")])
+    assert log == [{"kind": "unresolved change", "episode": "e", "line": "user: a is 2 now",
+                    "facts": ["a: 2"]}]
+    assert new[0].text == "user: a = 1\nuser: a is 2 now"

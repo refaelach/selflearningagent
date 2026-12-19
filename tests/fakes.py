@@ -8,6 +8,9 @@ FakeGenerator follows the prompt shapes in nrem/rem/gate/consolidate:
 - organizer prompts: a line's facts are its 'key = value' pairs; asked for the current value of
   an earlier fact, it answers the newer value when the keys match (or an alias in ALIASES), both
   values when the newer one is 'a second' one, else the earlier value;
+- fact-log prompts: each 'key = value' fact in the new line becomes UPDATE n when the sheet holds
+  a live fact with the same key (or alias) and a new value, SAME n when the value is the same, ADD
+  otherwise (and always for 'a second' one);
 - fact-line prompts: YES if the line is a 'key = value' fact (small talk is NO);
 - same-meaning prompts: SAME if the answer holds the reference's value (after "is");
 - same-question prompts: SAME if both questions are equal after normalizing;
@@ -67,6 +70,21 @@ class FakeGenerator:
         if "List each fact <line> states" in p:
             line = p.split("<line>\n")[1].split("\n</line>")[0]
             return "\n".join(f"{k}: {v}" for k, v in facts_in(line)) or "NONE"
+        if "You keep the fact sheet of a work chat up to date" in p:
+            sheet = p.split("Current fact sheet:\n")[1].split("\n\nEarlier lines")[0]
+            live = [re.match(r"^(\d+)\. ([^:]+): (.*)$", l) for l in sheet.splitlines()]
+            live = [(int(m.group(1)), m.group(2), m.group(3)) for m in live if m]
+            line = p.split("<line>\n")[1].split("\n</line>")[0]
+            ops = []
+            for k, v in facts_in(line):
+                hit = [(n, t, ov) for n, t, ov in live if _same(t) == _same(k)]
+                if not hit or "second" in v:
+                    ops.append(f"ADD | {k}: {v}")
+                elif normalize(hit[-1][2]) == normalize(v):
+                    ops.append(f"SAME {hit[-1][0]}")
+                else:
+                    ops.append(f"UPDATE {hit[-1][0]} | {hit[-1][1]}: {v}")
+            return "\n".join(ops) or "NONE"
         if "Going by both notes, what is the" in p:
             ok_, ov = p.split("First: ")[1].split("\n")[0].split(": ", 1)
             nk, nv = p.split("Later: ")[1].split("\n")[0].split(": ", 1)
