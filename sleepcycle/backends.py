@@ -122,11 +122,52 @@ def _swap_adapter(model, had_adapter: bool, adapter_path):
     return model
 
 
-def _load(model_id, adapter_path=None):
-    key = (model_id, adapter_path)
+def split_thinking(text: str) -> str:
+    """A reasoning model's answer: whatever follows its last </think>. Thinking that never
+    closed (out of room) is no answer at all, so the caller falls back to 'no change'."""
+    if "</think>" in text:
+        return text.rsplit("</think>", 1)[1].strip()
+    if "<think>" in text:
+        return ""
+    return text.strip()
+
+
+def _decode(tok, ids, thinks: bool = False) -> str:
+    """Decoded reply. Thinking tags may be special tokens, so they are looked for before the
+    special tokens are dropped. For a reasoning model (thinks) the chat template may open the
+    <think> itself, so a reply with no closing tag is unfinished thinking: no answer."""
+    raw = tok.decode(ids, skip_special_tokens=False)
+    if thinks and "</think>" not in raw:
+        return ""
+    if "<think>" in raw or "</think>" in raw:
+        raw = split_thinking(raw)
+        for t in tok.all_special_tokens:
+            raw = raw.replace(t, "")
+        return raw.strip()
+    return tok.decode(ids, skip_special_tokens=True).strip()
+
+
+def _model_class(model_id):
+    """Text-only checkpoints load as causal LMs; Mistral Small 3.x ships with a vision tower and
+    loads as an image-text-to-text model, used here with text only."""
+    from transformers import AutoModelForCausalLM
+    try:
+        from transformers import AutoConfig
+        archs = " ".join(getattr(AutoConfig.from_pretrained(model_id), "architectures", None)
+                         or [])
+    except Exception:            # no config to read: the usual causal LM
+        archs = ""
+    if "ConditionalGeneration" in archs:
+        from transformers import AutoModelForImageTextToText
+        return AutoModelForImageTextToText
+    return AutoModelForCausalLM
+
+
+def _load(model_id, adapter_path=None, quant4=False):
+    key = (model_id, adapter_path, quant4)
     if _LIVE["key"] == key:
         return _LIVE["model"], _LIVE["tok"]
-    if _LIVE["model"] is not None and _LIVE["key"][0] == model_id:
+    if _LIVE["model"] is not None and _LIVE["key"][0] == model_id and not quant4:
         t0 = time.time()
         model = _swap_adapter(_LIVE["model"], bool(_LIVE["key"][1]), adapter_path)
         _LIVE.update(key=key, model=model)
@@ -135,12 +176,17 @@ def _load(model_id, adapter_path=None):
         return model, _LIVE["tok"]
     _free_live()
     import torch
-    from transformers import AutoModelForCausalLM
     t0 = time.time()
-    log(f"loading {model_id}" + (f" + {os.path.basename(adapter_path)}" if adapter_path else ""))
+    log(f"loading {model_id}" + (f" + {os.path.basename(adapter_path)}" if adapter_path else "")
+        + (" (4-bit)" if quant4 else ""))
     tok = _tokenizer(model_id)
-    model = _pretrained(AutoModelForCausalLM, model_id, torch_dtype=torch.bfloat16,
-                        device_map="auto")
+    kw = {"torch_dtype": torch.bfloat16, "device_map": "auto"}
+    if quant4:
+        from transformers import BitsAndBytesConfig
+        kw["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.bfloat16)
+    model = _pretrained(_model_class(model_id), model_id, **kw)
     if adapter_path:
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, adapter_path)
@@ -201,10 +247,27 @@ def remove_expert(deltas):
 
 # ---------- generator ----------
 
+def drop_from_cache(model_id: str):
+    """Free the GPU and delete a model's downloaded files (two 24B models don't fit the disk)."""
+    import shutil
+    if _LIVE["key"] and _LIVE["key"][0] == model_id:
+        _free_live()
+    home = os.environ.get("HF_HOME", os.path.expanduser("~/.cache/huggingface"))
+    path = os.path.join(home, "hub", "models--" + model_id.replace("/", "--"))
+    shutil.rmtree(path, ignore_errors=True)
+    log(f"dropped {model_id} from the GPU and the disk")
+
+
 @dataclass
 class HFGenerator:
     cfg: ModelConfig = DEFAULT
     adapter_path: Optional[str] = None
+    model_id: Optional[str] = None     # another model than cfg.model_id (the organizer)
+    quant4: bool = False
+    thinks: bool = False               # a reasoning model: keep only what follows </think>
+
+    def _model(self):
+        return _load(self.model_id or self.cfg.model_id, self.adapter_path, self.quant4)
 
     def generate_many(self, system: str, prompts: list, max_new_tokens: int = 512,
                       temperature: float = 0.0, expert_seed: Optional[int] = None) -> list:
@@ -212,7 +275,7 @@ class HFGenerator:
         low-rank expert is mixed in for the whole batch, then removed."""
         if not prompts:
             return []
-        model, tok = _load(self.cfg.model_id, self.adapter_path)
+        model, tok = self._model()
         import torch
         texts = [tok.apply_chat_template(chat(system, p), add_generation_prompt=True,
                                          tokenize=False) for p in prompts]
@@ -238,12 +301,12 @@ class HFGenerator:
                 remove_expert(deltas)
         log(f"generated {len(prompts)} x <= {max_new_tokens} tok ({time.time() - t0:.0f}s, "
             f"expert={'on' if expert_seed else 'off'})")
-        return [tok.decode(row[n_in:], skip_special_tokens=True).strip() for row in out]
+        return [_decode(tok, row[n_in:], self.thinks) for row in out]
 
     def complete(self, messages: list, max_new_tokens: int = 512,
                  temperature: float = 0.0) -> tuple:
         """One multi-turn completion. Returns (text, prompt_tokens, completion_tokens)."""
-        model, tok = _load(self.cfg.model_id, self.adapter_path)
+        model, tok = self._model()
         import torch
         ids = tok.apply_chat_template(messages, add_generation_prompt=True,
                                       return_tensors="pt").to(model.device)
@@ -257,7 +320,7 @@ class HFGenerator:
 
     def loss_many(self, examples: list) -> list:
         """Mean per-token loss on each example's completion under this model."""
-        model, tok = _load(self.cfg.model_id, self.adapter_path)
+        model, tok = self._model()
         import torch
         losses = []
         for ex in examples:

@@ -2,7 +2,7 @@
 
     python experiments/context_loss/organize_check.py --day <episode dir> --out <dir>
 
-Runs the organizer (base model only) on the day's episodes and on the hand-written cases in
+Runs the organizer (the base model, or the larger organizers named with --organizers) on the day's episodes and on the hand-written cases in
 organize_cases.json (one case per way a fact could slip through) and the three full workdays in
 organize_days.json, and writes organized/*.md,
 organized.jsonl, cases.jsonl, days.jsonl, trace.jsonl and check.json. The answer key is a report card here, never an input: for every
@@ -48,12 +48,12 @@ def score_day(day: dict, out_text: str) -> dict:
             "changes": len(rows), "lost": lost, "rows": rows}
 
 
-def run_days(gen, micro: int) -> list:
+def run_days(gen, micro: int, think: int = 0) -> list:
     out = []
     for d in json.load(open(DAYS, encoding="utf-8")):
         eps = day_episodes(d)
         trace = []
-        new, log = organize(gen, eps, micro, trace=trace)
+        new, log = organize(gen, eps, micro, trace=trace, think=think)
         text = "\n".join(e.text for e in new)
         out.append(dict(score_day(d, text), out=text, log=log, trace=trace))
     return out
@@ -70,13 +70,13 @@ def score_case(case: dict, out_text: str) -> dict:
             "stale": stale, "lost": lost, "out": out_text}
 
 
-def run_cases(gen, micro: int) -> list:
+def run_cases(gen, micro: int, think: int = 0) -> list:
     from sleepcycle.day import Episode
     rows = []
     for c in json.load(open(CASES, encoding="utf-8")):
         ep = Episode(c["id"], "\n".join(f"user: {l}" for l in c["lines"]))
         trace = []
-        new, log = organize(gen, [ep], micro, trace=trace)
+        new, log = organize(gen, [ep], micro, trace=trace, think=think)
         rows.append(dict(score_case(c, new[0].text), log=log, trace=trace))
     return rows
 
@@ -93,21 +93,48 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--day", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--organizers", default="base",
+                    help="comma list of names in config.ORGANIZERS; each gets its own folder")
     a = ap.parse_args(argv)
-    from sleepcycle.backends import HFGenerator
-    from sleepcycle.config import DEFAULT
+    from sleepcycle.backends import HFGenerator, drop_from_cache
+    from sleepcycle.config import DEFAULT, ORGANIZERS
     episodes = load_day(a.day)
-    gen = HFGenerator(cfg=DEFAULT)
-    os.makedirs(a.out, exist_ok=True)
-    cases = run_cases(gen, DEFAULT.sleep.micro_batch)
-    with open(os.path.join(a.out, "cases.jsonl"), "w", encoding="utf-8") as f:
+    summary = {}
+    names = a.organizers.split(",")
+    for name in names:
+        org = ORGANIZERS[name]
+        gen = HFGenerator(cfg=DEFAULT, model_id=org.model_id or None,
+                          quant4=bool(org.model_id) and org.load_4bit,
+                          thinks=org.think_tokens > 0)
+        print(f"===== ORGANIZER {name} ({org.model_id or DEFAULT.model_id})", flush=True)
+        try:
+            summary[name] = check_one(gen, org.micro_batch, org.think_tokens, episodes,
+                                      os.path.join(a.out, name))
+        except Exception as e:                      # one model failing must not stop the next
+            import traceback
+            traceback.print_exc()
+            summary[name] = {"error": f"{type(e).__name__}: {e}"}
+            if org.fallback and org.fallback not in names:
+                names.append(org.fallback)
+        if org.model_id:
+            drop_from_cache(org.model_id)
+        with open(os.path.join(a.out, "summary.json"), "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
+    print("SUMMARY " + json.dumps(summary), flush=True)
+
+
+def check_one(gen, micro: int, think: int, episodes: list, out: str) -> dict:
+    t_all = time.time()
+    os.makedirs(out, exist_ok=True)
+    cases = run_cases(gen, micro, think)
+    with open(os.path.join(out, "cases.jsonl"), "w", encoding="utf-8") as f:
         for r in cases:
             f.write(json.dumps(r) + "\n")
             print(f"CASE {'PASS' if r['pass'] else 'FAIL'}  {r['id']} ({r['crack']})"
                   f"{'  stale ' + str(r['stale']) if r['stale'] else ''}"
                   f"{'  lost ' + str(r['lost']) if r['lost'] else ''}", flush=True)
-    days = run_days(gen, DEFAULT.sleep.micro_batch)
-    with open(os.path.join(a.out, "days.jsonl"), "w", encoding="utf-8") as f:
+    days = run_days(gen, micro, think)
+    with open(os.path.join(out, "days.jsonl"), "w", encoding="utf-8") as f:
         for r in days:
             f.write(json.dumps(r) + "\n")
             print(f"DAY {r['id']}: {r['changes_ok']}/{r['changes']} changes clean, "
@@ -118,16 +145,16 @@ def main(argv=None):
                           flush=True)
     t0 = time.time()
     trace = []
-    new, replaced = organize(gen, episodes, DEFAULT.sleep.micro_batch, trace=trace)
-    with open(os.path.join(a.out, "trace.jsonl"), "w", encoding="utf-8") as f:
+    new, replaced = organize(gen, episodes, micro, trace=trace, think=think)
+    with open(os.path.join(out, "trace.jsonl"), "w", encoding="utf-8") as f:
         for r in trace:
             f.write(json.dumps(r) + "\n")
     secs = round(time.time() - t0)
-    os.makedirs(os.path.join(a.out, "organized"), exist_ok=True)
+    os.makedirs(os.path.join(out, "organized"), exist_ok=True)
     for e in new:
-        with open(os.path.join(a.out, "organized", f"{e.id}.md"), "w", encoding="utf-8") as f:
+        with open(os.path.join(out, "organized", f"{e.id}.md"), "w", encoding="utf-8") as f:
             f.write(e.text + "\n")
-    with open(os.path.join(a.out, "organized.jsonl"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out, "organized.jsonl"), "w", encoding="utf-8") as f:
         for r in replaced:
             f.write(json.dumps(r) + "\n")
     tasks = [t for t in json.load(open(KEY, encoding="utf-8")) if t["scenario"] == "latest"]
@@ -140,11 +167,11 @@ def main(argv=None):
     res = {"cases_passed": sum(r["pass"] for r in cases), "cases": len(cases),
            "days": {r["id"]: f"{r['changes_ok']}/{r['changes']} clean, lost {len(r['lost'])}"
                     for r in days},
-           "seconds": secs, "organizer_log": kinds, "lines_before": lines(episodes),
+           "seconds": secs, "total_seconds": round(time.time() - t_all), "organizer_log": kinds, "lines_before": lines(episodes),
            "lines_after": lines(new), "latest_tasks": len(tasks),
            "before": {k: v for k, v in before.items() if k != "rows"},
            "after": {k: v for k, v in after.items() if k != "rows"}, "rows_after": after["rows"]}
-    with open(os.path.join(a.out, "check.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out, "check.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, indent=2)
     print(json.dumps({k: v for k, v in res.items() if k != "rows_after"}), flush=True)
     for r in replaced:
@@ -152,6 +179,7 @@ def main(argv=None):
             print(f"UNRESOLVED  {r['line']!r}", flush=True)
         else:
             print(f"{r['kind'].upper()}  {r['old']!r}  ->  {r['new']!r}", flush=True)
+    return {k: v for k, v in res.items() if k != "rows_after"}
 
 
 if __name__ == "__main__":

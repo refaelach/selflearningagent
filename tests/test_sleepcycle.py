@@ -511,3 +511,47 @@ def test_normalize_keeps_hebrew_so_hebrew_notes_can_be_matched():
     slots = [{"topic": "תקציב ענן", "value": "4,800 דולר", "line": 0},
              {"topic": "שרת בדיקות", "value": "kestrel-02", "line": 1}]
     assert candidates("תקציב ענן", "6,000 דולר", slots) == [0]
+
+
+def test_reasoning_answers_keep_only_what_follows_the_thinking():
+    from sleepcycle.backends import split_thinking
+    assert split_thinking("<think>old 1.5%, later 1%</think>\n1% per month") == "1% per month"
+    assert split_thinking("1% per month") == "1% per month"
+    assert split_thinking("<think>still thinking about 1.5") == ""   # ran out of room: no answer
+
+
+def test_organizers_are_approved_and_not_chinese():
+    from sleepcycle.config import DEFAULT, ORGANIZERS
+    banned = ("deepseek", "qwen", "kimi", "moonshot", "glm", "zhipu", "minimax")
+    assert DEFAULT.organizer.model_id == ""                 # default: the agent's own model
+    for org in ORGANIZERS.values():
+        assert not any(b in org.model_id.lower() for b in banned)
+
+
+def test_organizer_gives_a_reasoning_model_room_to_think():
+    gen = FakeGenerator()
+    seen = []
+    real = gen.generate_many
+
+    def spy(system, prompts, max_new_tokens=0, **kw):
+        seen.append(max_new_tokens)
+        return real(system, prompts, max_new_tokens=max_new_tokens, **kw)
+
+    gen.generate_many = spy
+    organize(gen, [Episode("d", "user: fee = 1.5%\nuser: update fee = 1%")], think=500)
+    assert seen and min(seen) >= 500
+
+
+def test_unfinished_thinking_is_no_answer():
+    from sleepcycle.backends import _decode
+
+    class Tok:
+        all_special_tokens = ["</s>"]
+
+        def decode(self, ids, skip_special_tokens=False):
+            text = "".join(ids)
+            return text.replace("</s>", "") if skip_special_tokens else text
+
+    assert _decode(Tok(), ["fee is 1.5", " or 1"], thinks=True) == ""     # template opened <think>
+    assert _decode(Tok(), ["hmm</think>", "1%", "</s>"], thinks=True) == "1%"
+    assert _decode(Tok(), ["1%", "</s>"]) == "1%"

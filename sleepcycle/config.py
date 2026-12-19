@@ -94,11 +94,40 @@ class SleepConfig:
 
 
 @dataclass(frozen=True)
+class OrganizerConfig:
+    """The memory organizer's model. Empty model_id = the agent's own base model. A separate,
+    larger model only reads the day's notes and answers narrow questions; it is never trained
+    and never sees the exam. Organizer checks (runs orgcheck 2-3) showed the 8B answering the
+    OLD value on plain updates, hence the option."""
+    model_id: str = ""
+    load_4bit: bool = True        # a 24B model fits one 24-48 GB GPU in 4-bit
+    think_tokens: int = 0         # extra room for a reasoning model's thinking, per answer;
+                                  # > 0 also means a reply with no closed </think> is no answer
+    micro_batch: int = 6
+    fallback: str = ""            # another ORGANIZERS name to try if this one fails to load
+
+
+# Organizers approved by the owner (2026-12-19) for the organizer check. Neither is Chinese:
+# Mistral Small is from Mistral AI (France); DictaLM 3.0 24B is Dicta's (Israel) Hebrew model
+# built on Mistral Small 3.1.
+ORGANIZERS = {
+    "base": OrganizerConfig(),
+    "mistral-small-24b": OrganizerConfig(model_id="mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+                                         micro_batch=16, fallback="mistral-small-3.1-24b"),
+    "mistral-small-3.1-24b": OrganizerConfig(
+        model_id="mistralai/Mistral-Small-3.1-24B-Instruct-2503", micro_batch=16),
+    "dicta-24b": OrganizerConfig(model_id="dicta-il/DictaLM-3.0-24B-Thinking", think_tokens=768,
+                                 micro_batch=16),
+}
+
+
+@dataclass(frozen=True)
 class ModelConfig:
     model_id: str = "NousResearch/Hermes-3-Llama-3.1-8B"
     expected_architecture: str = "LlamaForCausalLM"
     train: TrainConfig = field(default_factory=TrainConfig)
     sleep: SleepConfig = field(default_factory=SleepConfig)
+    organizer: OrganizerConfig = field(default_factory=OrganizerConfig)
 
 
 DEFAULT = ModelConfig()

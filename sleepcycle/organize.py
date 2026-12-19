@@ -161,12 +161,14 @@ def _fact(s: dict) -> str:
     return f"{s['topic']}: {s['value']}"
 
 
-def organize(judge, episodes: list, micro: int = 6, trace=None) -> tuple:
+def organize(judge, episodes: list, micro: int = 6, trace=None, think: int = 0) -> tuple:
     """(episodes with every fact current, log rows). Episode ids and line order are kept, so the
-    quiz, gate and dreams still work per episode. Log rows: kind replaced / unresolved change. With a list as `trace`, every question and answer is appended to it."""
+    quiz, gate and dreams still work per episode. Log rows: kind replaced / unresolved change.
+    With a list as `trace`, every question and answer is appended to it. `think` adds room per
+    answer for a reasoning model's thinking (the generator returns only what follows it)."""
 
     def ask(kind, prompts, n):
-        replies = generate_batched(judge, TEACHER_SYSTEM, prompts, micro, max_new_tokens=n)
+        replies = generate_batched(judge, TEACHER_SYSTEM, prompts, micro, max_new_tokens=n + think)
         if trace is not None:
             trace.extend({"step": kind, "prompt": p, "reply": r} for p, r in zip(prompts, replies))
         return replies
