@@ -58,6 +58,7 @@ class SleepConfig:
     nrem_consolidate: bool = True
     # False = the paper's "removing Dreaming" ablation: NREM consolidation (+ distillation) only.
     dream: bool = True
+    reconsolidate: bool = True     # bring the day up to date before sleeping on it
     rounds: int = 3                   # cap; a cycle stops at the first round that doesn't improve
     sleep_cycles: int = 1             # re-sleep cycles (orig default 1)
     dreams_per_round: int = 60

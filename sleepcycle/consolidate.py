@@ -24,5 +24,5 @@ def distill_examples(teacher, items: list, notes: dict, micro: int = 6,
     prompts = [RESPOND_PROMPT.format(notes=notes[e], request=p) for e, p in uniq]
     outs = generate_batched(teacher, TEACHER_SYSTEM, prompts, micro,
                             max_new_tokens=max_new_tokens)
-    return [{"system": MEMORY_SYSTEM, "prompt": p, "completion": o.strip(), "source": "distill"}
-            for (_, p), o in zip(uniq, outs) if o and o.strip()]
+    return [{"system": MEMORY_SYSTEM, "prompt": p, "completion": o.strip(), "source": "distill",
+             "episode": e} for (e, p), o in zip(uniq, outs) if o and o.strip()]

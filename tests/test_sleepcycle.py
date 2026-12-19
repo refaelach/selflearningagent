@@ -8,6 +8,7 @@ from sleepcycle.config import DEFAULT, SleepConfig
 from sleepcycle.day import Episode, load_day
 from sleepcycle.night import run_night
 from sleepcycle.experts import ExpertPool
+from sleepcycle.reconsolidate import reconsolidate
 from sleepcycle.reward import normalize, select_dreams
 
 from fakes import FakeGenerator, FakeTrainer
@@ -194,6 +195,33 @@ def _day(tmp_path):
     (d / "s2.md").write_text("database = Postgres\nbackups = 35 days\neditor = Helix\n"
                              "report day = Thursday\n")
     return str(d)
+
+
+def test_reconsolidate_rewrites_lines_a_later_line_changed():
+    eps = [Episode("e1", "user: fee = 1.5%\nuser: codename = Bluefin"),
+           Episode("e2", "user: fee = 1%")]
+    new, log = reconsolidate(FakeGenerator(), eps)
+    assert [e.id for e in new] == ["e1", "e2"]
+    assert new[0].text == "user: fee = 1%\nuser: codename = Bluefin" and new[1].text == "user: fee = 1%"
+    assert log == [{"episode": "e1", "line": "user: fee = 1.5%", "result": "rewritten",
+                    "new": "user: fee = 1%"}]
+    same, none = reconsolidate(FakeGenerator(), [Episode("e1", "a = 1\nb = 2")])
+    assert same[0].text == "a = 1\nb = 2" and none == []
+
+
+def test_night_never_trains_on_a_stale_value(tmp_path):
+    d = tmp_path / "day"
+    d.mkdir()
+    (d / "s1.md").write_text("codename = Bluefin\nlate fee = 1.5%\nstaging = kestrel-02\n")
+    (d / "s2.md").write_text("database = Postgres\nlate fee = 1%\nreport day = Thursday\n")
+    trainer = FakeTrainer()
+    out = tmp_path / "out"
+    run_night(str(d), str(out), trainer, DEFAULT)
+    trained = [c for m, _ in trainer.adapters.values() for p in m for c in p]
+    assert trained and not any("1.5%" in t for t in trained)
+    assert any("1%" in t for t in trained)
+    recon = [json.loads(l) for l in (out / "reconsolidation.jsonl").read_text().splitlines()]
+    assert [r["result"] for r in recon] == ["rewritten"]
 
 
 def test_night_improves_recall_and_writes_outputs(tmp_path):

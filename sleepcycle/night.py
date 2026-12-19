@@ -30,6 +30,7 @@ from .config import DEFAULT, ModelConfig
 from .consolidate import distill_examples
 from .day import load_day
 from .experts import ExpertPool
+from .reconsolidate import reconsolidate
 from .reward import normalize
 
 
@@ -67,14 +68,31 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     episodes = load_day(day_dir)
     if not episodes:
         raise SystemExit(f"no episodes in {day_dir}")
-    notes = rem.with_later(episodes)       # each episode sees what changed later that day
     log(f"WAKE: {len(episodes)} episode(s) from {day_dir}")
 
     base_gen = trainer.generator_with(None)
     self_gen = trainer.generator_with(init_adapter)        # the agent at bedtime
 
+    # RECONSOLIDATE: every line a later line changed is rewritten with the current value, so no
+    # stale value reaches the quiz, the dreams or the distillation.
+    if s.reconsolidate:
+        episodes, recon = reconsolidate(base_gen, episodes, s.micro_batch)
+        _write_jsonl(os.path.join(out_dir, "reconsolidation.jsonl"), recon)
+        n = {r["result"].split(" ")[0]: 0 for r in recon}
+        for r in recon:
+            n[r["result"].split(" ")[0]] += 1
+        log(f"RECONSOLIDATE: {len(recon)} line(s) out of date -> " +
+            (", ".join(f"{v} {k}" for k, v in n.items()) or "none"))
+    notes = rem.with_later(episodes)       # each episode sees what changed later that day
+
     # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.
     probes = nrem.comprehend(base_gen, episodes, s)
+    if s.reconsolidate and probes:         # every quiz answer must match the current notes
+        ok = rem.supported(base_gen, [(p.episode_id, f"{p.question} {p.answer}") for p in probes],
+                           episodes, s.micro_batch)
+        dropped = len(probes) - sum(ok)
+        probes = [p for p, k in zip(probes, ok) if k]
+        log(f"DEEP SLEEP: {dropped} quiz answer(s) dropped as unsupported or out of date")
     train_p, hold_p = nrem.split_probes(probes, s.probe_holdout_frac, s.seed)
     held = {normalize(p.question) for p in hold_p}
     base_comp = nrem.comprehension_examples(train_p)
@@ -189,6 +207,12 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                  + [(d.episode_id, d.request) for d in learned])
         distilled = distill_examples(trainer.generator_with(best_adapter), items, notes,
                                      s.micro_batch, s.response_max_new_tokens)
+        if s.reconsolidate and distilled:  # the teacher can still write an old value: check it
+            ok = rem.supported(base_gen, [(d["episode"], f"{d['prompt']} {d['completion']}")
+                                          for d in distilled], episodes, s.micro_batch)
+            log(f"UPWARD DISTILLATION: {len(distilled) - sum(ok)} answer(s) dropped as "
+                "unsupported or out of date")
+            distilled = [d for d, k in zip(distilled, ok) if k]
         cons_examples = replay + distilled
         cons = trainer.train_lora(cons_examples, os.path.join(out_dir, "consolidated"))
         entry = {"examples": len(cons_examples), "recall": None, "retention": None, "kept": False}

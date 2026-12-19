@@ -5,6 +5,8 @@ FakeGenerator follows the prompt shapes in nrem/rem/gate/consolidate:
 - dream prompts: asks about the 'key = value' fact in the seeded line;
 - reply prompts (notes + request): answers from the notes;
 - grounding prompts: YES unless the text contains 'INVENTED';
+- changed/rewrite prompts: a 'key = value' line is out of date if a later line gives the key
+  another value; the rewrite uses the later value;
 - fact-line prompts: YES if the line is a 'key = value' fact (small talk is NO);
 - same-meaning prompts: SAME if the answer holds the reference's value (after "is");
 - same-question prompts: SAME if both questions are equal after normalizing;
@@ -52,6 +54,14 @@ class FakeGenerator:
             ans = p.split("<answer>\n")[1].split("\n</answer>")[0]
             value = ref.rsplit(" is ", 1)[-1].strip().lower()
             return "SAME" if value and value in ans.lower() else "DIFFERENT"
+        if "Answer CHANGED or SAME" in p:
+            line = p.split("<line>\n")[1].split("\n</line>")[0]
+            later = dict(facts_in(p.split("<later>\n")[1].split("\n</later>")[0]))
+            return "CHANGED" if any(later.get(k, v) != v for k, v in facts_in(line)) else "SAME"
+        if "Rewrite <line> so every detail" in p:
+            line = p.split("<line>\n")[1].split("\n</line>")[0]
+            later = dict(facts_in(p.split("<later>\n")[1].split("\n</later>")[0]))
+            return "\n".join(f"{k} = {later.get(k, v)}" for k, v in facts_in(line)) or line
         if "Does this line tell you something specific" in p:
             line = p.split("<line>\n")[1].split("\n</line>")[0]
             return "YES" if facts_in(line) else "NO"

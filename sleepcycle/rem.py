@@ -221,6 +221,15 @@ def ground_filter(judge, dreams: list, episodes: list, micro: int = 6) -> list:
     return [d for d, v in zip(dreams, verdicts) if v.strip().upper().startswith("YES")]
 
 
+def supported(judge, items: list, episodes: list, micro: int = 6) -> list:
+    """items: [(episode_id, text)] -> [bool]: is the text fully supported by its episode's
+    (current) notes and everything said later that day? The same check as for dreams."""
+    notes = with_later(episodes)
+    prompts = [GROUND_PROMPT.format(notes=notes.get(e, ""), dream=t) for e, t in items]
+    verdicts = generate_batched(judge, TEACHER_SYSTEM, prompts, micro, max_new_tokens=4)
+    return [v.strip().upper().startswith("YES") for v in verdicts]
+
+
 def novel_filter(current, dreams: list, known: set, judge, micro: int = 6) -> list:
     """novel: not already learned, and the current model without the notes doesn't already
     give the reply (the judge says its answer gives the same details)."""
