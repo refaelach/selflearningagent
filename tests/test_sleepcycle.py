@@ -626,6 +626,29 @@ def test_factlog_leaves_repeats_and_additions_alone():
     assert both[0].text == "user: pet = a dog Rex\nuser: pet = a second dog Max" and log == []
 
 
+def test_factlog_fixes_a_wrong_fact_number_by_topic():
+    from sleepcycle.factlog import factlog
+
+    class Scripted:
+        def __init__(self, replies):
+            self.replies = list(replies)
+
+        def generate_many(self, system, prompts, **kw):
+            return [self.replies.pop(0) for _ in prompts]
+
+    eps = [Episode("e", "user: red = errors\nuser: sign-off = Avi\nuser: Lior signs off now")]
+    new, log = factlog(Scripted(["ADD | error color: red", "ADD | sign-off: Avi",
+                                 "UPDATE 1 | sign-off: Lior", "YES"]), eps)
+    assert new[0].text == "user: red = errors\nuser: Lior signs off now"
+    assert [r["kind"] for r in log] == ["wrong number", "replaced"]
+    assert log[1]["old"] == "sign-off: Avi"
+    # no live fact with that topic: kept as new, nothing retired
+    new, log = factlog(Scripted(["ADD | error color: red", "UPDATE 1 | sign-off: Lior"]),
+                       [Episode("e", "user: red = errors\nuser: Lior signs off now")])
+    assert new[0].text == "user: red = errors\nuser: Lior signs off now"
+    assert [r["kind"] for r in log] == ["wrong number", "unresolved change"]
+
+
 def test_factlog_guards_the_model_answers():
     from sleepcycle.factlog import MAX_UPDATES, factlog, parse_ops, render_sheet
     assert parse_ops("UPDATE 2 | Standup Time: 11:45\n- ADD | dog: Max\nSAME 1\nNONE\n"

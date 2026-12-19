@@ -20,6 +20,8 @@ check 9: "Log retention on kestrel-02 is 7 days" retired "staging is kestrel-02"
   - CUE: the line must signal a change ("update", "now", "moves", "left", "actually" ...). Without
     one the value is kept as an ADD: a missed change leaves a stale value, which is less harmful
     than a deleted fact.
+  - TOPIC: an UPDATE must keep fact n's topic (the prompt asks for it). Another topic means a
+    wrong number: it goes to the live fact with that topic, or becomes an ADD.
   - CONFIRM: one short yes/no question per UPDATE, "does this line say the old fact is no longer
     true?". A "no" keeps the old fact and adds the new value.
 
@@ -46,8 +48,9 @@ CONFIRM_PROMPT = """Fact on the sheet: {old}
 New line: {line}
 
 Does the new line say that this fact is no longer true (it changed, ended, or someone or something
-else replaced it)? A line that only adds another detail about the same server, person, document or
-topic does NOT make the fact untrue.
+else replaced it)? For an instruction or preference, a new instruction to do it differently makes the
+old one no longer true. A line that only adds another detail about the same server, person,
+document or topic does NOT make the fact untrue.
 Answer with one word: YES or NO."""
 
 LOG_PROMPT = """You keep the fact sheet of a work chat up to date. Each fact on the sheet has a number.
@@ -165,6 +168,19 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
             if op == "UPDATE" and (i is None or not 0 <= i < len(slots) or slots[i] is None
                                    or any(j == i for o, j, _, _ in ops if o == "UPDATE")):
                 op = "ADD"                              # no live fact n: keep the value as new
+            if op == "UPDATE" and normalize(topic) != normalize(slots[i]["topic"]):
+                # The prompt says to keep fact n's topic. A different topic means the number is
+                # wrong (organizer check 10: "release sign-off" retired fact 72, "error color").
+                same = [j for j, sl in enumerate(slots) if sl is not None and j != i
+                        and normalize(sl["topic"]) == normalize(topic)]
+                log.append({"kind": "wrong number", "episode": episodes[flat[k][0]].id,
+                            "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",
+                            "new": f"{topic}: {value}",
+                            "to": f"{slots[same[-1]]['topic']}: {slots[same[-1]]['value']}" if same else None})
+                if same:
+                    i = same[-1]                        # the live fact with that topic
+                else:
+                    op = "ADD"
             if op == "UPDATE" and not cue:
                 log.append({"kind": "no change cue", "episode": episodes[flat[k][0]].id,
                             "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",
