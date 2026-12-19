@@ -823,3 +823,15 @@ def test_the_8bit_organizer_loads_in_8bit_only():
     g4 = organizer_generator(DEFAULT, ORGANIZERS["mistral-small-3.1-24b"])
     assert (g8.quant8, g8.quant4) == (True, False) and (g4.quant8, g4.quant4) == (False, True)
     assert g8.model_id == g4.model_id
+
+
+def test_distilled_answers_do_not_cite_notes():
+    from sleepcycle.consolidate import unsourced
+    assert unsourced("According to the session notes, refunds over $500 need Dana.") == \
+        "Refunds over $500 need Dana."
+    assert unsourced("Based on the information provided in the session notes, the cap is 200.") == \
+        "The cap is 200."
+    assert unsourced("Based on the notes, invoices start with BF.") == "Invoices start with BF."
+    assert unsourced("The main branch is trunk.") == "The main branch is trunk."
+    assert unsourced("Lior signs off, as the session notes say.") is None
+    assert unsourced("") is None

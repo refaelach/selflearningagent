@@ -332,3 +332,30 @@ Only dreamer passed 5 tasks, only hermes passed 12 (McNemar exact p = 0.14). **T
 - Fixes for run 10 (fix22): no "be short" in the memory prompt; the base model with the notes
   teaches the final adapter in its own voice; after the gate keeps the recipe it is trained
   once more on all quiz questions; a rewritten line drops facts with a guessed topic.
+
+## Run 10: run 9's day, fixed night (hermes vs dreamer)
+
+Run 9's saved day (`--day-from`), fix22 night, same exam. Hermes is a determinism check.
+
+| Agent | Total | Latest | New situation | Preference | Target | General |
+|---|---|---|---|---|---|---|
+| hermes | 35/60 | 12/15 | 4/16 | 11/14 | 8/15 | 12/12 |
+| dreamer | 39/60 | 12/15 | 8/16 | 9/14 | 10/15 | 12/12 |
+
+Only dreamer passed 8 (l01, n06, t07, n17, n18, n19, t12, t18), only hermes passed 4 (t03, l12,
+p13, p17). McNemar exact p = 0.39. **The dreamer is ahead, but not by a significant margin.**
+
+- Hermes gave the same 60 answers word for word as in run 9: runs repeat exactly, so the
+  +11 swing (28 -> 39) comes from the night fixes.
+- Held-out recall: 1/22 before sleep, NREM 1/22 (skipped), REM round 0 4/22 (KEPT), round 1
+  4/22 (reverted), distillation 4/22 (KEPT), then retrained on all 100 examples. First run where
+  a dream round was kept.
+- The answers are no longer terse. New-situation went 4 -> 8.
+- Losses: the dreamer applied a learned rule to the wrong question (dispute -> Dana's refund
+  rule; billing sign-off -> Avi's release sign-off; a meeting request -> "use Figma comments").
+- 53 of the 100 training answers began "According to the session notes, ...". The student has
+  no notes at answer time; this voice sends it looking for a source in its context. Fix23: the
+  teacher is told not to mention notes; a leading citation is stripped in code and an answer
+  that still cites notes is dropped.
+- The run ended with exit 134 ("terminate called without an active exception") after all
+  results were written. Teardown only.
