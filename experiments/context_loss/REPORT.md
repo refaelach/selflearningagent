@@ -242,6 +242,23 @@ Only dreamer passed 6 tasks and only hermes passed 8 (McNemar exact p = 0.79): *
 - The dreamer is worse on "latest" (2 vs 5). It gives short, confident answers, and several of them are stale or invented ("launches in 5 days", "max_rows 5000"). Both arms gave the stale $4,800 cap and the stale 80,000 export limit.
 - The hermes score is 33/60 in run 7 and 23/60 here, on the same user script, so a single run moves about 10 points. One run cannot show a gain of this size.
 
+## Fact log vs old organizer (orgcheck9, 19 Dec, 17:45–18:15 UTC)
+
+Same model for both: Mistral Small 3.1 24B, 4-bit. Same inputs: 24 cases (8 new), 3 scripted workdays, run 7's real day.
+
+| Method | Cases | Day changes clean | Real facts lost (scored) | Run 7 day stale left (of 13) | Time |
+|---|---|---|---|---|---|
+| Old organizer | 18/24 | 18/24 | 2 (1 on 2 of 3 days) | 5 | 1,433 s |
+| **Fact log** | **23/24** | **23/24** | **0** | **4** | **251 s** |
+
+- The fact log fails one case: "raised by $1,200" (it does not do the sum).
+- **But on run 7's real day the fact log wrongly retired 5 real facts that the scorer does not track.** By hand: staging server kestrel-02, database name bluefin_core, backups kept 35 days, dates stored in UTC and shown in the customer's time zone, refunds over $500 approved by Dana. Each was "updated" by a later line on a related topic (log retention on kestrel-02, the repo's trunk branch, invoice PDFs kept 7 years, the UI date format, refunds to the original card). 7 of its 16 updates on that day were wrong; all 9 real changes were right.
+- The old organizer kept those facts (it lost only Dana's name), but it left more stale values and wrote duplicate lines.
+- Why the bench missed it: the cases and scripted days have almost no "related new fact, nothing changed" lines, and run 7's key lists only the changed facts.
+- 6 of the 7 wrong updates have no change word in the line ("update", "now", "moves" ...). The 7th ("Refunds go back to ...") matches "back to". This came from looking at this day, so any guard built on it needs new test lines.
+- Pass criteria: fewer stale (4 < 5) passed; zero real facts lost **failed**.
+- Data: `.../runs/orgcheck9-20261219-1750/check/`
+
 ## Data
 - Run 2: `s3://selflearningagent-runs-658016735443/runs/ctxloss-dreamer-20261217-2210/`
 - Run 3: `.../runs/ctxloss-night-20261218-0502/`
