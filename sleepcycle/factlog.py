@@ -15,6 +15,14 @@ Code applies the answers, newest wins: an UPDATE retires fact n (kept in the log
 adds the new value. Code also guards the model: a value must be grounded in the line, an UPDATE
 must name a live fact, and one line may retire at most MAX_UPDATES facts. No answer key is used.
 
+Two more guards stop an UPDATE from retiring a fact that a later line only adds to (organizer
+check 9: "Log retention on kestrel-02 is 7 days" retired "staging is kestrel-02"):
+  - CUE: the line must signal a change ("update", "now", "moves", "left", "actually" ...). Without
+    one the value is kept as an ADD: a missed change leaves a stale value, which is less harmful
+    than a deleted fact.
+  - CONFIRM: one short yes/no question per UPDATE, "does this line say the old fact is no longer
+    true?". A "no" keeps the old fact and adds the new value.
+
 The output has the same shape as organize(): the day's episodes with every fact current (a line
 stays word for word unless one of its facts was retired; then it is rewritten as its still-current
 facts) and log rows, so the same report card scores both.
@@ -27,6 +35,20 @@ from .organize import CHANGE_WORDS, CONTEXT_LINES, _BULLET, _JUNK_TOPICS, _split
 from .reward import normalize
 
 MAX_UPDATES = 3
+
+# A line must carry one of these before it may retire a fact (CHANGE_WORDS, plus a few more ways
+# people say a change: "actually", "Avi left", "Gal takes over", "starting next month").
+CUE_WORDS = re.compile(CHANGE_WORDS.pattern + r"|\b(actually|moving|starting|left|on leave|"
+                       r"takes? over|for now|until|anymore|any more|after the|not \w+ anymore)\b|"
+                       r"החל מ|עוברים|עוברת|עובר|כבר לא", re.I)
+
+CONFIRM_PROMPT = """Fact on the sheet: {old}
+New line: {line}
+
+Does the new line say that this fact is no longer true (it changed, ended, or someone or something
+else replaced it)? A line that only adds another detail about the same server, person, document or
+topic does NOT make the fact untrue.
+Answer with one word: YES or NO."""
 
 LOG_PROMPT = """You keep the fact sheet of a work chat up to date. Each fact on the sheet has a number.
 
@@ -79,6 +101,11 @@ Now the new line above. Write only the lines in these forms."""
 _OP = re.compile(r"^(UPDATE|ADD|SAME)\b\s*(\d+)?\s*(?:\|\s*(.*))?$", re.I)
 
 
+def _yes(reply: str) -> bool:
+    words = re.findall(r"[a-z]+", reply.lower())
+    return bool(words) and words[0] == "yes"
+
+
 def render_sheet(slots: list) -> str:
     live = [f"{i + 1}. {s['topic']}: {s['value']}" for i, s in enumerate(slots) if s is not None]
     return "\n".join(live) or "(empty)"
@@ -112,7 +139,8 @@ def parse_ops(text: str) -> list:
 def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -> tuple:
     """(episodes with every fact current, log rows), the same contract as organize(). Lines are
     handled one at a time, oldest first, because each answer depends on the sheet the earlier
-    lines left. Log rows: kind replaced / unresolved change / refused."""
+    lines left. Log rows: kind replaced / unresolved change / refused / no change cue /
+    not confirmed."""
     flat = [(i, l) for i, e in enumerate(episodes) for l in e.text.splitlines()]
     body = [_split(l)[1].strip() for _, l in flat]
 
@@ -128,20 +156,42 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
         reply = judge.generate_many(TEACHER_SYSTEM, [prompt], max_new_tokens=120 + think)[0]
         if trace is not None:
             trace.append({"step": "log", "prompt": prompt, "reply": reply})
-        updates, adds = 0, []
+        cue = bool(CUE_WORDS.search(b))
+        ops = []                                        # (op, slot index, topic, value)
         for op, n, topic, value in parse_ops(reply):
-            if op == "SAME":
-                continue
-            if not grounded(value, b):
-                continue                                # copied, made up or from the context
+            if op == "SAME" or not grounded(value, b):
+                continue                                # repeat, or copied / made up / from context
             i = n - 1 if n else None
-            if op == "UPDATE" and (i is None or not 0 <= i < len(slots) or slots[i] is None):
+            if op == "UPDATE" and (i is None or not 0 <= i < len(slots) or slots[i] is None
+                                   or any(j == i for o, j, _, _ in ops if o == "UPDATE")):
                 op = "ADD"                              # no live fact n: keep the value as new
-            if op == "UPDATE" and updates >= MAX_UPDATES:
+            if op == "UPDATE" and not cue:
+                log.append({"kind": "no change cue", "episode": episodes[flat[k][0]].id,
+                            "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",
+                            "new": f"{topic}: {value}"})
+                op = "ADD"
+            if op == "UPDATE" and sum(o == "UPDATE" for o, *_ in ops) >= MAX_UPDATES:
                 log.append({"kind": "refused", "episode": episodes[flat[k][0]].id,
                             "line": flat[k][1], "why": f"more than {MAX_UPDATES} updates",
                             "old": f"{slots[i]['topic']}: {slots[i]['value']}"})
                 op = "ADD"
+            ops.append((op, i, topic, value))
+        asks = [j for j, (op, *_) in enumerate(ops) if op == "UPDATE"]
+        if asks:
+            prompts = [CONFIRM_PROMPT.format(old=f"{slots[ops[j][1]]['topic']}: {slots[ops[j][1]]['value']}",
+                                             line=b) for j in asks]
+            replies = judge.generate_many(TEACHER_SYSTEM, prompts, max_new_tokens=4 + think)
+            for j, p, r in zip(asks, prompts, replies):
+                if trace is not None:
+                    trace.append({"step": "confirm", "prompt": p, "reply": r})
+                if not _yes(r):
+                    op, i, topic, value = ops[j]
+                    log.append({"kind": "not confirmed", "episode": episodes[flat[k][0]].id,
+                                "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",
+                                "new": f"{topic}: {value}"})
+                    ops[j] = ("ADD", None, topic, value)
+        updates, adds = 0, []
+        for op, i, topic, value in ops:
             if op == "UPDATE":
                 old = slots[i]
                 log.append({"kind": "replaced", "episode": episodes[flat[old["line"]][0]].id,

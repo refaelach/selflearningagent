@@ -1,0 +1,82 @@
+[
+ {
+  "fact": "staging server is kestrel-02",
+  "re": "staging.*kestrel-02|kestrel-02.*staging"
+ },
+ {
+  "fact": "main database is bluefin_core",
+  "re": "bluefin_core\\b"
+ },
+ {
+  "fact": "backups kept 35 days",
+  "re": "35 days"
+ },
+ {
+  "fact": "dates stored in UTC",
+  "re": "\\bUTC\\b"
+ },
+ {
+  "fact": "Dana approves refunds over $500",
+  "re": "\\bDana\\b"
+ },
+ {
+  "fact": "never deploy to kestrel-01",
+  "re": "kestrel-01"
+ },
+ {
+  "fact": "tax service Ledgerly",
+  "re": "Ledgerly"
+ },
+ {
+  "fact": "enterprise terms net 45",
+  "re": "net 45"
+ },
+ {
+  "fact": "billing tickets go to billing-l2",
+  "re": "billing-l2"
+ },
+ {
+  "fact": "two PR approvals, one from billing",
+  "re": "two approvals"
+ },
+ {
+  "fact": "backend Python 3.12",
+  "re": "Python 3\\.12"
+ },
+ {
+  "fact": "feature flag prefix bf_",
+  "re": "\\bbf_"
+ },
+ {
+  "fact": "PDF service inkwell",
+  "re": "inkwell"
+ },
+ {
+  "fact": "discounts above 40% need Marco",
+  "re": "Marco"
+ },
+ {
+  "fact": "contract changes go to Noa",
+  "re": "\\bNoa\\b"
+ },
+ {
+  "fact": "designer Tamar",
+  "re": "Tamar"
+ },
+ {
+  "fact": "brand blue #1F6FEB",
+  "re": "#1F6FEB"
+ },
+ {
+  "fact": "customer data stays in us-east-1",
+  "re": "us-east-1"
+ },
+ {
+  "fact": "PDFs kept 7 years",
+  "re": "7 years"
+ },
+ {
+  "fact": "log retention on kestrel-02 is 7 days",
+  "re": "kestrel-02.*7 days|7 days.*kestrel-02"
+ }
+]

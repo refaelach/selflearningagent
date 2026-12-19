@@ -592,15 +592,29 @@ def test_hosted_organizer_answers_in_parallel_and_counts_tokens():
 def test_factlog_keeps_the_newest_value_and_rewrites_only_the_retired_fact():
     from sleepcycle.factlog import factlog
     eps = [Episode("e1", "user: owner = Ido\nuser: billing = Paylane\nuser: fee = 1.5%"),
-           Episode("e2", "user: hello there\nuser: fee = 1%\nuser: update billing lead = Shira")]
+           Episode("e2", "user: hello there\nuser: fee = 1% now\nuser: update billing lead = Shira")]
     new, log = factlog(FakeGenerator(), eps)
     assert [e.id for e in new] == ["e1", "e2"]
     assert new[0].text == "user: billing = Paylane"
-    assert new[1].text == ("user: hello there\nuser: fee = 1%\n"
+    assert new[1].text == ("user: hello there\nuser: fee = 1% now\n"
                            "user: update billing lead = Shira")
     assert [(r["kind"], r["old"]) for r in log] == [("replaced", "fee: 1.5%"),
                                                      ("replaced", "owner: Ido")]
     assert log[1]["new"] == "owner: Shira"          # the update keeps the sheet's topic
+
+
+def test_factlog_needs_a_change_cue_and_a_yes_before_it_retires_a_fact():
+    from sleepcycle.factlog import factlog
+    # no change word in the line: the new value is added next to the old one, nothing is retired
+    new, log = factlog(FakeGenerator(), [Episode("e", "user: server = kestrel-02\n"
+                                                      "user: server = kestrel-02 logs 7 days")])
+    assert new[0].text == "user: server = kestrel-02\nuser: server = kestrel-02 logs 7 days"
+    assert [r["kind"] for r in log] == ["no change cue"]
+    # a change word, but the confirm question says the old fact still holds: kept too
+    new, log = factlog(FakeGenerator(), [Episode("e", "user: refunds = Dana\n"
+                                                      "user: refunds = back to the card KEEP")])
+    assert new[0].text == "user: refunds = Dana\nuser: refunds = back to the card KEEP"
+    assert [r["kind"] for r in log] == ["not confirmed", "unresolved change"]
 
 
 def test_factlog_leaves_repeats_and_additions_alone():
@@ -630,7 +644,8 @@ def test_factlog_guards_the_model_answers():
     first = [f"ADD | f{i}: v{i}" for i in range(5)]
     # one line tries to retire every fact; only MAX_UPDATES go, the rest are refused and kept
     grab = "\n".join(f"UPDATE {i + 1} | f{i}: w" for i in range(5))
-    new, log = factlog(Scripted(first + [grab]), [Episode("e", "\n".join(lines + ["user: all w"]))])
+    new, log = factlog(Scripted(first + [grab] + ["YES"] * MAX_UPDATES),
+                       [Episode("e", "\n".join(lines + ["user: all w now"]))])
     kinds = [r["kind"] for r in log]
     assert kinds.count("replaced") == MAX_UPDATES and kinds.count("refused") == 5 - MAX_UPDATES
     # an UPDATE naming no live fact becomes an ADD; a value not in the line is dropped
@@ -639,6 +654,16 @@ def test_factlog_guards_the_model_answers():
     assert log == [{"kind": "unresolved change", "episode": "e", "line": "user: a is 2 now",
                     "facts": ["a: 2"]}]
     assert new[0].text == "user: a = 1\nuser: a is 2 now"
+
+
+def test_organizer_check_counts_the_facts_that_must_survive():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("oc", "experiments/context_loss/organize_check.py")
+    oc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oc)
+    keep = [{"fact": "main db", "re": r"bluefin_core\b"}, {"fact": "staging", "re": r"staging.*kestrel-02"}]
+    assert oc.kept("user: Staging is kestrel-02\nuser: db is bluefin_core_staging", keep) == {
+        "kept": 1, "of": 2, "missing": ["main db"]}
 
 
 def test_organizer_check_command_line_passes_the_methods(monkeypatch):

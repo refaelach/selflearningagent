@@ -11,6 +11,7 @@ they hold an accepted (current) value, before and after organizing.
 """
 import argparse
 import json
+import re
 import os
 import sys
 import time
@@ -26,6 +27,15 @@ METHODS = {"organizer": organize, "factlog": factlog}
 KEY = os.path.join(os.path.dirname(__file__), "key.json")
 CASES = os.path.join(os.path.dirname(__file__), "organize_cases.json")
 DAYS = os.path.join(os.path.dirname(__file__), "organize_days.json")
+KEEP = os.path.join(os.path.dirname(__file__), "run7_keep.json")
+
+
+def kept(text: str, keep: list) -> dict:
+    """Facts of run 7's day that must survive organizing: each is a regex that must match one
+    line of the output. Report card only; nothing here goes back to the organizer."""
+    lines = text.splitlines()
+    missing = [k["fact"] for k in keep if not any(re.search(k["re"], l, re.I) for l in lines)]
+    return {"kept": len(keep) - len(missing), "of": len(keep), "missing": missing}
 
 
 def day_episodes(day: dict) -> list:
@@ -195,6 +205,9 @@ def check_one(gen, micro: int, think: int, episodes: list, out: str, method=orga
     tasks = [t for t in json.load(open(KEY, encoding="utf-8")) if t["scenario"] == "latest"]
     before = card("\n".join(e.text for e in episodes), tasks)
     after = card("\n".join(e.text for e in new), tasks)
+    keep = json.load(open(KEEP, encoding="utf-8")) if os.path.exists(KEEP) else []
+    kept_before = kept("\n".join(e.text for e in episodes), keep)
+    kept_after = kept("\n".join(e.text for e in new), keep)
     lines = lambda eps: sum(len(e.text.splitlines()) for e in eps)  # noqa: E731
     kinds = {}
     for r in replaced:
@@ -205,7 +218,8 @@ def check_one(gen, micro: int, think: int, episodes: list, out: str, method=orga
            "seconds": secs, "total_seconds": round(time.time() - t_all), "organizer_log": kinds, "lines_before": lines(episodes),
            "lines_after": lines(new), "latest_tasks": len(tasks),
            "before": {k: v for k, v in before.items() if k != "rows"},
-           "after": {k: v for k, v in after.items() if k != "rows"}, "rows_after": after["rows"]}
+           "after": {k: v for k, v in after.items() if k != "rows"},
+           "kept_before": kept_before, "kept_after": kept_after, "rows_after": after["rows"]}
     with open(os.path.join(out, "check.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, indent=2)
     print(json.dumps({k: v for k, v in res.items() if k != "rows_after"}), flush=True)
@@ -213,7 +227,7 @@ def check_one(gen, micro: int, think: int, episodes: list, out: str, method=orga
         if r["kind"] == "unresolved change":
             print(f"UNRESOLVED  {r['line']!r}", flush=True)
         else:
-            print(f"{r['kind'].upper()}  {r['old']!r}  ->  {r['new']!r}", flush=True)
+            print(f"{r['kind'].upper()}  {r.get('old')!r}  ->  {r.get('new', r.get('why'))!r}", flush=True)
     return {k: v for k, v in res.items() if k != "rows_after"}
 
 
