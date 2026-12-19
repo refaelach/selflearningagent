@@ -299,6 +299,7 @@ class HFGenerator:
                       add_special_tokens=False).to(model.device)
         finally:
             tok.padding_side = side
+        enc.pop("token_type_ids", None)          # some tokenizers add it; generate() refuses it
         n_in = enc["input_ids"].shape[1]
         s = self.cfg.sleep
         deltas = (apply_random_expert(model, expert_seed, s.expert_rank, s.expert_scale,

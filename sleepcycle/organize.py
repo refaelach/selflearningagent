@@ -30,34 +30,41 @@ from .reward import normalize
 
 CONTEXT_LINES = 3
 
-EXTRACT_PROMPT = """Earlier lines (context only):
-{context}
-
-<line>
-{line}
-</line>
-List each fact <line> states, one per line, as
+EXTRACT_PROMPT = """You turn one line of a work chat into facts, one per line, as
 topic: value
 The topic names WHAT the fact is about, never its value, so a later change to the same thing gets
-the same topic. If <line> says "he", "it" or "that", use the earlier lines to name the thing. Keep
-rules and instructions as facts. If <line> states no fact (small talk, a question, thanks), write
-NONE.
+the same topic. Names, numbers, days, times, places, owners, rules and instructions are all facts.
+A change or an update is a fact too: write the new value. Only small talk, questions and thanks
+have no facts; for those write NONE.
 
 Example line: Danny handles customer service. Every ticket goes to him.
 customer service owner: Danny
 who gets customer tickets: Danny
 
+Example line: Thanks, that's all for now!
+NONE
+
 Example line: Update: Danny quit. Shira is in charge of customer service now.
 customer service owner: Shira
 who gets customer tickets: Shira
 
-Example line: Thanks, that's all for now!
-NONE"""
+Example line: Standup moves to 10:30 from tomorrow.
+standup time: 10:30
+
+Earlier lines, only to tell what "he", "it" or "that" means (take no facts from them):
+{context}
+
+List each fact <line> states.
+<line>
+{line}
+</line>"""
 
 CURRENT_PROMPT = """Two notes from the same day, in the order they were said:
 First: {old}
 Later: {new}
-Going by both notes, what is the {topic} now? Write only the answer."""
+Going by both notes, what is the {topic} now? If the later note changed it, write the new answer.
+If both are still true (the later note adds something), write both. If the later note is about
+something else, write the first answer. Write only the answer."""
 
 CHANGE_WORDS = re.compile(r"\b(update|updated|now|moves?|moved|changed?|instead|no longer|from now on|"
                           r"switch(es|ed)?|slips?|back to|raised|drops?|goes up|goes down|"
