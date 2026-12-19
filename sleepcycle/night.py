@@ -84,7 +84,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         for e in episodes:
             with open(os.path.join(org_dir, f"{e.id}.md"), "w", encoding="utf-8") as f:
                 f.write(e.text + "\n")
-        log(f"ORGANIZE: {len(replaced)} fact(s) replaced by a newer value")
+        kinds = {}
+        for r in replaced:
+            kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+        log("ORGANIZE: " + (", ".join(f"{v} {k}" for k, v in kinds.items()) or "nothing changed"))
     notes = rem.with_later(episodes)       # each episode sees what changed later that day
 
     # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.

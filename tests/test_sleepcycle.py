@@ -204,8 +204,8 @@ def test_organize_keeps_the_newest_value_and_logs_the_old_one():
     assert [e.id for e in new] == ["e1", "e2"]
     assert new[0].text == "user: codename = Bluefin"          # the line held only the old fee
     assert new[1].text == "user: hello there\nuser: fee = 1%"   # word for word
-    assert log == [{"episode": "e1", "line": "user: fee = 1.5%", "old": "fee: 1.5%",
-                    "new": "fee: 1%", "by": "user: fee = 1%"}]
+    assert log == [{"kind": "replaced", "episode": "e1", "line": "user: fee = 1.5%",
+                    "old": "fee: 1.5%", "new": "fee: 1%", "by": "user: fee = 1%"}]
     same, none = organize(FakeGenerator(), [Episode("e1", "a = 1\nb = 2\na = 1")])
     assert same[0].text == "a = 1\nb = 2\na = 1" and none == []   # a repeat changes nothing
 
@@ -216,6 +216,25 @@ def test_organize_rewrites_only_the_replaced_fact_of_a_line():
     new, log = organize(FakeGenerator(), eps)
     assert new[0].text == "user: billing = Paylane" and new[1].text == "user: owner = Shira"
     assert len(log) == 1 and log[0]["old"] == "owner: Ido"
+
+
+def test_organize_widens_an_update_worded_differently():
+    # no shared words, so the shortlist finds nothing; the line is flagged as a change, so every
+    # current fact is offered and the alias is found
+    eps = [Episode("e1", "user: owner = Ido\nuser: database = Postgres"),
+           Episode("e2", "user: update billing lead = Shira")]
+    new, log = organize(FakeGenerator(), eps)
+    assert new[0].text == "user: database = Postgres"
+    assert [r["kind"] for r in log] == ["replaced"] and log[0]["old"] == "owner: Ido"
+
+
+def test_organize_keeps_facts_that_can_both_be_true_and_reports_unresolved_changes():
+    eps = [Episode("e1", "user: pet = a dog Rex"), Episode("e2", "user: pet = a second dog Max"),
+           Episode("e3", "user: update office = Haifa")]
+    new, log = organize(FakeGenerator(), eps)
+    assert new[0].text == "user: pet = a dog Rex"           # the pair check said BOTH
+    assert [r["kind"] for r in log] == ["kept (both true)", "unresolved change"]
+    assert log[1]["line"] == "user: update office = Haifa"
 
 
 def test_organizer_parses_facts_and_only_offers_related_candidates():
@@ -240,7 +259,7 @@ def test_night_never_trains_on_a_stale_value(tmp_path):
     assert trained and not any("1.5%" in t for t in trained)
     assert any("1%" in t for t in trained)
     replaced = [json.loads(l) for l in (out / "organized.jsonl").read_text().splitlines()]
-    assert [r["old"] for r in replaced] == ["late fee: 1.5%"]
+    assert [(r["kind"], r["old"]) for r in replaced] == [("replaced", "late fee: 1.5%")]
     assert "1.5%" not in "".join(p.read_text() for p in (out / "organized").iterdir())
 
 
@@ -427,3 +446,31 @@ def test_adapter_switch_reuses_the_resident_base(monkeypatch):
         assert loads == ["m", "other"]
     finally:
         backends._LIVE.update(key=None, model=None, tok=None)
+
+
+def test_organizer_cases_are_well_formed_and_scored():
+    import importlib.util
+    path = os.path.join(os.path.dirname(__file__), "..", "experiments", "context_loss",
+                        "organize_check.py")
+    spec = importlib.util.spec_from_file_location("organize_check", path)
+    oc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oc)
+    cases = json.load(open(oc.CASES, encoding="utf-8"))
+    assert len({c["id"] for c in cases}) == len(cases) >= 15
+    for c in cases:
+        assert all(0 <= i < len(c["lines"]) for i in c["by"])
+        assert all(any(v.lower() in l.lower() for l in c["lines"]) for v in c["stale"] + c["keep"])
+    c = next(c for c in cases if c["id"] == "owner-change")
+    upd = "user: Update: Shira handles customer service from now on."
+    assert oc.score_case(c, upd)["pass"]
+    assert oc.score_case(c, "user: customer service owner: Danny\n" + upd)["stale"] == ["Danny"]
+    assert oc.score_case(c, "user: Customer service is handled by Danny.")["lost"] == ["Shira"]
+
+
+def test_organizer_reads_loose_answers_and_keeps_both_when_unsure():
+    from sleepcycle.organize import _choice, _first
+    assert _choice("2", 5) == 1 and _choice("The new fact replaces 3.", 5) == 2
+    assert _choice("NONE", 5) is None and _choice("No, none of 1-5", 5) is None
+    assert _choice("9", 5) is None
+    assert _first("ONE", "ONE", "BOTH") and not _first("BOTH", "ONE", "BOTH")
+    assert not _first("hmm", "ONE", "BOTH")               # unreadable: keep both facts

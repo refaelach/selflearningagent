@@ -2,8 +2,9 @@
 
     python experiments/context_loss/organize_check.py --day <episode dir> --out <dir>
 
-Runs the organizer (base model only) on the day's episodes and writes organized/*.md,
-organized.jsonl and check.json. The answer key is a report card here, never an input: for every
+Runs the organizer (base model only) on the day's episodes and on the hand-written cases in
+organize_cases.json (one case per way a fact could slip through), and writes organized/*.md,
+organized.jsonl, cases.jsonl, trace.jsonl and check.json. The answer key is a report card here, never an input: for every
 "latest" task it counts whether the organized notes still hold a rejected (old) value and whether
 they hold an accepted (current) value, before and after organizing.
 """
@@ -19,6 +20,29 @@ from sleepcycle.day import load_day  # noqa: E402
 from sleepcycle.organize import organize  # noqa: E402
 
 KEY = os.path.join(os.path.dirname(__file__), "key.json")
+CASES = os.path.join(os.path.dirname(__file__), "organize_cases.json")
+
+
+def score_case(case: dict, out_text: str) -> dict:
+    """A case passes when no old value is left outside the updating line(s) and every value that
+    should stay is still there."""
+    by = {f"user: {case['lines'][i]}" for i in case["by"]}
+    rest = "\n".join(l for l in out_text.splitlines() if l not in by).lower()
+    stale = [v for v in case["stale"] if v.lower() in rest]
+    lost = [v for v in case["keep"] if v.lower() not in out_text.lower()]
+    return {"id": case["id"], "crack": case["crack"], "pass": not stale and not lost,
+            "stale": stale, "lost": lost, "out": out_text}
+
+
+def run_cases(gen, micro: int) -> list:
+    from sleepcycle.day import Episode
+    rows = []
+    for c in json.load(open(CASES, encoding="utf-8")):
+        ep = Episode(c["id"], "\n".join(f"user: {l}" for l in c["lines"]))
+        trace = []
+        new, log = organize(gen, [ep], micro, trace=trace)
+        rows.append(dict(score_case(c, new[0].text), log=log, trace=trace))
+    return rows
 
 
 def card(text: str, tasks: list) -> dict:
@@ -37,8 +61,21 @@ def main(argv=None):
     from sleepcycle.backends import HFGenerator
     from sleepcycle.config import DEFAULT
     episodes = load_day(a.day)
+    gen = HFGenerator(cfg=DEFAULT)
+    os.makedirs(a.out, exist_ok=True)
+    cases = run_cases(gen, DEFAULT.sleep.micro_batch)
+    with open(os.path.join(a.out, "cases.jsonl"), "w", encoding="utf-8") as f:
+        for r in cases:
+            f.write(json.dumps(r) + "\n")
+            print(f"CASE {'PASS' if r['pass'] else 'FAIL'}  {r['id']} ({r['crack']})"
+                  f"{'  stale ' + str(r['stale']) if r['stale'] else ''}"
+                  f"{'  lost ' + str(r['lost']) if r['lost'] else ''}", flush=True)
     t0 = time.time()
-    new, replaced = organize(HFGenerator(cfg=DEFAULT), episodes, DEFAULT.sleep.micro_batch)
+    trace = []
+    new, replaced = organize(gen, episodes, DEFAULT.sleep.micro_batch, trace=trace)
+    with open(os.path.join(a.out, "trace.jsonl"), "w", encoding="utf-8") as f:
+        for r in trace:
+            f.write(json.dumps(r) + "\n")
     secs = round(time.time() - t0)
     os.makedirs(os.path.join(a.out, "organized"), exist_ok=True)
     for e in new:
@@ -51,7 +88,11 @@ def main(argv=None):
     before = card("\n".join(e.text for e in episodes), tasks)
     after = card("\n".join(e.text for e in new), tasks)
     lines = lambda eps: sum(len(e.text.splitlines()) for e in eps)  # noqa: E731
-    res = {"seconds": secs, "replaced": len(replaced), "lines_before": lines(episodes),
+    kinds = {}
+    for r in replaced:
+        kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+    res = {"cases_passed": sum(r["pass"] for r in cases), "cases": len(cases),
+           "seconds": secs, "organizer_log": kinds, "lines_before": lines(episodes),
            "lines_after": lines(new), "latest_tasks": len(tasks),
            "before": {k: v for k, v in before.items() if k != "rows"},
            "after": {k: v for k, v in after.items() if k != "rows"}, "rows_after": after["rows"]}
@@ -59,7 +100,10 @@ def main(argv=None):
         json.dump(res, f, indent=2)
     print(json.dumps({k: v for k, v in res.items() if k != "rows_after"}), flush=True)
     for r in replaced:
-        print(f"REPLACED  {r['old']!r}  ->  {r['new']!r}", flush=True)
+        if r["kind"] == "unresolved change":
+            print(f"UNRESOLVED  {r['line']!r}", flush=True)
+        else:
+            print(f"{r['kind'].upper()}  {r['old']!r}  ->  {r['new']!r}", flush=True)
 
 
 if __name__ == "__main__":
