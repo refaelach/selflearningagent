@@ -162,8 +162,16 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
         cue = bool(CUE_WORDS.search(b))
         ops = []                                        # (op, slot index, topic, value)
         for op, n, topic, value in parse_ops(reply):
-            if op == "SAME" or not grounded(value, b):
-                continue                                # repeat, or copied / made up / from context
+            if op == "SAME":
+                # A restatement is tied to fact n only if the line really holds n's value, so that
+                # retiring n later also rewrites this line (else "still kestrel-02" survives).
+                j = n - 1
+                if (0 <= j < len(slots) and slots[j] is not None and j not in line_facts[k]
+                        and grounded(slots[j]["value"], b)):
+                    line_facts[k].append(j)
+                continue
+            if not grounded(value, b):
+                continue                                # copied / made up / from context
             i = n - 1 if n else None
             if op == "UPDATE" and (i is None or not 0 <= i < len(slots) or slots[i] is None
                                    or any(j == i for o, j, _, _ in ops if o == "UPDATE")):
@@ -171,8 +179,9 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
             if op == "UPDATE" and normalize(topic) != normalize(slots[i]["topic"]):
                 # The prompt says to keep fact n's topic. A different topic means the number is
                 # wrong (organizer check 10: "release sign-off" retired fact 72, "error color").
+                taken = {j for o, j, _, _ in ops if o == "UPDATE"}
                 same = [j for j, sl in enumerate(slots) if sl is not None and j != i
-                        and normalize(sl["topic"]) == normalize(topic)]
+                        and j not in taken and normalize(sl["topic"]) == normalize(topic)]
                 log.append({"kind": "wrong number", "episode": episodes[flat[k][0]].id,
                             "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",
                             "new": f"{topic}: {value}",
@@ -208,14 +217,21 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
                     ops[j] = ("ADD", None, topic, value)
         updates, adds = 0, []
         for op, i, topic, value in ops:
-            if op == "UPDATE":
+            if op == "UPDATE" and slots[i] is not None:
                 old = slots[i]
-                log.append({"kind": "replaced", "episode": episodes[flat[old["line"]][0]].id,
-                            "line": flat[old["line"]][1], "old": f"{old['topic']}: {old['value']}",
-                            "new": f"{topic}: {value}", "by": flat[k][1]})
-                slots[i] = None                         # retired, kept in the log as history
+                # Retire live copies of the same fact too (the same value said twice was added twice).
+                twins = [j for j, sl in enumerate(slots) if sl is not None and j != i
+                         and normalize(sl["topic"]) == normalize(old["topic"])
+                         and normalize(sl["value"]) == normalize(old["value"])]
+                for j in [i] + twins:
+                    o = slots[j]
+                    log.append({"kind": "replaced", "episode": episodes[flat[o["line"]][0]].id,
+                                "line": flat[o["line"]][1], "old": f"{o['topic']}: {o['value']}",
+                                "new": f"{topic}: {value}", "by": flat[k][1]})
+                    slots[j] = None                     # retired, kept in the log as history
                 updates += 1
-            adds.append((topic, value))
+            if (topic, value) not in adds:
+                adds.append((topic, value))
         if CHANGE_WORDS.search(b) and adds and not updates:
             log.append({"kind": "unresolved change", "episode": episodes[flat[k][0]].id,
                         "line": flat[k][1], "facts": [f"{t}: {v}" for t, v in adds]})

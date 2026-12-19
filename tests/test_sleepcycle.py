@@ -666,6 +666,33 @@ def test_factlog_fixes_a_wrong_fact_number_by_topic():
     assert [r["kind"] for r in log] == ["wrong number", "unresolved change"]
 
 
+def test_factlog_never_retires_one_fact_twice_and_retires_restated_copies():
+    from sleepcycle.factlog import factlog
+
+    class Scripted:
+        def __init__(self, replies):
+            self.replies = list(replies)
+
+        def generate_many(self, system, prompts, **kw):
+            return [self.replies.pop(0) for _ in prompts]
+
+    # the second UPDATE has the wrong number and its topic points at the slot the first one
+    # already retires: it is kept as new, not a second retirement (used to crash the night)
+    eps = [Episode("e", "user: red = errors\nuser: sign-off = Avi\nuser: Lior signs off now")]
+    new, log = factlog(Scripted(["ADD | error color: red", "ADD | sign-off: Avi",
+                                 "UPDATE 2 | sign-off: Lior\nUPDATE 1 | sign-off: Lior", "YES"]), eps)
+    assert new[0].text == "user: red = errors\nuser: Lior signs off now"
+    assert [r["kind"] for r in log] == ["wrong number", "replaced"]
+    # a line that restates the fact (SAME) and a second copy (ADD twice) go when it changes
+    eps = [Episode("e", "user: staging = kestrel-02\nuser: staging is still kestrel-02\n"
+                        "user: staging: kestrel-02\nuser: what is staging?\n"
+                        "user: staging moved to kestrel-05 now")]
+    new, log = factlog(Scripted(["ADD | staging: kestrel-02", "SAME 1", "ADD | staging: kestrel-02",
+                                 "SAME 1", "UPDATE 1 | staging: kestrel-05", "YES"]), eps)
+    assert new[0].text == "user: what is staging?\nuser: staging moved to kestrel-05 now"
+    assert [r["kind"] for r in log] == ["replaced", "replaced"]
+
+
 def test_factlog_guards_the_model_answers():
     from sleepcycle.factlog import MAX_UPDATES, factlog, parse_ops, render_sheet
     assert parse_ops("UPDATE 2 | Standup Time: 11:45\n- ADD | dog: Max\nSAME 1\nNONE\n"
@@ -737,9 +764,24 @@ def test_runner_picks_new_jobs_in_order_and_keeps_the_model_loaded():
             calls.append((name, day, out, methods, keep))
 
     job = {"organizers": "m4,m8", "methods": "organizer,factlog", "day": "/d"}
-    assert runner.run_job(job, "/o", check=Check()) == "ok"
+    dropped = []
+    same = dict(model_of=lambda n: "mistral", drop=dropped.append)
+    assert runner.run_job(job, "/o", check=Check(), **same) == "ok"
     assert calls == [("m4", "/d", "/o", ["organizer", "factlog"], True),
                      ("m8", "/d", "/o", ["organizer", "factlog"], True)]
+    assert dropped == []                            # 4-bit and 8-bit share the files
+    # a job on another model deletes the old one first; a method error shows in the status
+    class Broken:
+        def run_one(self, name, day, out, methods, keep=False):
+            return {"error": "CUDA out of memory"}
+
+    status = runner.run_job({"organizers": "d", "day": "/d"}, "/o", check=Broken(),
+                            model_of=lambda n: "dicta", drop=dropped.append)
+    assert dropped == ["mistral"] and status == "error: d: CUDA out of memory"
+    # a patch to a module the runner cannot reload in place restarts it
+    assert runner.needs_restart({"sleepcycle/nrem.py"})
+    assert runner.needs_restart({"sleepcycle/backends.py"})
+    assert not runner.needs_restart({"sleepcycle/factlog.py", "experiments/context_loss/x.json"})
 
 
 def test_the_8bit_organizer_loads_in_8bit_only():

@@ -122,11 +122,13 @@ def main(argv=None):
     for name in names:
         subprocess.run([sys.executable, "-u", os.path.abspath(__file__), "--day", a.day,
                         "--out", a.out, "--organizers", name, "--methods", a.methods])
-        path = os.path.join(a.out, name, "result.json")
+        path = os.path.join(a.out, name, "methods.json")
         summary[name] = (json.load(open(path, encoding="utf-8")) if os.path.exists(path)
                          else {"error": "process died; see run.log"})
+        failed = "error" in summary[name] or any(
+            isinstance(r, dict) and "error" in r for r in summary[name].values())
         fb = ORGANIZERS[name].fallback
-        if "error" in summary[name] and fb and fb not in names:
+        if failed and fb and fb not in names:
             names.append(fb)
         with open(os.path.join(a.out, "summary.json"), "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)
@@ -136,7 +138,8 @@ def main(argv=None):
 def run_one(name: str, day: str, out_dir: str, methods=("organizer",), keep: bool = False):
     """Every method on one loaded model; each writes <out>/<name>/result.json (the first method,
     as before) or <out>/<name>-<method>/result.json, and <out>/<name>/result.json holds them all
-    when there is more than one. keep=True leaves the model loaded for the next job (runner.py)."""
+    when there is more than one. <out>/<name>/methods.json always holds {method: result}.
+    keep=True leaves the model loaded for the next job (runner.py)."""
     from sleepcycle.backends import HFGenerator, drop_from_cache, organizer_generator
     from sleepcycle.config import DEFAULT, ORGANIZERS
     org = ORGANIZERS[name]
@@ -163,6 +166,9 @@ def run_one(name: str, day: str, out_dir: str, methods=("organizer",), keep: boo
         with open(os.path.join(out_dir, name, "result.json"), "w", encoding="utf-8") as f:
             json.dump(allres, f, indent=2)
         print("METHODS " + json.dumps(allres), flush=True)
+    os.makedirs(os.path.join(out_dir, name), exist_ok=True)
+    with open(os.path.join(out_dir, name, "methods.json"), "w", encoding="utf-8") as f:
+        json.dump(allres, f, indent=2)              # {method: result}, read by main and runner
     if org.model_id and not org.api and not keep:
         drop_from_cache(org.model_id)
     return allres if len(methods) > 1 else allres[methods[0]]

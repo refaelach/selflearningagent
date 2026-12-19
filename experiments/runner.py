@@ -46,6 +46,14 @@ def touched(patch_text: str) -> set:
             if l.startswith("diff --git ") and " b/" in l}
 
 
+def needs_restart(files: set) -> bool:
+    """A patch to any sleepcycle module that load_check() does not reload (backends.py, nrem.py,
+    ...) needs a fresh process, or the job would run stale code without a word."""
+    reloadable = {m.replace(".", "/") + ".py" for m in RELOAD}
+    return any(f.startswith("sleepcycle/") and f.endswith(".py") and f not in reloadable
+               for f in files)
+
+
 def sh(cmd: list, **kw) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
@@ -60,14 +68,35 @@ def load_check():
     return mod
 
 
-def run_job(job: dict, out: str, check=None) -> str:
-    """Run one organizer job with the model kept loaded. Returns a one-line status."""
+_LOADED = {"model": None}   # the model whose files are on disk, kept between jobs
+
+
+def _model_of(name: str):
+    from sleepcycle.config import ORGANIZERS
+    return ORGANIZERS[name].model_id
+
+
+def _drop(model_id: str):
+    from sleepcycle.backends import drop_from_cache
+    drop_from_cache(model_id)
+
+
+def run_job(job: dict, out: str, check=None, model_of=_model_of, drop=_drop) -> str:
+    """Run one organizer job with the model kept loaded. A job on another model first deletes
+    the old one (two 24B models don't fit the disk). Returns a one-line status."""
     check = check or load_check()
     names = job.get("organizers", "mistral-small-3.1-24b").split(",")
     methods = job.get("methods", "organizer").split(",")
+    errors = []
     for name in names:
-        check.run_one(name, job["day"], out, methods, keep=True)
-    return "ok"
+        mid = model_of(name)
+        if mid and _LOADED["model"] and mid != _LOADED["model"]:
+            drop(_LOADED["model"])
+        _LOADED["model"] = mid or _LOADED["model"]
+        res = check.run_one(name, job["day"], out, methods, keep=True) or {}
+        each = res.values() if len(methods) > 1 else [res]
+        errors += [f"{name}: {r['error']}" for r in each if isinstance(r, dict) and "error" in r]
+    return "ok" if not errors else "error: " + "; ".join(errors)[:300]
 
 
 class Tee(io.TextIOBase):
@@ -123,7 +152,7 @@ def main(argv=None):
                     if g.returncode:
                         raise RuntimeError(f"patch {p} failed: {g.stderr[:300]}")
                     applied.add(p)
-                    restart |= "sleepcycle/backends.py" in touched(diff)
+                    restart |= needs_restart(touched(diff))
                     print(f"[runner] applied {p}", flush=True)
                 if not restart:
                     status = run_job(job, out)
@@ -132,7 +161,8 @@ def main(argv=None):
                 status = f"error: {type(e).__name__}: {str(e)[:300]}"
         json.dump(sorted(applied), open(os.path.join(a.work, "patches.json"), "w"))
         if restart:
-            print("[runner] backends.py changed: restarting, the model will load again", flush=True)
+            print("[runner] a sleepcycle module changed: restarting, the model will load again",
+                  flush=True)
             os.execv(sys.executable, [sys.executable, "-u"] + sys.argv)
         with open(os.path.join(out, "DONE"), "w") as f:
             f.write(status + "\n")
