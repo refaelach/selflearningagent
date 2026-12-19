@@ -108,6 +108,8 @@ class OrganizerConfig:
     fallback: str = ""            # another ORGANIZERS name to try if this one fails to load
     api: str = ""                 # "bedrock": a hosted model called over the network, no GPU
     effort: str = "low"           # hosted model's thinking effort; "" = model takes none
+    method: str = "organizer"     # "organizer": overnight pairs (organize.py); "factlog": one
+                                  # call per line against the whole fact sheet (factlog.py)
 
 
 # Organizers approved by the owner (2026-12-19) for the organizer check. Neither is Chinese:

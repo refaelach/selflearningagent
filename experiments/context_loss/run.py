@@ -390,6 +390,8 @@ def main(argv=None):
                     help="night mode: the day is cut into episodes of this many user turns")
     ap.add_argument("--organizer", default="base",
                     help="memory organizer before sleep: a name in config.ORGANIZERS")
+    ap.add_argument("--organize-method", choices=["organizer", "factlog"], default=None,
+                    help="how the organizer works: overnight pairs, or the fact log (line by line)")
     a = ap.parse_args(argv)
     if a.arm_home and a.arm_day:
         return day_main(a.arm_home, a.port, a.arm_day)
@@ -408,7 +410,10 @@ def main(argv=None):
     from sleepcycle.backends import HFTrainer, preflight
     from sleepcycle.config import DEFAULT, ORGANIZERS
     from sleepcycle.server import Brain, serve
-    cfg = dataclasses.replace(DEFAULT, organizer=ORGANIZERS[a.organizer])
+    org = ORGANIZERS[a.organizer]
+    if a.organize_method:
+        org = dataclasses.replace(org, method=a.organize_method)
+    cfg = dataclasses.replace(DEFAULT, organizer=org)
     sleep = {k: v for k, v in (("rounds", a.nap_rounds), ("dreams_per_round", a.dreams),
                                          ("keep_per_round", a.keep))
              if v is not None}
@@ -421,7 +426,7 @@ def main(argv=None):
     print(f"engine: rounds {cfg.sleep.rounds}, dreams {cfg.sleep.dreams_per_round}, "
           f"keep {cfg.sleep.keep_per_round}, steps {t.train_steps}, epochs {t.train_epochs}, "
           f"lr {t.learning_rate}, loss on {t.loss_on}, targets {','.join(t.lora_targets)}, "
-          f"organizer {a.organizer}", flush=True)
+          f"organizer {a.organizer} ({org.method})", flush=True)
     preflight(cfg)
     os.makedirs(a.out, exist_ok=True)
     brain = Brain(HFTrainer(cfg), cfg, os.path.join(a.out, "naps"))

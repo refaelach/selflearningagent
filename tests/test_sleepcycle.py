@@ -263,6 +263,23 @@ def test_night_never_trains_on_a_stale_value(tmp_path):
     assert "1.5%" not in "".join(p.read_text() for p in (out / "organized").iterdir())
 
 
+def test_night_can_keep_the_notes_current_with_the_fact_log(tmp_path):
+    import dataclasses
+    d = tmp_path / "day"
+    d.mkdir()
+    (d / "s1.md").write_text("codename = Bluefin\nlate fee = 1.5%\n")
+    (d / "s2.md").write_text("database = Postgres\nlate fee = 1% now\n")
+    trainer = FakeTrainer()
+    out = tmp_path / "out"
+    cfg = dataclasses.replace(DEFAULT, organizer=dataclasses.replace(DEFAULT.organizer,
+                                                                     method="factlog"))
+    run_night(str(d), str(out), trainer, cfg)
+    trained = [c for m, _ in trainer.adapters.values() for p in m for c in p]
+    assert trained and not any("1.5%" in t for t in trained)
+    replaced = [json.loads(l) for l in (out / "organized.jsonl").read_text().splitlines()]
+    assert [(r["kind"], r["old"]) for r in replaced] == [("replaced", "late fee: 1.5%")]
+
+
 def test_night_improves_recall_and_writes_outputs(tmp_path):
     trainer = FakeTrainer()
     rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, DEFAULT)

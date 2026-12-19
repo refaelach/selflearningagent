@@ -30,6 +30,7 @@ from .config import DEFAULT, ModelConfig
 from .consolidate import distill_examples
 from .day import load_day
 from .experts import ExpertPool
+from .factlog import factlog
 from .organize import organize
 from .reward import normalize
 
@@ -73,8 +74,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     base_gen = trainer.generator_with(None)
     self_gen = trainer.generator_with(init_adapter)        # the agent at bedtime
 
-    # ORGANIZE: a memory organizer pass. Each line's facts as "topic: value"; each new fact
-    # replaces at most one earlier fact on the same thing; newest wins. No stale value reaches
+    # ORGANIZE: a memory organizer pass (organize.py overnight, or factlog.py line by line).
+    # Each new fact replaces at most one earlier fact on the same thing; newest wins. No stale value reaches
     # the quiz, the dreams or the distillation.
     if s.organize:
         org = cfg.organizer
@@ -83,7 +84,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             from .backends import organizer_generator
             judge = organizer_generator(cfg, org)
             micro = org.micro_batch
-        episodes, replaced = organize(judge, episodes, micro, think=org.think_tokens)
+        method = factlog if org.method == "factlog" else organize
+        episodes, replaced = method(judge, episodes, micro, think=org.think_tokens)
         _write_jsonl(os.path.join(out_dir, "organized.jsonl"), replaced)
         org_dir = os.path.join(out_dir, "organized")
         os.makedirs(org_dir, exist_ok=True)
