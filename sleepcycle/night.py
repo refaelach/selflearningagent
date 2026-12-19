@@ -80,9 +80,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         org = cfg.organizer
         judge, micro = base_gen, s.micro_batch
         if org.model_id:                  # a separate, larger organizer; never trained
-            from .backends import HFGenerator
-            judge = HFGenerator(cfg=cfg, model_id=org.model_id, quant4=org.load_4bit,
-                                thinks=org.think_tokens > 0)
+            from .backends import organizer_generator
+            judge = organizer_generator(cfg, org)
             micro = org.micro_batch
         episodes, replaced = organize(judge, episodes, micro, think=org.think_tokens)
         _write_jsonl(os.path.join(out_dir, "organized.jsonl"), replaced)

@@ -564,3 +564,24 @@ def test_mistral_fallback_template_renders_system_and_user():
         bos_token="<s>", eos_token="</s>",
         messages=[{"role": "system", "content": "S"}, {"role": "user", "content": "U"}])
     assert out == "<s>[SYSTEM_PROMPT]S[/SYSTEM_PROMPT][INST]U[/INST]"
+
+
+def test_hosted_organizer_answers_in_parallel_and_counts_tokens():
+    from types import SimpleNamespace as NS
+    from sleepcycle.backends import BedrockGenerator, HFGenerator, organizer_generator
+    from sleepcycle.config import DEFAULT, ORGANIZERS
+    assert isinstance(organizer_generator(DEFAULT, ORGANIZERS["haiku"]), BedrockGenerator)
+    assert isinstance(organizer_generator(DEFAULT, ORGANIZERS["dicta-24b"]), HFGenerator)
+
+    class Client:
+        class messages:                      # noqa: N801 - mirrors the SDK shape
+            @staticmethod
+            def create(**kw):
+                text = kw["messages"][0]["content"]
+                stop = "refusal" if "refuse" in text else "end_turn"
+                return NS(stop_reason=stop, usage=NS(input_tokens=10, output_tokens=3),
+                          content=[NS(type="thinking"), NS(type="text", text=f" re:{text} ")])
+    g = BedrockGenerator()
+    g._client, g._model = Client(), "m"
+    assert g.generate_many("sys", ["a", "b", "please refuse"], 24) == ["re:a", "re:b", ""]
+    assert g.usage["calls"] == 3 and g.usage["input"] == 30 and g.usage["output"] == 9

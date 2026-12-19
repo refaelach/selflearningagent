@@ -105,6 +105,8 @@ class OrganizerConfig:
                                   # > 0 also means a reply with no closed </think> is no answer
     micro_batch: int = 6
     fallback: str = ""            # another ORGANIZERS name to try if this one fails to load
+    api: str = ""                 # "bedrock": a hosted model called over the network, no GPU
+    effort: str = "low"           # hosted model's thinking effort; "" = model takes none
 
 
 # Organizers approved by the owner (2026-12-19) for the organizer check. Neither is Chinese:
@@ -120,6 +122,11 @@ ORGANIZERS = {
         model_id="mistralai/Mistral-Small-3.1-24B-Instruct-2503", micro_batch=16),
     "dicta-24b": OrganizerConfig(model_id="dicta-il/DictaLM-3.0-24B-Thinking", think_tokens=768,
                                  micro_batch=16),
+    # Hosted on Amazon Bedrock in our own AWS account (owner approved 2026-12-19). Thinks
+    # server-side; the reply holds only the answer, so no think_tokens.
+    "haiku": OrganizerConfig(model_id="anthropic.claude-haiku-5-5", api="bedrock", micro_batch=16),
+    "haiku-4.5": OrganizerConfig(model_id="anthropic.claude-haiku-4-5-20251001-v1:0", api="bedrock",
+                                 micro_batch=16, effort=""),
 }
 
 

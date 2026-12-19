@@ -347,6 +347,84 @@ class HFGenerator:
         return losses
 
 
+@dataclass
+class BedrockGenerator:
+    """A hosted organizer model on Amazon Bedrock, called with the Anthropic SDK. Same
+    generate_many() as HFGenerator; a batch's prompts go out in parallel. Credentials come from
+    the machine's AWS role. Tries the Messages endpoint (bedrock-mantle) first and falls back to
+    bedrock-runtime with a cross-region profile if that fails on the first call."""
+    model_id: str = "anthropic.claude-haiku-5-5"
+    region: str = "us-east-1"
+    effort: str = "low"
+    think_room: int = 2048        # thinking counts against max_tokens
+    usage: dict = field(default_factory=lambda: {"calls": 0, "input": 0, "output": 0, "errors": 0})
+    _client: object = None
+    _model: str = ""
+
+    def _connect(self):
+        import anthropic
+        tries = [(lambda: anthropic.AnthropicBedrockMantle(aws_region=self.region, max_retries=8),
+                  self.model_id),
+                 (lambda: anthropic.AnthropicBedrock(aws_region=self.region, max_retries=8),
+                  "global." + self.model_id)]
+        last = None
+        for make, mid in tries:
+            try:
+                c = make()
+                self._ask(c, mid, "", "Reply with the word OK.", 16)
+                self._client, self._model = c, mid
+                log(f"bedrock organizer: {type(c).__name__} {mid}")
+                return
+            except Exception as e:          # noqa: BLE001 - try the next endpoint
+                last = e
+                log(f"bedrock {mid}: {type(e).__name__}: {str(e)[:200]}")
+        raise RuntimeError(f"no Bedrock endpoint answered: {last}")
+
+    def _ask(self, client, model, system, prompt, n):
+        kw = dict(model=model, max_tokens=n + (self.think_room if self.effort else 0),
+                  messages=[{"role": "user", "content": prompt}])
+        if self.effort:
+            kw["output_config"] = {"effort": self.effort}
+        if system:
+            kw["system"] = system
+        r = client.messages.create(**kw)
+        self.usage["calls"] += 1
+        self.usage["input"] += r.usage.input_tokens
+        self.usage["output"] += r.usage.output_tokens
+        if r.stop_reason == "refusal":
+            return ""
+        return "".join(b.text for b in r.content if b.type == "text").strip()
+
+    def generate_many(self, system: str, prompts: list, max_new_tokens: int = 512,
+                      temperature: float = 0.0, expert_seed: Optional[int] = None) -> list:
+        if not prompts:
+            return []
+        if self._client is None:
+            self._connect()
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(p):
+            try:
+                return self._ask(self._client, self._model, system, p, max_new_tokens)
+            except Exception as e:          # noqa: BLE001 - one failed answer is "no answer"
+                self.usage["errors"] += 1
+                log(f"bedrock error: {type(e).__name__}: {str(e)[:200]}")
+                return ""
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=min(16, len(prompts))) as ex:
+            out = list(ex.map(one, prompts))
+        log(f"bedrock {len(prompts)} x <= {max_new_tokens} tok ({time.time() - t0:.0f}s)")
+        return out
+
+
+def organizer_generator(cfg: ModelConfig, org):
+    """The organizer's generator for an OrganizerConfig with a model_id."""
+    if org.api == "bedrock":
+        return BedrockGenerator(model_id=org.model_id, effort=org.effort)
+    return HFGenerator(cfg=cfg, model_id=org.model_id, quant4=org.load_4bit,
+                       thinks=org.think_tokens > 0)
+
+
 def encode_example(tok, ex: dict, max_len: int) -> dict:
     prompt_text = tok.apply_chat_template(chat(ex["system"], ex["prompt"]),
                                           add_generation_prompt=True, tokenize=False)

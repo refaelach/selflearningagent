@@ -118,13 +118,12 @@ def main(argv=None):
 
 
 def run_one(name: str, day: str, out_dir: str):
-    from sleepcycle.backends import HFGenerator, drop_from_cache
+    from sleepcycle.backends import HFGenerator, drop_from_cache, organizer_generator
     from sleepcycle.config import DEFAULT, ORGANIZERS
     org = ORGANIZERS[name]
     out = os.path.join(out_dir, name)
     os.makedirs(out, exist_ok=True)
-    gen = HFGenerator(cfg=DEFAULT, model_id=org.model_id or None,
-                      quant4=bool(org.model_id) and org.load_4bit, thinks=org.think_tokens > 0)
+    gen = organizer_generator(DEFAULT, org) if org.model_id else HFGenerator(cfg=DEFAULT)
     print(f"===== ORGANIZER {name} ({org.model_id or DEFAULT.model_id})", flush=True)
     try:
         res = check_one(gen, org.micro_batch, org.think_tokens, load_day(day), out)
@@ -132,9 +131,11 @@ def run_one(name: str, day: str, out_dir: str):
         import traceback
         traceback.print_exc()
         res = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+    if getattr(gen, "usage", None):
+        res["usage"] = dict(gen.usage)      # hosted model: calls and tokens, for the bill
     with open(os.path.join(out, "result.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, indent=2)
-    if org.model_id:
+    if org.model_id and not org.api:
         drop_from_cache(org.model_id)
     return res
 
