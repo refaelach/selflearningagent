@@ -219,8 +219,8 @@ def test_organize_rewrites_only_the_replaced_fact_of_a_line():
 
 
 def test_organize_widens_an_update_worded_differently():
-    # no shared words, so the shortlist finds nothing; the line is flagged as a change, so every
-    # current fact is offered and the alias is found
+    # no shared words, so the shortlist finds nothing; the line has a change word, so the most
+    # recent facts are offered too and the alias is found
     eps = [Episode("e1", "user: owner = Ido\nuser: database = Postgres"),
            Episode("e2", "user: update billing lead = Shira")]
     new, log = organize(FakeGenerator(), eps)
@@ -232,9 +232,9 @@ def test_organize_keeps_facts_that_can_both_be_true_and_reports_unresolved_chang
     eps = [Episode("e1", "user: pet = a dog Rex"), Episode("e2", "user: pet = a second dog Max"),
            Episode("e3", "user: update office = Haifa")]
     new, log = organize(FakeGenerator(), eps)
-    assert new[0].text == "user: pet = a dog Rex"           # the pair check said BOTH
-    assert [r["kind"] for r in log] == ["kept (both true)", "unresolved change"]
-    assert log[1]["line"] == "user: update office = Haifa"
+    assert new[0].text == "user: pet = a dog Rex"           # the answer held both values
+    assert [r["kind"] for r in log] == ["unresolved change"]
+    assert log[0]["line"] == "user: update office = Haifa"
 
 
 def test_organizer_parses_facts_and_only_offers_related_candidates():
@@ -467,13 +467,21 @@ def test_organizer_cases_are_well_formed_and_scored():
     assert oc.score_case(c, "user: Customer service is handled by Danny.")["lost"] == ["Shira"]
 
 
-def test_organizer_reads_loose_answers_and_keeps_both_when_unsure():
-    from sleepcycle.organize import _choice, _first
-    assert _choice("2", 5) == 1 and _choice("The new fact replaces 3.", 5) == 2
-    assert _choice("NONE", 5) is None and _choice("No, none of 1-5", 5) is None
-    assert _choice("9", 5) is None
-    assert _first("ONE", "ONE", "BOTH") and not _first("BOTH", "ONE", "BOTH")
-    assert not _first("hmm", "ONE", "BOTH")               # unreadable: keep both facts
+def test_organizer_grounds_facts_and_reads_current_value_answers():
+    from sleepcycle.organize import grounded, replaced_by
+    assert parse_facts("topic: late fee\nvalue: 1.5% per month\ntopic: value: 9") == [
+        ("late fee", "1.5% per month")]
+    assert parse_facts("Here are the facts:\nupdate: x\ntax service: Ledgerly") == [
+        ("tax service", "Ledgerly")]
+    line = "Update: the late fee drops to 1% per month."
+    assert grounded("1% per month", line) and not grounded("1.5% per month", line)
+    assert not grounded("America/New_York", line)          # made up, or copied from elsewhere
+    assert replaced_by("Shira", "Danny", "Shira")
+    assert not replaced_by("Rex and Max", "a dog, Rex", "a second dog, Max")
+    assert not replaced_by("kestrel-02", "kestrel-02", "6,000 dollars a month")
+    assert replaced_by("1% per month", "1.5% per month", "1% per month")
+    assert replaced_by("Wednesdays and Fridays", "Tuesdays and Fridays", "Wednesday and Friday")
+    assert not replaced_by("kestrel-02", "kestrel-02", "kestrel-02")   # same value: no change
 
 
 def test_organizer_full_days_are_well_formed_and_scored():

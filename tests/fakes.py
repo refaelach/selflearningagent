@@ -5,9 +5,9 @@ FakeGenerator follows the prompt shapes in nrem/rem/gate/consolidate:
 - dream prompts: asks about the 'key = value' fact in the seeded line;
 - reply prompts (notes + request): answers from the notes;
 - grounding prompts: YES unless the text contains 'INVENTED';
-- organizer prompts: a line's facts are its 'key = value' pairs; a line starting 'update' is a
-  change; a new fact replaces the earlier fact with the same key (or an alias in ALIASES), and the
-  pair check says BOTH when the new value is 'a second' one;
+- organizer prompts: a line's facts are its 'key = value' pairs; asked for the current value of
+  an earlier fact, it answers the newer value when the keys match (or an alias in ALIASES), both
+  values when the newer one is 'a second' one, else the earlier value;
 - fact-line prompts: YES if the line is a 'key = value' fact (small talk is NO);
 - same-meaning prompts: SAME if the answer holds the reference's value (after "is");
 - same-question prompts: SAME if both questions are equal after normalizing;
@@ -67,22 +67,12 @@ class FakeGenerator:
         if "List each fact <line> states" in p:
             line = p.split("<line>\n")[1].split("\n</line>")[0]
             return "\n".join(f"{k}: {v}" for k, v in facts_in(line)) or "NONE"
-        if "Answer CHANGE or NEW" in p:
-            line = p.split("<line>\n")[1].split("\n</line>")[0]
-            return "CHANGE" if line.lower().startswith("update") else "NEW"
-        if "Does the new fact replace one earlier fact" in p:
-            topic = _same(p.split("New fact, said later:\n")[1].split(":")[0])
-            block = p.split("Earlier facts:\n")[1].split("\n\n")[0]
-            for row in block.splitlines():
-                n, rest = row.split(". ", 1)
-                if _same(rest.split(":")[0]) == topic:
-                    return n
-            return "NONE"
-        if "Could both of these be true" in p:
-            old = p.split("<earlier>\n")[1].split("\n</earlier>")[0]
-            new = p.split("<later>\n")[1].split("\n</later>")[0]
-            same = _same(old.split(":")[0]) == _same(new.split(":")[0])
-            return "ONE" if same and "second" not in new else "BOTH"
+        if "Going by both notes, what is the" in p:
+            ok_, ov = p.split("First: ")[1].split("\n")[0].split(": ", 1)
+            nk, nv = p.split("Later: ")[1].split("\n")[0].split(": ", 1)
+            if _same(ok_) != _same(nk):
+                return ov
+            return f"{ov} and {nv}" if "second" in nv else nv
         if "Does this line tell you something specific" in p:
             line = p.split("<line>\n")[1].split("\n</line>")[0]
             return "YES" if facts_in(line) else "NO"
