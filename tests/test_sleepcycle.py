@@ -639,3 +639,18 @@ def test_factlog_guards_the_model_answers():
     assert log == [{"kind": "unresolved change", "episode": "e", "line": "user: a is 2 now",
                     "facts": ["a: 2"]}]
     assert new[0].text == "user: a = 1\nuser: a is 2 now"
+
+
+def test_organizer_check_command_line_passes_the_methods(monkeypatch):
+    import importlib.util
+    path = os.path.join(os.path.dirname(__file__), "..", "experiments", "context_loss",
+                        "organize_check.py")
+    spec = importlib.util.spec_from_file_location("organize_check", path)
+    oc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oc)
+    seen = []
+    monkeypatch.setattr(oc, "run_one", lambda *a: seen.append(a))
+    oc.main(["--day", "d", "--out", "o", "--organizers", "m", "--methods", "organizer,factlog"])
+    oc.main(["--day", "d", "--out", "o", "--organizers", "m"])
+    assert seen == [("m", "d", "o", ["organizer", "factlog"]), ("m", "d", "o", ["organizer"])]
+    assert set(oc.METHODS) == {"organizer", "factlog"}

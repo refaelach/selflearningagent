@@ -98,10 +98,13 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--organizers", default="base",
                     help="comma list of names in config.ORGANIZERS; each gets its own folder")
+    ap.add_argument("--methods", default="organizer",
+                    help="comma list of organizer (overnight pairs) and factlog (one call per line, "
+                         "whole sheet); each organizer model runs every method, loaded once")
     a = ap.parse_args(argv)
     names = a.organizers.split(",")
     if len(names) == 1:
-        return run_one(names[0], a.day, a.out)
+        return run_one(names[0], a.day, a.out, a.methods.split(","))
     # Each organizer in its own process: a CUDA crash in one must not break the next.
     import subprocess
     from sleepcycle.config import ORGANIZERS
