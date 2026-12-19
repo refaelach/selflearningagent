@@ -98,12 +98,23 @@ def _pretrained(cls, model_id, **kw):
         return cls.from_pretrained(model_id, **kw)
 
 
+# Mistral Small 3.x (V7-Tekken) prompt format, for repos whose tokenizer carries no template.
+MISTRAL_TEMPLATE = (
+    "{{ bos_token }}{% for m in messages %}"
+    "{% if m['role'] == 'system' %}[SYSTEM_PROMPT]{{ m['content'] }}[/SYSTEM_PROMPT]"
+    "{% elif m['role'] == 'user' %}[INST]{{ m['content'] }}[/INST]"
+    "{% elif m['role'] == 'assistant' %}{{ m['content'] }}{{ eos_token }}{% endif %}"
+    "{% endfor %}")
+
+
 def _tokenizer(model_id):
     from transformers import AutoTokenizer
     kw = {}
     if model_id.lower().startswith("mistralai/"):
         kw["fix_mistral_regex"] = True    # known bad pre-tokenizer regex in these repos
     tok = _pretrained(AutoTokenizer, model_id, **kw)
+    if getattr(tok, "chat_template", None) is None and "mistral" in model_id.lower():
+        tok.chat_template = MISTRAL_TEMPLATE      # repos that ship only tekken.json have none
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     return tok

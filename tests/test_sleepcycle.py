@@ -555,3 +555,12 @@ def test_unfinished_thinking_is_no_answer():
     assert _decode(Tok(), ["fee is 1.5", " or 1"], thinks=True) == ""     # template opened <think>
     assert _decode(Tok(), ["hmm</think>", "1%", "</s>"], thinks=True) == "1%"
     assert _decode(Tok(), ["1%", "</s>"]) == "1%"
+
+
+def test_mistral_fallback_template_renders_system_and_user():
+    jinja2 = pytest.importorskip("jinja2")
+    from sleepcycle.backends import MISTRAL_TEMPLATE
+    out = jinja2.Template(MISTRAL_TEMPLATE).render(
+        bos_token="<s>", eos_token="</s>",
+        messages=[{"role": "system", "content": "S"}, {"role": "user", "content": "U"}])
+    assert out == "<s>[SYSTEM_PROMPT]S[/SYSTEM_PROMPT][INST]U[/INST]"
