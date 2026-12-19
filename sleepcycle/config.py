@@ -101,6 +101,7 @@ class OrganizerConfig:
     OLD value on plain updates, hence the option."""
     model_id: str = ""
     load_4bit: bool = True        # a 24B model fits one 24-48 GB GPU in 4-bit
+    load_8bit: bool = False       # 8-bit instead: closer to full precision, needs a 48 GB GPU
     think_tokens: int = 0         # extra room for a reasoning model's thinking, per answer;
                                   # > 0 also means a reply with no closed </think> is no answer
     micro_batch: int = 6
@@ -120,6 +121,9 @@ ORGANIZERS = {
                                          micro_batch=16, fallback="mistral-small-3.1-24b"),
     "mistral-small-3.1-24b": OrganizerConfig(
         model_id="mistralai/Mistral-Small-3.1-24B-Instruct-2503", micro_batch=16),
+    # The same model loaded in 8-bit (owner asked for an 8-bit test, 2026-12-19).
+    "mistral-small-3.1-24b-8bit": OrganizerConfig(
+        model_id="mistralai/Mistral-Small-3.1-24B-Instruct-2503", micro_batch=16, load_8bit=True),
     "dicta-24b": OrganizerConfig(model_id="dicta-il/DictaLM-3.0-24B-Thinking", think_tokens=768,
                                  micro_batch=16),
     # Hosted on Amazon Bedrock in our own AWS account (owner approved 2026-12-19). Thinks

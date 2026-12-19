@@ -679,3 +679,33 @@ def test_organizer_check_command_line_passes_the_methods(monkeypatch):
     oc.main(["--day", "d", "--out", "o", "--organizers", "m"])
     assert seen == [("m", "d", "o", ["organizer", "factlog"]), ("m", "d", "o", ["organizer"])]
     assert set(oc.METHODS) == {"organizer", "factlog"}
+
+
+def test_runner_picks_new_jobs_in_order_and_keeps_the_model_loaded():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("runner", "experiments/runner.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    assert runner.pending(["02-b.json", "01-a.json", "notes.txt", "00-x.json"], {"00-x"}) == [
+        "01-a.json", "02-b.json"]
+    diff = "diff --git a/sleepcycle/backends.py b/sleepcycle/backends.py\n+x\ndiff --git a/t b/t\n"
+    assert runner.touched(diff) == {"sleepcycle/backends.py", "t"}
+    calls = []
+
+    class Check:
+        def run_one(self, name, day, out, methods, keep=False):
+            calls.append((name, day, out, methods, keep))
+
+    job = {"organizers": "m4,m8", "methods": "organizer,factlog", "day": "/d"}
+    assert runner.run_job(job, "/o", check=Check()) == "ok"
+    assert calls == [("m4", "/d", "/o", ["organizer", "factlog"], True),
+                     ("m8", "/d", "/o", ["organizer", "factlog"], True)]
+
+
+def test_the_8bit_organizer_loads_in_8bit_only():
+    from sleepcycle.backends import organizer_generator
+    from sleepcycle.config import DEFAULT, ORGANIZERS
+    g8 = organizer_generator(DEFAULT, ORGANIZERS["mistral-small-3.1-24b-8bit"])
+    g4 = organizer_generator(DEFAULT, ORGANIZERS["mistral-small-3.1-24b"])
+    assert (g8.quant8, g8.quant4) == (True, False) and (g4.quant8, g4.quant4) == (False, True)
+    assert g8.model_id == g4.model_id

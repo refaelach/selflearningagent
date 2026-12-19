@@ -177,11 +177,11 @@ def _model_class(model_id):
     return AutoModelForCausalLM
 
 
-def _load(model_id, adapter_path=None, quant4=False):
-    key = (model_id, adapter_path, quant4)
+def _load(model_id, adapter_path=None, quant4=False, quant8=False):
+    key = (model_id, adapter_path, quant4) + (("8bit",) if quant8 else ())
     if _LIVE["key"] == key:
         return _LIVE["model"], _LIVE["tok"]
-    if _LIVE["model"] is not None and _LIVE["key"][0] == model_id and not quant4:
+    if _LIVE["model"] is not None and _LIVE["key"][0] == model_id and not (quant4 or quant8):
         t0 = time.time()
         model = _swap_adapter(_LIVE["model"], bool(_LIVE["key"][1]), adapter_path)
         _LIVE.update(key=key, model=model)
@@ -192,7 +192,7 @@ def _load(model_id, adapter_path=None, quant4=False):
     import torch
     t0 = time.time()
     log(f"loading {model_id}" + (f" + {os.path.basename(adapter_path)}" if adapter_path else "")
-        + (" (4-bit)" if quant4 else ""))
+        + (" (4-bit)" if quant4 else " (8-bit)" if quant8 else ""))
     tok = _tokenizer(model_id)
     kw = {"torch_dtype": torch.bfloat16, "device_map": "auto"}
     if quant4:
@@ -200,6 +200,9 @@ def _load(model_id, adapter_path=None, quant4=False):
         kw["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
             bnb_4bit_compute_dtype=torch.bfloat16)
+    elif quant8:
+        from transformers import BitsAndBytesConfig
+        kw["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
     model = _pretrained(_model_class(model_id), model_id, **kw)
     if adapter_path:
         from peft import PeftModel
@@ -278,10 +281,11 @@ class HFGenerator:
     adapter_path: Optional[str] = None
     model_id: Optional[str] = None     # another model than cfg.model_id (the organizer)
     quant4: bool = False
+    quant8: bool = False               # 8-bit instead (a 24B model needs about 26 GB)
     thinks: bool = False               # a reasoning model: keep only what follows </think>
 
     def _model(self):
-        return _load(self.model_id or self.cfg.model_id, self.adapter_path, self.quant4)
+        return _load(self.model_id or self.cfg.model_id, self.adapter_path, self.quant4, self.quant8)
 
     def generate_many(self, system: str, prompts: list, max_new_tokens: int = 512,
                       temperature: float = 0.0, expert_seed: Optional[int] = None) -> list:
@@ -421,8 +425,8 @@ def organizer_generator(cfg: ModelConfig, org):
     """The organizer's generator for an OrganizerConfig with a model_id."""
     if org.api == "bedrock":
         return BedrockGenerator(model_id=org.model_id, effort=org.effort)
-    return HFGenerator(cfg=cfg, model_id=org.model_id, quant4=org.load_4bit,
-                       thinks=org.think_tokens > 0)
+    return HFGenerator(cfg=cfg, model_id=org.model_id, quant4=org.load_4bit and not org.load_8bit,
+                       quant8=org.load_8bit, thinks=org.think_tokens > 0)
 
 
 def encode_example(tok, ex: dict, max_len: int) -> dict:

@@ -133,10 +133,10 @@ def main(argv=None):
     print("SUMMARY " + json.dumps(summary), flush=True)
 
 
-def run_one(name: str, day: str, out_dir: str, methods=("organizer",)):
+def run_one(name: str, day: str, out_dir: str, methods=("organizer",), keep: bool = False):
     """Every method on one loaded model; each writes <out>/<name>/result.json (the first method,
     as before) or <out>/<name>-<method>/result.json, and <out>/<name>/result.json holds them all
-    when there is more than one."""
+    when there is more than one. keep=True leaves the model loaded for the next job (runner.py)."""
     from sleepcycle.backends import HFGenerator, drop_from_cache, organizer_generator
     from sleepcycle.config import DEFAULT, ORGANIZERS
     org = ORGANIZERS[name]
@@ -163,7 +163,7 @@ def run_one(name: str, day: str, out_dir: str, methods=("organizer",)):
         with open(os.path.join(out_dir, name, "result.json"), "w", encoding="utf-8") as f:
             json.dump(allres, f, indent=2)
         print("METHODS " + json.dumps(allres), flush=True)
-    if org.model_id and not org.api:
+    if org.model_id and not org.api and not keep:
         drop_from_cache(org.model_id)
     return allres if len(methods) > 1 else allres[methods[0]]
 
