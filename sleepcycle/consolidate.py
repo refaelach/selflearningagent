@@ -8,8 +8,21 @@ student adapter is trained to give those answers WITHOUT the session, together w
 from earlier naps, so what the model knew with its notes open is written into the weights.
 """
 from .nrem import MEMORY_SYSTEM, TEACHER_SYSTEM, generate_batched
-from .rem import RESPOND_PROMPT
 from .reward import normalize
+
+# The teacher answers as the agent normally would, with the notes open: the student learns the
+# facts in the agent's own voice, not a one-line quiz voice (run 9: a terse adapter lost the
+# preference and new-situation tasks the plain agent passed).
+DISTILL_PROMPT = """<notes>
+{notes}
+</notes>
+Your user says:
+{request}
+
+Reply to your user as their agent, the way you normally would, with the detail the request
+needs. Use the exact details from the notes (if a detail changed, use the latest value). If it
+is a task, say what you will do using only details the notes give. Never invent a time, place,
+file, name, number or result the notes don't state."""
 
 
 def distill_examples(teacher, items: list, notes: dict, micro: int = 6,
@@ -21,7 +34,7 @@ def distill_examples(teacher, items: list, notes: dict, micro: int = 6,
         if k and k not in seen:
             seen.add(k)
             uniq.append((ep_id, prompt))
-    prompts = [RESPOND_PROMPT.format(notes=notes[e], request=p) for e, p in uniq]
+    prompts = [DISTILL_PROMPT.format(notes=notes[e], request=p) for e, p in uniq]
     outs = generate_batched(teacher, TEACHER_SYSTEM, prompts, micro,
                             max_new_tokens=max_new_tokens)
     return [{"system": MEMORY_SYSTEM, "prompt": p, "completion": o.strip(), "source": "distill",

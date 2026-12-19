@@ -49,6 +49,9 @@ class SleepConfig:
     comprehend_temperature: float = 0.4
     # The in-loop gate needs probes the model never trains on (this repo's rule: no oracle).
     probe_holdout_frac: float = 0.25
+    # After the gate keeps the consolidation, train the same recipe once more on every quiz
+    # question, held-out ones included (the held-out share is for judging, not for forgetting).
+    train_on_holdout: bool = True
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per

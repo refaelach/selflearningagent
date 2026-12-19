@@ -330,16 +330,26 @@ def test_dream_log_names_the_first_filter_a_dream_failed():
                                          "not real", "no reply"]
 
 
-def test_holdout_probes_are_not_trained_on(tmp_path):
-    trainer = FakeTrainer()
+def test_holdout_probes_are_not_trained_on_until_the_gate_has_judged(tmp_path):
+    import dataclasses
     day = _day(tmp_path)
-    run_night(day, str(tmp_path / "out"), trainer, DEFAULT)
     eps = load_day(day)
     probes = nrem.comprehend(FakeGenerator(), eps, DEFAULT.sleep)
     _, hold = nrem.split_probes(probes, DEFAULT.sleep.probe_holdout_frac, DEFAULT.sleep.seed)
+    held = {p.question for p in hold}
+    # every gated candidate trains without the held-out questions
+    off = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep,
+                                                                 train_on_holdout=False))
+    run_night(day, str(tmp_path / "off"), FakeTrainer(), off)
     trained = {json.loads(l)["prompt"]
-               for l in (tmp_path / "out" / "kept.jsonl").read_text().splitlines()}
-    assert hold and not {p.question for p in hold} & trained
+               for l in (tmp_path / "off" / "kept.jsonl").read_text().splitlines()}
+    assert hold and not held & trained
+    # then the kept recipe is trained once more on all of them
+    rep = run_night(day, str(tmp_path / "on"), FakeTrainer(), DEFAULT)
+    trained = {json.loads(l)["prompt"]
+               for l in (tmp_path / "on" / "kept.jsonl").read_text().splitlines()}
+    assert held <= trained and rep["adapter"].endswith("consolidated_all")
+    assert rep["consolidation"]["all_examples"] == len(trained)
 
 
 def test_retention_veto_reverts_the_night(tmp_path):
@@ -691,6 +701,28 @@ def test_factlog_never_retires_one_fact_twice_and_retires_restated_copies():
                                  "SAME 1", "UPDATE 1 | staging: kestrel-05", "YES"]), eps)
     assert new[0].text == "user: what is staging?\nuser: staging moved to kestrel-05 now"
     assert [r["kind"] for r in log] == ["replaced", "replaced"]
+
+
+def test_factlog_does_not_rewrite_a_line_into_a_guessed_fact():
+    from sleepcycle.factlog import factlog
+
+    class Scripted:
+        def __init__(self, replies):
+            self.replies = list(replies)
+
+        def generate_many(self, system, prompts, **kw):
+            return [self.replies.pop(0) for _ in prompts]
+
+    # run 9: the standup line was also logged as "handoff time: 11:15" (an UPDATE of the
+    # handoff, refused for want of a change word). When the standup moved, the line must go,
+    # not turn into a wrong handoff fact.
+    eps = [Episode("e", "user: handoff = 11:00\nuser: standup is daily at 11:15\n"
+                        "user: standup moves to 11:45 now")]
+    new, log = factlog(Scripted(["ADD | handoff time: 11:00",
+                                 "ADD | standup time: 11:15\nUPDATE 1 | handoff time: 11:15",
+                                 "UPDATE 2 | standup time: 11:45", "YES"]), eps)
+    assert new[0].text == "user: handoff = 11:00\nuser: standup moves to 11:45 now"
+    assert [r["kind"] for r in log] == ["no change cue", "replaced"]
 
 
 def test_factlog_guards_the_model_answers():

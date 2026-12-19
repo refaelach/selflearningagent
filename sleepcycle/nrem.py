@@ -18,8 +18,10 @@ from dataclasses import dataclass
 from .reward import normalize
 
 # What the student is asked later, without the notes.
+# No "be short": run 9's adapter, trained on one-line answers under "Be short and specific",
+# made the agent terse in every reply and lost 12 exam tasks it had passed with notes only.
 MEMORY_SYSTEM = ("You are a personal AI agent. Answer from what you remember about your user "
-                 "and your shared work. Be short and specific.")
+                 "and your shared work.")
 
 # The model with the notes open (comprehension, self-edits, grounding).
 TEACHER_SYSTEM = "You read your own session notes carefully and quote details exactly."

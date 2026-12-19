@@ -218,14 +218,19 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     if s.consolidate and best_adapter != init_adapter:
         items = ([(p.episode_id, p.question) for p in train_p]
                  + [(d.episode_id, d.request) for d in learned])
-        distilled = distill_examples(trainer.generator_with(best_adapter), items, notes,
-                                     s.micro_batch, s.response_max_new_tokens)
-        if s.organize and distilled:  # the teacher can still write an old value: check it
-            ok = rem.supported(base_gen, [(d["episode"], f"{d['prompt']} {d['completion']}")
-                                          for d in distilled], episodes, s.micro_batch)
-            log(f"UPWARD DISTILLATION: {len(distilled) - sum(ok)} answer(s) dropped as "
-                "unsupported or out of date")
-            distilled = [d for d, k in zip(distilled, ok) if k]
+        # Teacher: the BASE model with the notes open, so the student keeps the agent's own
+        # voice (run 9: the dreamed adapter as teacher passed on its one-line quiz voice).
+        def teach(its):
+            out = distill_examples(base_gen, its, notes, s.micro_batch,
+                                   s.response_max_new_tokens)
+            if s.organize and out:   # the teacher can still write an old value: check it
+                ok = rem.supported(base_gen, [(d["episode"], f"{d['prompt']} {d['completion']}")
+                                              for d in out], episodes, s.micro_batch)
+                log(f"UPWARD DISTILLATION: {len(out) - sum(ok)} answer(s) dropped as "
+                    "unsupported or out of date")
+                out = [d for d, k in zip(out, ok) if k]
+            return out
+        distilled = teach(items)
         cons_examples = replay + distilled
         cons = trainer.train_lora(cons_examples, os.path.join(out_dir, "consolidated"))
         entry = {"examples": len(cons_examples), "recall": None, "retention": None, "kept": False}
@@ -239,6 +244,18 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         report["consolidation"] = entry
         log(f"UPWARD DISTILLATION: {len(distilled)} distilled; recall {entry['recall']}, "
             f"retention {entry['retention']} -> " + ("KEEP" if entry["kept"] else "skip"))
+        # The gate has judged this recipe on the held-out quiz. Now learn those facts too:
+        # the same recipe on every quiz question (run 9 never trained a quarter of the day's
+        # facts, among them the late fee, the billing owner and the release sign-off).
+        if entry["kept"] and s.train_on_holdout and hold_p:
+            extra = teach([(p.episode_id, p.question) for p in hold_p])
+            full = cons_examples + extra
+            fin = trainer.train_lora(full, os.path.join(out_dir, "consolidated_all"))
+            if fin is not None:
+                best_adapter, final_examples = fin, full
+                report["consolidation"]["all_examples"] = len(full)
+                log(f"UPWARD DISTILLATION: retrained on all {len(full)} examples "
+                    f"(+{len(extra)} held-out questions; not gated, the recipe was)")
 
     report["recall_after"] = best_recall
     report["slept"] = best_adapter != init_adapter

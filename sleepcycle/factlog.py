@@ -161,7 +161,9 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
             trace.append({"step": "log", "prompt": prompt, "reply": reply})
         cue = bool(CUE_WORDS.search(b))
         ops = []                                        # (op, slot index, topic, value)
+        weak = []        # ADD only because an UPDATE was refused: its topic is the model's guess
         for op, n, topic, value in parse_ops(reply):
+            asked = op
             if op == "SAME":
                 # A restatement is tied to fact n only if the line really holds n's value, so that
                 # retiring n later also rewrites this line (else "still kestrel-02" survives).
@@ -201,6 +203,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
                             "old": f"{slots[i]['topic']}: {slots[i]['value']}"})
                 op = "ADD"
             ops.append((op, i, topic, value))
+            weak.append(asked == "UPDATE" and op == "ADD")
         asks = [j for j, (op, *_) in enumerate(ops) if op == "UPDATE"]
         if asks:
             prompts = [CONFIRM_PROMPT.format(old=f"{slots[ops[j][1]]['topic']}: {slots[ops[j][1]]['value']}",
@@ -215,8 +218,9 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
                                 "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",
                                 "new": f"{topic}: {value}"})
                     ops[j] = ("ADD", None, topic, value)
+                    weak[j] = True
         updates, adds = 0, []
-        for op, i, topic, value in ops:
+        for (op, i, topic, value), w in zip(ops, weak):
             if op == "UPDATE" and slots[i] is not None:
                 old = slots[i]
                 # Retire live copies of the same fact too (the same value said twice was added twice).
@@ -230,13 +234,13 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
                                 "new": f"{topic}: {value}", "by": flat[k][1]})
                     slots[j] = None                     # retired, kept in the log as history
                 updates += 1
-            if (topic, value) not in adds:
-                adds.append((topic, value))
+            if all((t, v) != (topic, value) for t, v, _ in adds):
+                adds.append((topic, value, w))
         if CHANGE_WORDS.search(b) and adds and not updates:
             log.append({"kind": "unresolved change", "episode": episodes[flat[k][0]].id,
-                        "line": flat[k][1], "facts": [f"{t}: {v}" for t, v in adds]})
-        for t, v in adds:
-            slots.append({"topic": t, "value": v, "line": k})
+                        "line": flat[k][1], "facts": [f"{t}: {v}" for t, v, _ in adds]})
+        for t, v, w in adds:
+            slots.append({"topic": t, "value": v, "line": k, "weak": w})
             line_facts[k].append(len(slots) - 1)
 
     new_lines = {}
@@ -246,6 +250,10 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
         if len(live) == len(ids):
             new_lines[k] = l                            # nothing retired: word for word
         else:
+            # A rewritten line keeps only facts whose topic the model chose freely. A fact kept
+            # because its UPDATE was refused carries the topic of the fact it tried to replace
+            # (run 9: "standup is daily at 11:15" became "handoff time: 11:15").
+            live = [sl for sl in live if not sl.get("weak")]
             speaker = _split(l)[0]
             new_lines[k] = "\n".join(f"{speaker}{s['topic']}: {s['value']}" for s in live) or None
     out_eps = []

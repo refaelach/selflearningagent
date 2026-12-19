@@ -248,7 +248,7 @@ def _hermes(args: list, home: str, port: int, out: str) -> None:
 
 
 def run_shared_day(brain, port: int, out: str, compress_at: int, episode_turns: int,
-                   sleep_on: str, cfg, arms: list) -> list:
+                   sleep_on: str, cfg, arms: list, day_from: str = None) -> list:
     """Night mode, paired: one day (stock Hermes, base model), then per arm: back to the base
     model, sleep on that day (or not), and the same exam from the same end-of-day state.
     Arms: hermes (no sleep), dreamer (full sleep), selfquiz (sleep without dreaming)."""
@@ -256,8 +256,12 @@ def run_shared_day(brain, port: int, out: str, compress_at: int, episode_turns: 
     day_home = os.path.join(day_dir, "hermes_home")
     shutil.rmtree(day_dir, ignore_errors=True)
     brain.reset(cfg)
-    setup_home(day_home, port, False, compress_at)
-    _hermes(["--arm-home", day_home, "--arm-day", day_dir], day_home, port, out)
+    if day_from:     # an earlier run's day (day.json + hermes_home): only the night changes
+        shutil.copytree(day_from, day_dir)
+        print(f"day: reused from {day_from}", flush=True)
+    else:
+        setup_home(day_home, port, False, compress_at)
+        _hermes(["--arm-home", day_home, "--arm-day", day_dir], day_home, port, out)
     with open(os.path.join(day_dir, "day.json"), encoding="utf-8") as f:
         log = json.load(f)["log"]
     results = []
@@ -390,6 +394,8 @@ def main(argv=None):
                     help="night mode: the day is cut into episodes of this many user turns")
     ap.add_argument("--organizer", default="base",
                     help="memory organizer before sleep: a name in config.ORGANIZERS")
+    ap.add_argument("--day-from", help="night mode: reuse an earlier run's day folder "
+                                       "(day.json and hermes_home) instead of living the day")
     ap.add_argument("--organize-method", choices=["organizer", "factlog"], default=None,
                     help="how the organizer works: overnight pairs, or the fact log (line by line)")
     a = ap.parse_args(argv)
@@ -437,7 +443,7 @@ def main(argv=None):
     if a.sleep == "night":
         try:
             results = run_shared_day(brain, a.port, a.out, a.compress_at, a.episode_turns,
-                                     a.sleep_on, cfg, night_arms)
+                                     a.sleep_on, cfg, night_arms, a.day_from)
         finally:
             srv.shutdown()
         with open(os.path.join(a.out, "paired.json"), "w") as f:

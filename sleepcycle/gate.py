@@ -44,7 +44,7 @@ RETENTION_PROMPTS = (
 )
 
 
-def recall_score(gen, probes: list, judge, max_new_tokens: int = 96) -> float:
+def recall_score(gen, probes: list, judge, max_new_tokens: int = 160) -> float:
     if not probes:
         return 0.0
     outs = gen.generate_many(MEMORY_SYSTEM, [p.question for p in probes],
@@ -66,7 +66,7 @@ def retention_score(gen, reference: list, judge, max_new_tokens: int = 160) -> f
 def recall_and_retention(gen, probes: list, reference: list, judge) -> tuple:
     """Both gate scores, with all of `gen`'s answers first and then all of the judge's verdicts
     (one model switch instead of four)."""
-    rec = gen.generate_many(MEMORY_SYSTEM, [p.question for p in probes], max_new_tokens=96) \
+    rec = gen.generate_many(MEMORY_SYSTEM, [p.question for p in probes], max_new_tokens=160) \
         if probes else []
     ret = gen.generate_many(RETENTION_SYSTEM, list(RETENTION_PROMPTS), max_new_tokens=160)
     recall = mean(J.same_details(judge, [p.answer for p in probes], rec)) if probes else 0.0
