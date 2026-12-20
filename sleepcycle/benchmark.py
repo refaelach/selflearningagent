@@ -49,8 +49,12 @@ def parse_letter(text: str):
     return m.group(1) if m else None
 
 
-def score(gen, items: list, max_new_tokens: int = 8) -> dict:
-    outs = gen.generate_many(SYSTEM, [prompt(q) for q in items], max_new_tokens=max_new_tokens)
+def score(gen, items: list, max_new_tokens: int = 8, batch: int = 32) -> dict:
+    """Batches of `batch` questions: all 570 at once ran the GPU out of memory."""
+    prompts = [prompt(q) for q in items]
+    outs = []
+    for i in range(0, len(prompts), batch):
+        outs += gen.generate_many(SYSTEM, prompts[i:i + batch], max_new_tokens=max_new_tokens)
     rows = []
     for q, o in zip(items, outs):
         pick = parse_letter(o)

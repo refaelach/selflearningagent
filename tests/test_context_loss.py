@@ -158,3 +158,18 @@ def test_mmlu_sample_parse_score_and_pairing():
     spec.loader.exec_module(mod)
     t = mod.pairs([{"agent": "base", "mmlu": base}, {"agent": "dreamer", "mmlu": slept}])
     assert t == {"mmlu_dreamer_vs_base": {"n": 7, "only_a": 0, "only_b": 2, "p_value": 0.5}}
+
+
+def test_benchmark_scores_in_small_batches():
+    from sleepcycle import benchmark
+    items = [{"id": f"s-{i}", "subject": "s", "question": f"q{i}", "choices": ["a", "b", "c", "d"],
+              "answer": i % 4} for i in range(70)]
+    sizes = []
+
+    class Gen:
+        def generate_many(self, system, prompts, max_new_tokens=8):
+            sizes.append(len(prompts))
+            return ["ABCD"[int(p.split("\n")[0][1:]) % 4] for p in prompts]
+    m = benchmark.score(Gen(), items, batch=32)
+    assert sizes == [32, 32, 6]
+    assert (m["correct"], m["total"]) == (70, 70)
