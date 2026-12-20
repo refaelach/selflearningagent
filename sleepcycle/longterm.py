@@ -44,9 +44,15 @@ def episode(facts: list) -> Episode:
     return Episode(MEMORY_ID, "\n".join(f.line() for f in facts))
 
 
-def _mentions(topic: str, text_norm: str) -> bool:
-    t = normalize(topic)
-    return bool(t) and f" {t} " in f" {text_norm} "
+def _mentions(fact, text_norm: str, words: set) -> bool:
+    """Today's chat names the fact: at least half of its topic's words (stop words aside), or
+    its value is in the text."""
+    from .organize import _STOP
+    t = [w for w in normalize(fact.topic).split() if w not in _STOP]
+    if t and sum(w in words for w in t) * 2 >= len(t):
+        return True
+    v = normalize(fact.value)
+    return bool(v) and f" {v} " in f" {text_norm} "
 
 
 def update(facts: list, sheet: list, day: int, today_text: str) -> list:
@@ -54,6 +60,7 @@ def update(facts: list, sheet: list, day: int, today_text: str) -> list:
     Facts from the memory episode keep their history; the rest are new today."""
     old = {(normalize(f.topic), normalize(f.value)): f for f in facts}
     text = normalize(today_text)
+    words = set(text.split())
     out, seen = [], set()
     for s in sheet:
         key = (normalize(s["topic"]), normalize(s["value"]))
@@ -62,7 +69,7 @@ def update(facts: list, sheet: list, day: int, today_text: str) -> list:
         seen.add(key)
         prev = old.get(key)                # also when today restated an old fact
         if prev is not None:
-            used = day if (s["episode"] != MEMORY_ID or _mentions(prev.topic, text)) else prev.used
+            used = day if (s["episode"] != MEMORY_ID or _mentions(prev, text, words)) else prev.used
             out.append(Fact(prev.topic, prev.value, prev.added, used))
         else:
             out.append(Fact(s["topic"], s["value"], day, day))
