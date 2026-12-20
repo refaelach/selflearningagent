@@ -32,7 +32,9 @@ class TrainConfig:
     # steps a night while MMLU slid to 350 vs 369 (night 9, p = 0.014). 80 = night 4's length.
     max_train_steps: int = 80
     effective_batch_size: int = 32
-    train_micro_batch: int = 4
+    # 8 x 4 = the same 32 per update as 4 x 8, with fewer, fuller GPU passes (48 GB L40S; the
+    # 15-day run spent ~31 of a night's ~41 minutes training).
+    train_micro_batch: int = 8
     grad_checkpoint: bool = True
     lora_targets: tuple = ("q_proj", "k_proj", "v_proj", "o_proj",
                            "gate_proj", "up_proj", "down_proj")
