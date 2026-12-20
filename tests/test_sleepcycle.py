@@ -835,3 +835,47 @@ def test_distilled_answers_do_not_cite_notes():
     assert unsourced("The main branch is trunk.") == "The main branch is trunk."
     assert unsourced("Lior signs off, as the session notes say.") is None
     assert unsourced("") is None
+
+
+def test_changed_facts_get_practice_requests_and_gate_questions():
+    from sleepcycle.consolidate import change_probes, change_requests, changed_facts
+    replaced = [{"kind": "replaced", "episode": "e1", "old": "csv cap: 50,000 rows",
+                 "new": "csv cap: 100,000 rows"},
+                {"kind": "replaced", "episode": "e2", "old": "csv cap: 50,000 rows",
+                 "new": "csv cap: 100,000 rows"},
+                {"kind": "no change cue", "episode": "e1", "old": "a: 1", "new": "a: 2"}]
+    changes = changed_facts(replaced)
+    assert changes == [("e1", "csv cap: 50,000 rows", "csv cap: 100,000 rows")]
+
+    class Writer:
+        def generate_many(self, system, prompts, max_new_tokens=0, **kw):
+            assert "Before: csv cap: 50,000 rows" in prompts[0] and "100,000" in prompts[0]
+            return ['1. Split an 80,000-row export for me.\n- "Is the cap still 50,000?"\n'
+                    'ok\n2) Export 90,000 rows.\n3. One more request here.']
+    assert change_requests(Writer(), changes, n=3) == [
+        ("e1", "Split an 80,000-row export for me."), ("e1", "Is the cap still 50,000?"),
+        ("e1", "Export 90,000 rows.")]
+    assert change_requests(Writer(), changes, n=0) == []
+    (p,) = change_probes(changes)
+    assert (p.episode_id, p.question, p.answer) == ("e1", "What is the csv cap now?", "100,000 rows")
+
+
+def test_night_practises_a_changed_fact_and_gates_on_it(tmp_path):
+    import dataclasses
+    d = tmp_path / "day"
+    d.mkdir()
+    (d / "s1.md").write_text("codename = Bluefin\nlate fee = 1.5%\nstaging = kestrel-02\n")
+    (d / "s2.md").write_text("database = Postgres\nlate fee = 1%\nreport day = Thursday\n")
+    on, off = FakeTrainer(), FakeTrainer()
+    rep_on = run_night(str(d), str(tmp_path / "on"), on, DEFAULT)
+    cfg = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(
+        DEFAULT.sleep, change_practice=0, change_probes=False))
+    rep_off = run_night(str(d), str(tmp_path / "off"), off, cfg)
+    assert rep_on["holdout"] == rep_off["holdout"] + 1          # "What is the late fee now?"
+    prompts = [json.loads(l)["prompt"] for l in (tmp_path / "on" / "kept.jsonl").read_text().splitlines()]
+    assert "For the invoice, what is the late fee?" in prompts
+    off_prompts = (tmp_path / "off" / "kept.jsonl").read_text()
+    assert "For the invoice" not in off_prompts
+    assert not any("still 1.5%" in q for q in prompts)       # unsupported answer: dropped
+    trained = [c for m, _ in on.adapters.values() for p in m for c in p]
+    assert not any("1.5%" in t for t in trained)

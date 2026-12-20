@@ -27,7 +27,7 @@ from dataclasses import asdict
 from . import gate, nrem, rem
 from .backends import log
 from .config import DEFAULT, ModelConfig
-from .consolidate import distill_examples
+from .consolidate import change_probes, change_requests, changed_facts, distill_examples
 from .day import load_day
 from .experts import ExpertPool
 from .factlog import factlog
@@ -77,6 +77,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # ORGANIZE: a memory organizer pass (organize.py overnight, or factlog.py line by line).
     # Each new fact replaces at most one earlier fact on the same thing; newest wins. No stale value reaches
     # the quiz, the dreams or the distillation.
+    replaced = []
     if s.organize:
         org = cfg.organizer
         judge, micro = base_gen, s.micro_batch
@@ -107,6 +108,12 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         probes = [p for p, k in zip(probes, ok) if k]
         log(f"DEEP SLEEP: {dropped} quiz answer(s) dropped as unsupported or out of date")
     train_p, hold_p = nrem.split_probes(probes, s.probe_holdout_frac, s.seed)
+    changes = changed_facts(replaced)
+    if s.change_probes and changes:   # the gate also asks for each replaced fact's newest value
+        cp = [p for p in change_probes(changes)
+              if normalize(p.question) not in {normalize(q.question) for q in hold_p}]
+        hold_p = hold_p + cp
+        log(f"DEEP SLEEP: +{len(cp)} gate question(s) on facts that changed today")
     held = {normalize(p.question) for p in hold_p}
     base_comp = nrem.comprehension_examples(train_p)
     log(f"DEEP SLEEP: {len(probes)} understandings ({len(train_p)} train / {len(hold_p)} held out)")
@@ -218,6 +225,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     if s.consolidate and best_adapter != init_adapter:
         items = ([(p.episode_id, p.question) for p in train_p]
                  + [(d.episode_id, d.request) for d in learned])
+        practice = [(e, q) for e, q in change_requests(base_gen, changes, s.change_practice,
+                                                       s.micro_batch)
+                    if normalize(q) not in held]
+        if practice:
+            log(f"UPWARD DISTILLATION: +{len(practice)} request(s) practising "
+                f"{len(changes)} changed fact(s)")
+        items += practice
         # Teacher: the BASE model with the notes open, so the student keeps the agent's own
         # voice (run 9: the dreamed adapter as teacher passed on its one-line quiz voice).
         def teach(its):

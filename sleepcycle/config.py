@@ -52,6 +52,8 @@ class SleepConfig:
     # After the gate keeps the consolidation, train the same recipe once more on every quiz
     # question, held-out ones included (the held-out share is for judging, not for forgetting).
     train_on_holdout: bool = True
+    change_practice: int = 3          # requests per fact the organizer replaced (0 = off)
+    change_probes: bool = True        # gate questions on the replaced facts
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per

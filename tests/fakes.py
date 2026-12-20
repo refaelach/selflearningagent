@@ -11,6 +11,7 @@ FakeGenerator follows the prompt shapes in nrem/rem/gate/consolidate:
 - fact-log prompts: each 'key = value' fact in the new line becomes UPDATE n when the sheet holds
   a live fact with the same key (or alias) and a new value, SAME n when the value is the same, ADD
   otherwise (and always for 'a second' one);
+- change prompts: one "For the invoice" task on the changed fact and one "still the old value?" question;
 - fact-line prompts: YES if the line is a 'key = value' fact (small talk is NO);
 - same-meaning prompts: SAME if the answer holds the reference's value (after "is");
 - same-question prompts: SAME if both questions are equal after normalizing;
@@ -93,6 +94,10 @@ class FakeGenerator:
             if _same(ok_) != _same(nk):
                 return ov
             return f"{ov} and {nv}" if "second" in nv else nv
+        if "changed today." in p and "Write" in p:
+            topic, old = p.split("Before: ")[1].split("\n")[0].split(": ", 1)
+            return (f"1. For the invoice, what is the {topic}?\n- Is the {topic} still {old}?\n"
+                    "Now: ignore this line")
         if "Does this line tell you something specific" in p:
             line = p.split("<line>\n")[1].split("\n</line>")[0]
             return "YES" if facts_in(line) else "NO"

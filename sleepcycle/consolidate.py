@@ -65,3 +65,66 @@ def distill_examples(teacher, items: list, notes: dict, micro: int = 6,
             rows.append({"system": MEMORY_SYSTEM, "prompt": p, "completion": c, "source": "distill",
                          "episode": e})
     return rows
+
+
+# A fact that changed today gets practice in use, not one "what is it now?" line (runs 12 and 13:
+# each new value was trained once, as a direct question; in tasks the agent fell back on the old
+# line still in its context: "split 80,000 invoices into 50,000-row files", "standup at 11:15").
+CHANGE_PROMPT = """A detail of your user's work changed today.
+Before: {old}
+Now: {new}
+
+Write {n} short requests your user might give you, one per line, without numbering:
+- {k} task(s) that can only be done right with the new detail;
+- 1 question asking whether the old detail still holds.
+Write only the requests."""
+
+
+def _value(fact: str) -> str:
+    return fact.split(":", 1)[1].strip() if ":" in fact else fact.strip()
+
+
+def changed_facts(replaced: list) -> list:
+    """[(episode_id, old, new)] for each fact the organizer replaced (newest wins), once each."""
+    seen, out = set(), []
+    for r in replaced:
+        if r.get("kind") != "replaced" or not r.get("old") or not r.get("new"):
+            continue
+        key = normalize(r["new"])
+        if key not in seen:
+            seen.add(key)
+            out.append((r["episode"], r["old"], r["new"]))
+    return out
+
+
+def change_requests(writer, changes: list, n: int = 3, micro: int = 6) -> list:
+    """changes: [(episode_id, old, new)] -> [(episode_id, request)], at most n per change."""
+    if n <= 0 or not changes:
+        return []
+    k = max(1, n - 1)
+    prompts = [CHANGE_PROMPT.format(old=o, new=w, n=k + 1, k=k) for _, o, w in changes]
+    outs = generate_batched(writer, TEACHER_SYSTEM, prompts, micro, max_new_tokens=200)
+    items, seen = [], set()
+    for (ep, _, _), text in zip(changes, outs):
+        got = 0
+        for line in (text or "").splitlines():
+            req = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", line).strip().strip('"')
+            if len(req) < 8 or req.lower().startswith(("before:", "now:")):
+                continue
+            if normalize(req) in seen:
+                continue
+            seen.add(normalize(req))
+            items.append((ep, req))
+            got += 1
+            if got >= n:
+                break
+    return items
+
+
+def change_probes(changes: list) -> list:
+    """Gate questions on the changed facts: the organizer's newest value is the expected answer
+    (the night's own notes, not an answer key)."""
+    from .nrem import Probe
+    return [Probe(ep, f"What is the {new.split(':', 1)[0].strip()} now?", _value(new))
+            for ep, _, new in changes if ":" in new]
+
