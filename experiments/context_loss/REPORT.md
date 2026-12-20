@@ -407,3 +407,30 @@ l18, p13). McNemar exact p = 0.146. **Ahead a third time.**
 
 Run 13 = another fresh day, this recipe unchanged. The test that decides: McNemar exact on
 runs 12 + 13 pooled (both untouched by tuning), dreamer vs hermes, p < 0.05.
+
+## Run 13: a second fresh day, recipe unchanged (the deciding run)
+
+| Agent | Total | Latest | New situation | Preference | Target | General |
+|---|---|---|---|---|---|---|
+| hermes | 41/60 | 12/15 | 7/16 | 11/14 | 11/15 | 12/12 |
+| dreamer | 47/60 | 10/15 | 12/16 | 12/14 | 13/15 | 12/12 |
+
+Only dreamer passed 9 (n09, t09, l09, n13, n15, n16, n19, p14, t12), only hermes passed 3 (l07,
+l08, l11). McNemar exact p = 0.146 for this run alone.
+
+**The test set before run 13: runs 12 + 13 pooled, only dreamer 18, only hermes 6, McNemar
+exact p = 0.023. Passed (p < 0.05).** With run 11 (tuned on its day) added: 24 vs 7, p = 0.003.
+
+- Held-out recall 3/21 -> 6/21 (NREM skipped, REM round 0 KEPT, round 1 reverted,
+  distillation KEPT, retention 1.0).
+- Losses are stale values again: CSV cap 50,000 (now 100,000), standup 11:15 (now 11:45).
+  "Latest" is the one category where the dreamer is below hermes here (10 vs 12).
+- Across runs 10-13 the second dream round was reverted every time: the dreams run out of
+  new material on one day's facts.
+
+### Where this leaves the hypothesis
+
+On a cheap 8B agent, one night of sleep (fact log, quiz, dreams, distillation, all gated
+without an answer key) beats the same agent without sleep on three different days: +5, +6, +6.
+Biggest gains: new situations and target tasks. Open problem: old values still leak into the
+weights and cost "latest" answers.
