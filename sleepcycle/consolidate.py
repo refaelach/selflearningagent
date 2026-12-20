@@ -97,19 +97,14 @@ def changed_facts(replaced: list) -> list:
     return out
 
 
-def change_requests(writer, changes: list, n: int = 3, micro: int = 6) -> list:
-    """changes: [(episode_id, old, new)] -> [(episode_id, request)], at most n per change."""
-    if n <= 0 or not changes:
-        return []
-    k = max(1, n - 1)
-    prompts = [CHANGE_PROMPT.format(old=o, new=w, n=k + 1, k=k) for _, o, w in changes]
-    outs = generate_batched(writer, TEACHER_SYSTEM, prompts, micro, max_new_tokens=200)
+def _requests(eps: list, outs: list, n: int, skip=("before:", "now:")) -> list:
+    """One request per line of each answer, at most n per answer, de-duplicated."""
     items, seen = [], set()
-    for (ep, _, _), text in zip(changes, outs):
+    for ep, text in zip(eps, outs):
         got = 0
         for line in (text or "").splitlines():
             req = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", line).strip().strip('"')
-            if len(req) < 8 or req.lower().startswith(("before:", "now:")):
+            if len(req) < 8 or req.lower().startswith(skip):
                 continue
             if normalize(req) in seen:
                 continue
@@ -119,6 +114,63 @@ def change_requests(writer, changes: list, n: int = 3, micro: int = 6) -> list:
             if got >= n:
                 break
     return items
+
+
+def change_requests(writer, changes: list, n: int = 3, micro: int = 6) -> list:
+    """changes: [(episode_id, old, new)] -> [(episode_id, request)], at most n per change."""
+    if n <= 0 or not changes:
+        return []
+    k = max(1, n - 1)
+    prompts = [CHANGE_PROMPT.format(old=o, new=w, n=k + 1, k=k) for _, o, w in changes]
+    outs = generate_batched(writer, TEACHER_SYSTEM, prompts, micro, max_new_tokens=200)
+    return _requests([ep for ep, _, _ in changes], outs, n)
+
+
+# 15-day run, nights 9-11: the agent at bedtime missed 23 of 46, 29 of 50, then 36 of 58 old facts
+# without its notes. Each night the old facts came back only as plain "what is the X?" quiz lines
+# and the same kept examples (training loss ~0.005: the sentences were memorized). A missed fact
+# now also gets fresh tasks that need it, written each night.
+RECALL_PROMPT = """Your user told you this detail on an earlier day:
+{fact}
+
+Write {n} short requests your user might give you, one per line, without numbering. Each must be
+a task that can only be done right if you remember this detail. Do not state the detail in the
+request. Write only the requests."""
+
+# 15-day run, day-10 exam: preferences 1 of 5 with sleep vs 4 of 5 without. The slept agent wrote
+# prose where bullets were asked for and "PR comments" where Figma was the rule: training taught
+# facts as one-line answers, never the rule in use. A standing rule now gets tasks where it applies.
+PREFERENCE_PROMPT = """Your user set this standing rule for how they want work done:
+{fact}
+
+Write {n} short requests your user might give you, one per line, without numbering. Each must be
+a task where this rule applies. Do not mention the rule in the request. Write only the requests."""
+
+IS_RULE_PROMPT = """A fact from your user's work chat:
+{fact}
+
+Is this a standing rule or preference about HOW your user wants work done (a format, a style, a
+channel or tool to use, times to avoid, a habit to keep), rather than a plain fact (a name, a
+number, a date, a place, a status)? Answer YES or NO only."""
+
+
+def rules(judge, facts: list, micro: int = 6) -> list:
+    """facts: [(episode_id, "topic: value")] -> the ones the judge calls a standing rule."""
+    if not facts:
+        return []
+    outs = generate_batched(judge, TEACHER_SYSTEM, [IS_RULE_PROMPT.format(fact=f) for _, f in facts],
+                            micro, max_new_tokens=3)
+    return [x for x, v in zip(facts, outs) if (v or "").strip().upper().startswith("YES")]
+
+
+def practice_requests(writer, facts: list, template: str, n: int = 2, micro: int = 6) -> list:
+    """facts: [(episode_id, "topic: value")] -> [(episode_id, request)], at most n per fact, from
+    RECALL_PROMPT or PREFERENCE_PROMPT. The teacher answers them later with the notes open."""
+    if n <= 0 or not facts:
+        return []
+    prompts = [template.format(fact=f, n=n) for _, f in facts]
+    outs = generate_batched(writer, TEACHER_SYSTEM, prompts, micro, max_new_tokens=200)
+    return _requests([ep for ep, _ in facts], outs, n)
 
 
 def change_probes(changes: list) -> list:

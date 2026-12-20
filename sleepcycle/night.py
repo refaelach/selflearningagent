@@ -27,7 +27,8 @@ from dataclasses import asdict
 from . import benchmark, gate, longterm, nrem, rehearse, rem
 from .backends import log
 from .config import DEFAULT, ModelConfig
-from .consolidate import change_probes, change_requests, changed_facts, distill_examples
+from .consolidate import (PREFERENCE_PROMPT, RECALL_PROMPT, change_probes, change_requests,
+                          changed_facts, distill_examples, practice_requests, rules)
 from .day import Episode, load_day
 from .experts import ExpertPool
 from .factlog import factlog
@@ -55,12 +56,12 @@ def _read_jsonl(path):
 
 
 def _judge(trainer, adapter, hold_p, reference, best_recall, floor, judge, strict=True,
-           drift=None, drift_floor=0.0):
+           drift=None, drift_floor=0.0, ties=False):
     """(recall, retention, kept, drift agreement or None). The drift check runs only on a
     candidate that already passed recall and retention."""
     gen = trainer.generator_with(adapter)
     recall, retention = gate.recall_and_retention(gen, hold_p, reference, judge)
-    ok = (gate.accept(recall, best_recall, retention, floor) if strict
+    ok = (gate.accept(recall, best_recall, retention, floor, ties) if strict
           else recall >= best_recall and retention >= floor)
     agree = None
     if ok and drift:
@@ -137,7 +138,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # ORGANIZE: a memory organizer pass (organize.py overnight, or factlog.py line by line).
     # Each new fact replaces at most one earlier fact on the same thing; newest wins. No stale value reaches
     # the quiz, the dreams or the distillation.
-    replaced = []
+    replaced, sheet = [], []
     if s.organize:
         org = cfg.organizer
         judge, micro = base_gen, s.micro_batch
@@ -145,7 +146,6 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             from .backends import organizer_generator
             judge = organizer_generator(cfg, org)
             micro = org.micro_batch
-        sheet = []
         if org.method == "factlog":
             episodes, replaced = factlog(judge, episodes, micro, think=org.think_tokens,
                                          seed=longterm.MEMORY_ID if memory else None,
@@ -163,6 +163,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
         log("ORGANIZE: " + (", ".join(f"{v} {k}" for k, v in kinds.items()) or "nothing changed"))
     lt_report = None
+    picked, missed_old = None, []
     if memory is not None:            # LONG-TERM: update the store, replay what matters
         store = longterm.update(memory, sheet, day, today_text)
         longterm.save(os.path.join(out_dir, "longterm.json"), store)
@@ -173,6 +174,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         episodes = [e for e in episodes if e.id != longterm.MEMORY_ID]
         if picked:
             episodes = [longterm.episode(picked)] + episodes
+        missed_old = [(longterm.MEMORY_ID, f"{f.topic}: {f.value}")
+                      for f in picked if store.index(f) in miss]
         before = len(replay or [])
         stale = [o.split(": ", 1)[-1] for _, o, _ in changed_facts(replaced)]
         text_of = lambda e: f"{e.get('prompt', '')} {e.get('completion', '')}"  # noqa: E731
@@ -201,7 +204,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         dropped = len(probes) - sum(ok)
         probes = [p for p, k in zip(probes, ok) if k]
         log(f"DEEP SLEEP: {dropped} quiz answer(s) dropped as unsupported or out of date")
-    train_p, hold_p = nrem.split_probes(probes, s.probe_holdout_frac, s.seed)
+    train_p, hold_p = nrem.split_probes(probes, s.probe_holdout_frac, s.seed,
+                                        s.probe_holdout_min, s.probe_holdout_max_frac)
     seen = {normalize(e.get("prompt", "")) for e in (replay or [])}
     fresh = [p for p in hold_p if normalize(p.question) not in seen]
     if fresh and len(fresh) < len(hold_p):  # a question already trained on is no test of it
@@ -233,7 +237,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
     def judge_(adapter, best, strict=True):
         return _judge(trainer, adapter, hold_p, reference, best, s.retention_floor, base_gen,
-                      strict, drift, s.drift_floor)
+                      strict, drift, s.drift_floor, s.accept_ties)
 
     # Self-rehearsal: the base model's own general answers go into every task adapter's
     # training set (not the comprehension adapter, not kept.jsonl).
@@ -248,7 +252,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # NREM consolidation: the self-quiz pairs persist in the task adapter (gated like a round).
     quiz_ex = base_comp if s.nrem_consolidate else []
     best_adapter = init_adapter
-    if quiz_ex:
+    skip_nrem = bool(s.dream and s.nrem_candidate_max_replay
+                     and len(replay) >= s.nrem_candidate_max_replay)
+    if quiz_ex and skip_nrem:
+        report["nrem"] = {"examples": len(replay) + len(quiz_ex), "skipped": True, "kept": False}
+        log(f"NREM CONSOLIDATION: candidate skipped ({len(replay)} old examples); the quiz pairs "
+            "go into every dream round")
+    elif quiz_ex:
         if comp_adapter and not replay and not rehearsal:   # same examples as comprehension
             cand = comp_adapter
         else:
@@ -349,7 +359,36 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         if practice:
             log(f"UPWARD DISTILLATION: +{len(practice)} request(s) practising "
                 f"{len(changes)} changed fact(s)")
-        items += practice
+        recall_req = rule_req = []
+        if s.recall_practice and missed_old:
+            facts = missed_old[:s.recall_practice_facts]
+            recall_req = [(e, q) for e, q in practice_requests(
+                base_gen, facts, RECALL_PROMPT, s.recall_practice, s.micro_batch)
+                if normalize(q) not in held]
+            log(f"UPWARD DISTILLATION: +{len(recall_req)} task(s) on {len(facts)} old fact(s) "
+                "missed at bedtime")
+        rule_facts = []
+        if s.rule_practice and sheet:
+            keep = ({(normalize(f.topic), normalize(f.value)) for f in picked}
+                    if picked is not None else set())
+            cands, seen_f = [], set()
+            for x in sheet:
+                key = (normalize(x["topic"]), normalize(x["value"]))
+                if key in seen_f or (x["episode"] == longterm.MEMORY_ID and key not in keep):
+                    continue
+                seen_f.add(key)
+                cands.append((x["episode"], f"{x['topic']}: {x['value']}"))
+            cands = [c for c in cands if c[0] in notes]
+            rule_facts = rules(base_gen, cands, s.micro_batch)[:s.rule_practice_facts]
+            rule_req = [(e, q) for e, q in practice_requests(
+                base_gen, rule_facts, PREFERENCE_PROMPT, s.rule_practice, s.micro_batch)
+                if normalize(q) not in held]
+            log(f"UPWARD DISTILLATION: +{len(rule_req)} task(s) on {len(rule_facts)} standing "
+                "rule(s)/preference(s)")
+        report["practice"] = {"changed": len(practice), "missed_facts": len(missed_old),
+                              "recall": len(recall_req), "rules": [f for _, f in rule_facts],
+                              "rule_tasks": len(rule_req)}
+        items += practice + recall_req + rule_req
         # Teacher: the BASE model with the notes open, so the student keeps the agent's own
         # voice (run 9: the dreamed adapter as teacher passed on its one-line quiz voice).
         def teach(its):

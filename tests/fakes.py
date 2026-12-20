@@ -98,6 +98,12 @@ class FakeGenerator:
             if _same(ok_) != _same(nk):
                 return ov
             return f"{ov} and {nv}" if "second" in nv else nv
+        if "Is this a standing rule or preference" in p:
+            fact = p.split("work chat:\n")[1].split("\n")[0].lower()
+            return "YES" if re.search(r"format|style|never|always|before", fact) else "NO"
+        if "told you this detail on an earlier day" in p or "set this standing rule" in p:
+            topic = p.split(":\n")[1].split("\n")[0].split(":", 1)[0].strip()
+            return f"1. For the report, what is the {topic}?\n- Please use the {topic} today."
         if "changed today." in p and "Write" in p:
             topic, old = p.split("Before: ")[1].split("\n")[0].split(": ", 1)
             return (f"1. For the invoice, what is the {topic}?\n- Is the {topic} still {old}?\n"

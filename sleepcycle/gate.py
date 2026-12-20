@@ -74,5 +74,9 @@ def recall_and_retention(gen, probes: list, reference: list, judge) -> tuple:
     return recall, retention
 
 
-def accept(candidate_recall: float, best_recall: float, retention: float, floor: float) -> bool:
-    return candidate_recall > best_recall and retention >= floor
+def accept(candidate_recall: float, best_recall: float, retention: float, floor: float,
+           ties: bool = False) -> bool:
+    """Better held-out recall (or, with ties, equal and above 0) and retention above the floor."""
+    better = candidate_recall > best_recall or (ties and best_recall > 0
+                                                and candidate_recall >= best_recall)
+    return better and retention >= floor

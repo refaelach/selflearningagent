@@ -101,19 +101,31 @@ def comprehend(gen, episodes: list, cfg) -> list:
     return probes
 
 
-def split_probes(probes: list, holdout_frac: float, seed: int = 0) -> tuple:
-    """(train, holdout), split per episode so every episode is represented in the gate."""
+def split_probes(probes: list, holdout_frac: float, seed: int = 0, min_hold: int = 0,
+                 max_frac: float = 0.4) -> tuple:
+    """(train, holdout), split per episode so every episode is represented in the gate. With
+    min_hold, more are held out (one per episode in turn) until min_hold or max_frac of all."""
     rnd = random.Random(seed)
     by_ep = {}
     for p in probes:
         by_ep.setdefault(p.episode_id, []).append(p)
-    train, hold = [], []
+    rest, hold = {}, []
     for ep_id in sorted(by_ep):
         ps = list(by_ep[ep_id])
         rnd.shuffle(ps)
         k = int(round(len(ps) * holdout_frac)) if len(ps) > 1 else 0
         hold += ps[:k]
-        train += ps[k:]
+        rest[ep_id] = ps[k:]
+    cap = int(len(probes) * max_frac)
+    while len(hold) < min(min_hold, cap):
+        moved = False
+        for ep_id in sorted(rest):
+            if len(rest[ep_id]) > 1 and len(hold) < min(min_hold, cap):
+                hold.append(rest[ep_id].pop(0))
+                moved = True
+        if not moved:
+            break
+    train = [p for ep_id in sorted(rest) for p in rest[ep_id]]
     return train, hold
 
 

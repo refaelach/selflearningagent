@@ -52,10 +52,22 @@ class SleepConfig:
     comprehend_temperature: float = 0.4
     # The in-loop gate needs probes the model never trains on (this repo's rule: no oracle).
     probe_holdout_frac: float = 0.25
+    # 15-day run: 11-13 held-out questions a night, so one answer moved recall by 8 points. Hold
+    # out at least this many (taken from the training share), but never more than max_frac.
+    probe_holdout_min: int = 20
+    probe_holdout_max_frac: float = 0.4
+    # A candidate that TIES the best held-out recall is kept too (it has also learned tonight's
+    # training questions, which the bedtime model never saw), unless the best is 0. Retention and
+    # drift still have to pass. 15-day run, night 10: an 0.75 = 0.75 candidate was thrown away.
+    accept_ties: bool = True
     # After the gate keeps the consolidation, train the same recipe once more on every quiz
     # question, held-out ones included (the held-out share is for judging, not for forgetting).
     train_on_holdout: bool = True
     change_practice: int = 3          # requests per fact the organizer replaced (0 = off)
+    recall_practice: int = 2          # fresh task requests per old fact missed at bedtime (0 = off)
+    recall_practice_facts: int = 20   # at most this many missed facts practised a night
+    rule_practice: int = 2            # task requests per standing rule/preference (0 = off)
+    rule_practice_facts: int = 10     # at most this many rules practised a night
     change_probes: bool = True        # gate questions on the replaced facts
     fade_days: int = 5                # long-term memory: an old fact unused this many days stops replaying
     memory_cap: int = 60              # long-term memory: at most this many old facts replayed a night
@@ -70,6 +82,10 @@ class SleepConfig:
     # NREM consolidation (paper §3.1: NREM first, and it persists): the self-quiz pairs also
     # train a gated task-adapter candidate, and stay in every later round's training set.
     nrem_consolidate: bool = True
+    # Skip the NREM-only candidate once the replay is this large (0 = never skip); the quiz pairs
+    # still join every REM round and the distillation. 15-day run: with replay it was dropped on
+    # most nights and cost ~8-9 minutes each time.
+    nrem_candidate_max_replay: int = 40
     # False = the paper's "removing Dreaming" ablation: NREM consolidation (+ distillation) only.
     dream: bool = True
     organize: bool = True          # memory organizer: newest value wins before sleeping

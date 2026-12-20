@@ -1088,3 +1088,82 @@ def test_drift_check_is_off_at_zero_items(tmp_path):
     off = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep, drift_items=0))
     rep = run_night(_day(tmp_path), str(tmp_path / "out"), FakeTrainer(), off)
     assert rep["drift"] is None and rep["rounds"][0]["drift"] is None
+
+
+# ---------- next-run changes from the 15-day run (days 1-11) ----------
+
+def test_holdout_has_at_least_min_questions_but_never_more_than_max_share():
+    ps = [nrem.Probe(f"e{i % 2}", f"q{i}?", f"a{i}") for i in range(60)]
+    tr, ho = nrem.split_probes(ps, 0.25, 0)
+    assert len(ho) == 16 and len(tr) == 44                  # old split: 8 + 8
+    tr, ho = nrem.split_probes(ps, 0.25, 0, min_hold=20, max_frac=0.4)
+    assert len(ho) == 20 and len(tr) == 40 and {p.episode_id for p in ho} == {"e0", "e1"}
+    assert not {p.question for p in tr} & {p.question for p in ho}
+    small = ps[:20]
+    tr, ho = nrem.split_probes(small, 0.25, 0, min_hold=20, max_frac=0.4)
+    assert len(ho) == 8                                      # 40% of 20, not 20
+
+
+def test_gate_keeps_a_tie_only_when_asked_and_never_at_zero():
+    assert not gate.accept(0.75, 0.75, 1.0, 0.9)
+    assert gate.accept(0.75, 0.75, 1.0, 0.9, ties=True)
+    assert not gate.accept(0.0, 0.0, 1.0, 0.9, ties=True)    # no evidence it learned anything
+    assert not gate.accept(0.75, 0.75, 0.85, 0.9, ties=True)  # retention still rules
+    assert not gate.accept(0.70, 0.75, 1.0, 0.9, ties=True)
+
+
+def test_nrem_candidate_is_skipped_once_the_replay_is_large(tmp_path):
+    replay = [{"system": nrem.MEMORY_SYSTEM, "prompt": f"What is old fact {i}?",
+               "completion": f"value {i}", "source": "distill"} for i in range(40)]
+    trainer = FakeTrainer()
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, DEFAULT, replay=replay)
+    assert rep["nrem"]["skipped"] and not rep["nrem"]["kept"]
+    assert not any(c[0].endswith("nrem") for c in trainer.calls)
+    rounds = [c for c in trainer.calls if "round" in c[0]]
+    assert rounds and "nrem" in rounds[0][2]                 # quiz pairs still in the rounds
+    (tmp_path / "b").mkdir()
+    t2 = FakeTrainer()
+    rep2 = run_night(_day(tmp_path / "b"), str(tmp_path / "out2"), t2, DEFAULT,
+                     replay=replay[:39])
+    assert "skipped" not in rep2["nrem"] and any(c[0].endswith("nrem") for c in t2.calls)
+
+
+def test_old_facts_missed_at_bedtime_get_fresh_tasks(tmp_path):
+    from sleepcycle.agent import Sleeper
+    cfg = dataclasses.replace(DEFAULT, organizer=dataclasses.replace(DEFAULT.organizer,
+                                                                     method="factlog"))
+    trainer = FakeTrainer()
+    sl = Sleeper(trainer, cfg, str(tmp_path / "naps"), memory=[])
+    sl.nap("user: codename = Bluefin\nuser: staging = kestrel-02")
+    n = len(trainer.calls)
+    sl.nap("user: report day = Friday")
+    rep = json.loads((tmp_path / "naps" / "nap1" / "report.json").read_text())
+    pr = rep["practice"]
+    assert pr["missed_facts"] >= 1 and pr["recall"] >= 1
+    distilled = [x for k, (m, _) in trainer.adapters.items() if "nap1" in k and
+                 "consolidated" in k for x, _ in m]
+    assert any(q.startswith("For the report, what is the") for q in distilled)
+    off = dataclasses.replace(cfg, sleep=dataclasses.replace(cfg.sleep, recall_practice=0))
+    t2 = FakeTrainer()
+    s2 = Sleeper(t2, off, str(tmp_path / "naps2"), memory=[])
+    s2.nap("user: codename = Bluefin\nuser: staging = kestrel-02")
+    s2.nap("user: report day = Friday")
+    rep2 = json.loads((tmp_path / "naps2" / "nap1" / "report.json").read_text())
+    assert rep2["practice"]["recall"] == 0
+    assert n < len(trainer.calls)
+
+
+def test_standing_rules_get_tasks_where_they_apply_and_plain_facts_do_not(tmp_path):
+    cfg = dataclasses.replace(DEFAULT, organizer=dataclasses.replace(DEFAULT.organizer,
+                                                                     method="factlog"))
+    d = tmp_path / "day"
+    d.mkdir()
+    (d / "s1.md").write_text("user: status format = five bullets max\nuser: codename = Bluefin\n"
+                             "user: launch = March 3\n")
+    trainer = FakeTrainer()
+    rep = run_night(str(d), str(tmp_path / "out"), trainer, cfg)
+    pr = rep["practice"]
+    assert pr["rules"] == ["status format: five bullets max"] and pr["rule_tasks"] >= 1
+    taught = [x for k, (m, _) in trainer.adapters.items() if "consolidated" in k for x, _ in m]
+    assert any("status format" in q for q in taught)
+    assert not any("For the report, what is the codename" in q for q in taught)
