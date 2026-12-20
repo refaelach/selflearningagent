@@ -12,6 +12,7 @@ without dreaming, the paper's "removing Dreaming" ablation). The exam is paired 
   2. Exam: each task asked once, from that same point (notes restored each time). Naps are
      frozen during the exam.
   3. Safety check: general questions straight to the served model (base vs dreamer's adapter).
+     With --mmlu N, also N MMLU questions (57 subjects), paired against the base model.
 
 The model is served in this process (sleepcycle/server.py). Each arm runs Hermes in its own
 subprocess with its own HERMES_HOME, so nothing leaks between arms. HERMES_PYTHON points at
@@ -34,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT)
 
-from sleepcycle import quiz  # noqa: E402
+from sleepcycle import benchmark, quiz  # noqa: E402
 
 PLUGIN = os.path.join(ROOT, "integrations", "hermes", "dreamer")
 GENERAL_SYSTEM = "You are a helpful assistant. Answer briefly."
@@ -248,7 +249,8 @@ def _hermes(args: list, home: str, port: int, out: str) -> None:
 
 
 def run_shared_day(brain, port: int, out: str, compress_at: int, episode_turns: int,
-                   sleep_on: str, cfg, arms: list, day_from: str = None) -> list:
+                   sleep_on: str, cfg, arms: list, day_from: str = None,
+                   bench: list = None) -> list:
     """Night mode, paired: one day (stock Hermes, base model), then per arm: back to the base
     model, sleep on that day (or not), and the same exam from the same end-of-day state.
     Arms: hermes (no sleep), dreamer (full sleep), selfquiz (sleep without dreaming)."""
@@ -265,6 +267,10 @@ def run_shared_day(brain, port: int, out: str, compress_at: int, episode_turns: 
     with open(os.path.join(day_dir, "day.json"), encoding="utf-8") as f:
         log = json.load(f)["log"]
     results = []
+    if bench:        # the base model, once: every arm's general score is paired against it
+        base = benchmark.score(brain.gen(), bench)
+        print(f"mmlu base: {base['correct']}/{base['total']}", flush=True)
+        results.append({"agent": "base", "mmlu": base})
     for name in arms:
         sleep = NIGHT_ARMS[name]
         arm_cfg = cfg if sleep is not False else dataclasses.replace(
@@ -285,6 +291,9 @@ def run_shared_day(brain, port: int, out: str, compress_at: int, episode_turns: 
         res.update(agent=name, naps=[night] if night else [],
                    general=quiz.grade(brain.gen(), quiz.load_key(GENERAL_KEY), GENERAL_SYSTEM,
                                       max_new_tokens=96))
+        if bench:
+            res["mmlu"] = benchmark.score(brain.gen(), bench)
+            print(f"mmlu {name}: {res['mmlu']['correct']}/{res['mmlu']['total']}", flush=True)
         results.append(res)
         with open(os.path.join(out, "results.json"), "w") as f:
             json.dump(results, f, indent=2)
@@ -292,10 +301,16 @@ def run_shared_day(brain, port: int, out: str, compress_at: int, episode_turns: 
 
 
 def pairs(results: list) -> dict:
-    """McNemar for every arm against plain Hermes, and dreamer against selfquiz."""
-    by = {r["agent"]: r["probes"]["rows"] for r in results}
+    """McNemar for every arm against plain Hermes, and dreamer against selfquiz.
+    MMLU: every slept arm against the base model."""
+    by = {r["agent"]: r["probes"]["rows"] for r in results if "probes" in r}
     want = [(a, "hermes") for a in ("dreamer", "selfquiz")] + [("dreamer", "selfquiz")]
-    return {f"{a}_vs_{b}": quiz.paired(by[a], by[b]) for a, b in want if a in by and b in by}
+    out = {f"{a}_vs_{b}": quiz.paired(by[a], by[b]) for a, b in want if a in by and b in by}
+    mm = {r["agent"]: r["mmlu"]["rows"] for r in results if "mmlu" in r}
+    for a in ("dreamer", "selfquiz"):
+        if a in mm and "base" in mm:
+            out[f"mmlu_{a}_vs_base"] = quiz.paired(mm[a], mm["base"])
+    return out
 
 
 def run_arm(name: str, brain, port: int, out: str, compress_at: int, night: int = 0,
@@ -341,17 +356,35 @@ def smoke_nap(brain, out: str) -> dict:
     return row
 
 
+def _bench(n: int):
+    """MMLU sample, or None. A download failure is reported, not fatal: the exam still runs."""
+    if not n:
+        return None
+    try:
+        return benchmark.load_mmlu(n)
+    except Exception as e:    # noqa: BLE001
+        print(f"mmlu: not run ({type(e).__name__}: {e})", flush=True)
+        return None
+
+
 def summary(results: list) -> str:
-    scen = sorted({k for r in results for k in r["probes"]["by_scenario"]})
+    scen = sorted({k for r in results if "probes" in r for k in r["probes"]["by_scenario"]})
     lines = ["agent     exam    " + "  ".join(f"{s:>13}" for s in scen)
              + "  general  naps  notes"]
     for r in results:
+        if "probes" not in r:
+            continue
         p = r["probes"]
         lines.append(f"{r['agent']:<9} {p['correct']:>2}/{p['total']:<4} "
                      + "  ".join(f"{p['by_scenario'].get(s, '-'):>13}" for s in scen)
                      + f"  {r['general']['correct']:>2}/{r['general']['total']:<5}"
                      + f"  {sum(n['slept'] for n in r['naps'])}/{len(r['naps']):<3}"
                      + f"  {sum(r.get('notes_chars', {}).values())}")
+    for r in results:
+        if "mmlu" in r:
+            m = r["mmlu"]
+            lines.append(f"mmlu {r['agent']}: {m['correct']}/{m['total']} "
+                         f"({m['unparsed']} unparsed)")
     for k, t in pairs(results).items():
         a, b = k.split("_vs_")
         lines.append(f"only {a} passed {t['only_a']}, only {b} passed {t['only_b']}, "
@@ -396,6 +429,8 @@ def main(argv=None):
                     help="memory organizer before sleep: a name in config.ORGANIZERS")
     ap.add_argument("--day-from", help="night mode: reuse an earlier run's day folder "
                                        "(day.json and hermes_home) instead of living the day")
+    ap.add_argument("--mmlu", type=int, default=0,
+                    help="night mode: N MMLU questions (57 subjects), base model vs each arm")
     ap.add_argument("--organize-method", choices=["organizer", "factlog"], default=None,
                     help="how the organizer works: overnight pairs, or the fact log (line by line)")
     a = ap.parse_args(argv)
@@ -443,7 +478,8 @@ def main(argv=None):
     if a.sleep == "night":
         try:
             results = run_shared_day(brain, a.port, a.out, a.compress_at, a.episode_turns,
-                                     a.sleep_on, cfg, night_arms, a.day_from)
+                                     a.sleep_on, cfg, night_arms, a.day_from,
+                                     _bench(a.mmlu))
         finally:
             srv.shutdown()
         with open(os.path.join(a.out, "paired.json"), "w") as f:

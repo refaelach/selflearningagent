@@ -128,3 +128,33 @@ def test_mcnemar_and_paired():
     a = [{"id": "x", "correct": True}, {"id": "y", "correct": True}, {"id": "z", "correct": False}]
     b = [{"id": "x", "correct": True}, {"id": "y", "correct": False}, {"id": "z", "correct": True}]
     assert paired(a, b) == {"n": 3, "only_a": 1, "only_b": 1, "p_value": 1.0}
+
+
+def test_mmlu_sample_parse_score_and_pairing():
+    from sleepcycle import benchmark
+    rows = [{"subject": s, "question": f"{s} q{i}", "choices": ["w", "x", "y", "z"], "answer": i % 4}
+            for s in ("law", "math", "physics") for i in range(10)]
+    items = benchmark.sample(rows, 7, seed=1)
+    assert len(items) == 7 and len({q["id"] for q in items}) == 7
+    assert {q["subject"] for q in items} == {"law", "math", "physics"}     # spread over subjects
+    assert items == benchmark.sample(rows, 7, seed=1)                      # fixed by the seed
+    assert benchmark.prompt(items[0]).endswith("C. y\nD. z\nAnswer:")
+    for text, want in [("B", "B"), (" (C) because", "C"), ("The answer is D.", "D"),
+                       ("Answer: A", "A"), ("I am not sure", None), ("", None)]:
+        assert benchmark.parse_letter(text) == want, text
+
+    class Gen:
+        def __init__(self, right):
+            self.right = right
+
+        def generate_many(self, system, prompts, max_new_tokens=8):
+            assert system == benchmark.SYSTEM
+            return ["ABCD"[q["answer"]] if i < self.right else "no idea"
+                    for i, q in enumerate(items)]
+    base, slept = benchmark.score(Gen(7), items), benchmark.score(Gen(5), items)
+    assert (base["correct"], slept["correct"], slept["unparsed"]) == (7, 5, 2)
+    spec = importlib.util.spec_from_file_location("ctx_run_mmlu", os.path.join(EXP, "run.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    t = mod.pairs([{"agent": "base", "mmlu": base}, {"agent": "dreamer", "mmlu": slept}])
+    assert t == {"mmlu_dreamer_vs_base": {"n": 7, "only_a": 0, "only_b": 2, "p_value": 0.5}}
