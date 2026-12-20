@@ -256,7 +256,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     final_examples = replay + slept_ex + [d.example() for d in learned]
     # Upward distillation (orig consolidate_fn): the dreamed model with the notes open teaches
     # a fresh student without them; kept only if it holds recall and retention.
-    if s.consolidate and best_adapter != init_adapter:
+    # Also when no round was kept (distill_always): night 2 of the 15-day run ended at a REM
+    # round with retention 0.875 and never reached this step, so it learned nothing that day.
+    # The distilled adapter still has to pass the same gate.
+    if s.consolidate and (best_adapter != init_adapter or s.distill_always):
         items = ([(p.episode_id, p.question) for p in train_p]
                  + [(d.episode_id, d.request) for d in learned])
         practice = [(e, q) for e, q in change_requests(base_gen, changes, s.change_practice,

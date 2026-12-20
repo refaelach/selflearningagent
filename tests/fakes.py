@@ -147,10 +147,11 @@ class FakeGenerator:
 class FakeTrainer:
     """train_lora 'learns' every prompt->completion pair; adapters are kept in memory."""
 
-    def __init__(self, damage_from_round=None):
+    def __init__(self, damage_from_round=None, spare=None):
         self.adapters = {}
         self.calls = []
         self.damage_from_round = damage_from_round
+        self.spare = spare            # adapters whose out_dir contains this are never damaged
 
     def train_lora(self, examples, out_dir):
         """A fresh adapter that knows exactly `examples` (like the real one: no continuation)."""
@@ -160,6 +161,8 @@ class FakeTrainer:
         memory = [(e["prompt"], e["completion"]) for e in examples]
         rnd = len(self.calls) - 1
         damaged = self.damage_from_round is not None and rnd >= self.damage_from_round
+        if self.spare and self.spare in out_dir:
+            damaged = False
         self.adapters[out_dir] = (memory, damaged)
         return out_dir
 

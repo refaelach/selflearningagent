@@ -92,6 +92,7 @@ class SleepConfig:
 
     # Upward distillation after the rounds (orig consolidate_fn / ImitationDistiller).
     consolidate: bool = True
+    distill_always: bool = True    # distil even when no NREM/REM round was kept (gated)
 
     # Generation lengths for this use case (a dream is one request; a self-edit is one reply).
     max_new_tokens: int = 1024        # comprehension (orig max_new_tokens)

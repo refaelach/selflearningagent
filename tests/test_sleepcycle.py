@@ -360,6 +360,22 @@ def test_retention_veto_reverts_the_night(tmp_path):
     assert len(rep["rounds"]) == 1
 
 
+def test_distillation_runs_when_every_round_is_reverted(tmp_path):
+    # 15-day run, night 2: the REM round failed retention, so the night never distilled.
+    import dataclasses
+    trainer = FakeTrainer(damage_from_round=0, spare="consolidated")
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, DEFAULT)
+    assert not any(r["kept"] for r in rep["rounds"]) and not rep["nrem"]["kept"]
+    assert rep["consolidation"]["kept"] and rep["slept"]
+    assert "consolidated" in rep["adapter"] or rep["adapter"].endswith("adapter")
+    off = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep,
+                                                                 distill_always=False))
+    (tmp_path / "b").mkdir()
+    rep2 = run_night(_day(tmp_path / "b"), str(tmp_path / "out2"),
+                     FakeTrainer(damage_from_round=0, spare="consolidated"), off)
+    assert "consolidation" not in rep2 and not rep2["slept"]
+
+
 def test_second_night_trains_fresh_on_replay_plus_new(tmp_path):
     trainer = FakeTrainer()
     r1 = run_night(_day(tmp_path), str(tmp_path / "n1"), trainer, DEFAULT)
