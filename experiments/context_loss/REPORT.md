@@ -434,3 +434,22 @@ On a cheap 8B agent, one night of sleep (fact log, quiz, dreams, distillation, a
 without an answer key) beats the same agent without sleep on three different days: +5, +6, +6.
 Biggest gains: new situations and target tasks. Open problem: old values still leak into the
 weights and cost "latest" answers.
+
+## Run 14: run 13's day, night with practice on changed facts (dreamer only)
+
+Same saved day as run 13. Hermes is deterministic on a fixed day, so its 41/60 from run 13 is
+reused. New in the night: 3 practice requests per changed fact, plus gate questions on changed
+facts (fix24). **Not clean evidence:** this fix was designed from run 13's losses on this same day.
+
+| Agent | Total | Latest | New situation | Preference | Target | General |
+|---|---|---|---|---|---|---|
+| hermes (run 13) | 41/60 | 12/15 | 7/16 | 11/14 | 11/15 | 12/12 |
+| dreamer, run 13 | 47/60 | 10/15 | 12/16 | 12/14 | 13/15 | 12/12 |
+| dreamer, run 14 | 50/60 | 13/15 | 13/16 | 12/14 | 12/15 | 12/12 |
+
+- Targets set before the run: latest >= 12/15 (got 13), l07/l08/l11 fixed (all three), total >= 47 (got 50). All met.
+- Against hermes: only dreamer 9, only hermes 0, McNemar exact p = 0.004 (same-day tuning, so not a clean test).
+- Against run 13's dreamer: fixed l07, l08, l11, n14; broke t09.
+- Night: 10 changed facts found; +10 gate questions; recall 4/31 -> 11/31 held out (NREM kept,
+  REM round 0 reverted at retention 0.83, distillation kept at retention 0.96).
+- The fresh test of this fix is day 1 of the 15-day run.
