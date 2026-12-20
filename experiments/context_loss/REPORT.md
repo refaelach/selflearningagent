@@ -380,3 +380,30 @@ p = 0.125. **Ahead again, still not significant: only 7 tasks differ.**
 - Passed by both dreamers and not by hermes: n06, t07, t12.
 - Held-out recall: 5/24 before, NREM 7/24 (KEPT), REM round 0 9/24 (KEPT), round 1 7/24
   (reverted), distillation 9/24 (KEPT, retention 0.92).
+
+## Run 12: a fresh day, run 11's recipe (hermes vs dreamer)
+
+New day lived from the same user script, fix23 night unchanged, both arms.
+
+| Agent | Total | Latest | New situation | Preference | Target | General |
+|---|---|---|---|---|---|---|
+| hermes | 40/60 | 11/15 | 8/16 | 11/14 | 10/15 | 12/12 |
+| dreamer | 46/60 | 11/15 | 11/16 | 11/14 | 13/15 | 12/12 |
+
+Only dreamer passed 9 (t07, l09, n13, n14, l16, n19, p14, t12, t14), only hermes passed 3 (l13,
+l18, p13). McNemar exact p = 0.146. **Ahead a third time.**
+
+- Hermes scored 40 on this day vs 35 on run 9's day: the day alone moves the score by 5.
+  That is why every comparison is paired on the same day.
+- Held-out recall 4/23 -> 8/23 (NREM skipped, REM round 0 KEPT, round 1 reverted,
+  distillation KEPT, retention 0.96).
+- Two of the three losses are stale values in the weights: weekly report "Thursday" (now
+  Friday) and late fee "1.5%" (now 1%). The adapter still carries some old facts.
+- Pooled with run 11 (same recipe, a different day): only dreamer 15, only hermes 4,
+  McNemar exact p = 0.019. Caveat: run 11's fix was chosen after reading run 10's losses on
+  that day.
+
+### Decided before run 13
+
+Run 13 = another fresh day, this recipe unchanged. The test that decides: McNemar exact on
+runs 12 + 13 pooled (both untouched by tuning), dreamer vs hermes, p < 0.05.
