@@ -1115,15 +1115,18 @@ def test_gate_keeps_a_tie_only_when_asked_and_never_at_zero():
 def test_nrem_candidate_is_skipped_once_the_replay_is_large(tmp_path):
     replay = [{"system": nrem.MEMORY_SYSTEM, "prompt": f"What is old fact {i}?",
                "completion": f"value {i}", "source": "distill"} for i in range(40)]
+    assert DEFAULT.sleep.nrem_candidate_max_replay == 0          # off by default (nights 12-14)
+    cfg = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep,
+                                                                 nrem_candidate_max_replay=40))
     trainer = FakeTrainer()
-    rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, DEFAULT, replay=replay)
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, cfg, replay=replay)
     assert rep["nrem"]["skipped"] and not rep["nrem"]["kept"]
     assert not any(c[0].endswith("nrem") for c in trainer.calls)
     rounds = [c for c in trainer.calls if "round" in c[0]]
     assert rounds and "nrem" in rounds[0][2]                 # quiz pairs still in the rounds
     (tmp_path / "b").mkdir()
     t2 = FakeTrainer()
-    rep2 = run_night(_day(tmp_path / "b"), str(tmp_path / "out2"), t2, DEFAULT,
+    rep2 = run_night(_day(tmp_path / "b"), str(tmp_path / "out2"), t2, cfg,
                      replay=replay[:39])
     assert "skipped" not in rep2["nrem"] and any(c[0].endswith("nrem") for c in t2.calls)
 

@@ -83,9 +83,10 @@ class SleepConfig:
     # train a gated task-adapter candidate, and stay in every later round's training set.
     nrem_consolidate: bool = True
     # Skip the NREM-only candidate once the replay is this large (0 = never skip); the quiz pairs
-    # still join every REM round and the distillation. 15-day run: with replay it was dropped on
-    # most nights and cost ~8-9 minutes each time.
-    nrem_candidate_max_replay: int = 40
+    # still join every REM round and the distillation. Off: in the 15-day run it was dropped on
+    # nights 1-2, 4 and 10-11, but kept on nights 3 and 12-14 (night 14: 0.625 -> 0.94), the
+    # largest single gains of those nights. ~8-9 minutes a night is worth that.
+    nrem_candidate_max_replay: int = 0
     # False = the paper's "removing Dreaming" ablation: NREM consolidation (+ distillation) only.
     dream: bool = True
     organize: bool = True          # memory organizer: newest value wins before sleeping
