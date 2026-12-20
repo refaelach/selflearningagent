@@ -31,7 +31,7 @@ from .consolidate import change_probes, change_requests, changed_facts, distill_
 from .day import Episode, load_day
 from .experts import ExpertPool
 from .factlog import factlog
-from .organize import organize
+from .organize import grounded as from_line, organize
 from .reward import normalize
 
 
@@ -67,7 +67,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
               memory: list = None, day: int = 0) -> dict:
     """memory: long-term facts from earlier nights (longterm.Fact), or None for a single night.
     With it, the store is updated in out_dir/longterm.json, the old facts worth keeping are
-    replayed as one more episode, and `replay` (old kept examples) is not used."""
+    replayed as one more episode, and `replay` (old kept examples) keeps only the examples of
+    the facts replayed tonight."""
     s = cfg.sleep
     os.makedirs(out_dir, exist_ok=True)
     episodes = load_day(day_dir)
@@ -81,7 +82,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     if memory is not None:
         if not (s.organize and cfg.organizer.method == "factlog"):
             raise ValueError("long-term memory needs the fact log organizer")
-        replay = []                       # old facts come back through the memory episode
+        # Old facts come back through the memory episode, and the old kept examples of the facts
+        # still replayed come back too (below, once tonight's pick is known). Without them every
+        # fresh adapter knew less than the agent at bedtime and the gate never passed again
+        # (15-day run, night 2: bedtime recall 0.6, every candidate 0).
         if memory:
             episodes = [longterm.episode(memory)] + episodes
 
@@ -124,12 +128,20 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         episodes = [e for e in episodes if e.id != longterm.MEMORY_ID]
         if picked:
             episodes = [longterm.episode(picked)] + episodes
+        before = len(replay or [])
+        stale = [o.split(": ", 1)[-1] for _, o, _ in changed_facts(replaced)]
+        text_of = lambda e: f"{e.get('prompt', '')} {e.get('completion', '')}"  # noqa: E731
+        replay = [e for e in (replay or [])
+                  if any(from_line(f.value, text_of(e)) for f in picked)
+                  and not any(from_line(v, text_of(e)) for v in stale)]   # changed today
         lt_report = {"facts": len(store), "new_today": len(store) - len(old),
+                     "replay_examples": [before, len(replay)],
                      "used_today": sum(f.used == day for f in old), "missed": len(miss),
                      "replayed": len(picked), "faded": len(faded)}
         log(f"LONG-TERM: {lt_report['facts']} facts ({lt_report['new_today']} new today); "
             f"old: {lt_report['used_today']} used today, {lt_report['missed']} missed without "
-            f"notes, {lt_report['replayed']} replayed, {lt_report['faded']} faded")
+            f"notes, {lt_report['replayed']} replayed, {lt_report['faded']} faded; "
+            f"old examples kept {before} -> {len(replay)}")
     notes = rem.with_later(episodes)       # each episode sees what changed later that day
 
     # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.
@@ -141,6 +153,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         probes = [p for p, k in zip(probes, ok) if k]
         log(f"DEEP SLEEP: {dropped} quiz answer(s) dropped as unsupported or out of date")
     train_p, hold_p = nrem.split_probes(probes, s.probe_holdout_frac, s.seed)
+    seen = {normalize(e.get("prompt", "")) for e in (replay or [])}
+    fresh = [p for p in hold_p if normalize(p.question) not in seen]
+    if fresh and len(fresh) < len(hold_p):  # a question already trained on is no test of it
+        train_p += [p for p in hold_p if normalize(p.question) in seen]
+        hold_p = fresh
     changes = changed_facts(replaced)
     if s.change_probes and changes:   # the gate also asks for each replaced fact's newest value
         cp = [p for p in change_probes(changes)

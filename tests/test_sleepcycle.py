@@ -943,6 +943,29 @@ def test_factlog_seed_updates_a_fact_from_an_earlier_day():
     assert new[0].text == "note: owner: Ido"
 
 
+def test_long_term_nights_replay_old_examples_of_remembered_facts_only(tmp_path):
+    # 15-day run, night 2: without yesterday's examples no fresh adapter matched the agent at
+    # bedtime, so nothing was learned after night 1.
+    import dataclasses
+    from sleepcycle.agent import Sleeper
+    cfg = dataclasses.replace(DEFAULT, organizer=dataclasses.replace(DEFAULT.organizer,
+                                                                     method="factlog"))
+    trainer = FakeTrainer()
+    sl = Sleeper(trainer, cfg, str(tmp_path / "naps"), memory=[])
+    sl.nap("user: codename = Bluefin\nuser: late fee = 1.5%\nuser: staging = kestrel-02")
+    old = list(sl.replay)
+    assert old and any("Bluefin" in e["completion"] for e in old)
+    n = len(trainer.calls)
+    sl.nap("user: update late fee = 1%\nuser: report day = Friday")
+    rep = json.loads((tmp_path / "naps" / "nap1" / "report.json").read_text())
+    kept_before, kept_after = rep["longterm"]["replay_examples"]
+    assert kept_before == len(old) and 0 < kept_after <= kept_before
+    night2 = [c for c in trainer.calls[n:] if "round" in c[0] or "consolidated" in c[0]]
+    trained = [x for k, (m, _) in trainer.adapters.items() if "nap1" in k for p in m for x in p]
+    assert night2 and any("Bluefin" in x for x in trained)          # yesterday's examples
+    assert not any("1.5%" in x for x in trained)                    # never the changed value
+
+
 def test_three_nights_keep_the_newest_value_and_replay_old_facts(tmp_path):
     import dataclasses
     from sleepcycle.agent import Sleeper

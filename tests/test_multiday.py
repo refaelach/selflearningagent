@@ -109,6 +109,7 @@ def test_runner_plays_both_agents_sleeps_the_dreamer_and_resumes(tmp_path, monke
         run.main(["--out", str(out), "--days", "5", "--mmlu", "4"])
     st = json.load(open(out / "state.json"))
     assert st["done"] == 3 and len(st["nights"]) == 3 and "base" in st["mmlu"]
+    assert open(st["dreamer"]["replay"]).read().strip()     # kept examples survive the box
     crash["after"] = None
     run.main(["--out", str(out), "--days", "5", "--mmlu", "4"])
     st = json.load(open(out / "state.json"))

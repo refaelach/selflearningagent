@@ -165,6 +165,9 @@ def main(argv=None):
         sl = sleepers["dreamer"]
         sl.adapter, sl.day = dz["adapter"], dz["day"]
         sl.memory = longterm.load(dz["memory"])
+        rp = dz.get("replay")
+        if rp and os.path.exists(rp):          # yesterday's kept examples (night.py replay)
+            sl.replay = [json.loads(l) for l in open(rp, encoding="utf-8") if l.strip()]
         sl.naps = [None] * dz["naps"]         # new nights get new folders
         print(f"resume after day {state['done']}: adapter {sl.adapter}, "
               f"{len(sl.memory)} facts", flush=True)
@@ -217,8 +220,11 @@ def main(argv=None):
                     sl = sleepers["dreamer"]
                     mem_path = os.path.join(out, "longterm_latest.json")
                     longterm.save(mem_path, sl.memory or [])
+                    rp = os.path.join(out, "replay_latest.jsonl")
+                    with open(rp, "w", encoding="utf-8") as fh:
+                        fh.writelines(json.dumps(e) + "\n" for e in sl.replay)
                     state["dreamer"] = {"adapter": sl.adapter, "day": sl.day,
-                                        "memory": mem_path, "naps": len(sl.naps)}
+                                        "memory": mem_path, "replay": rp, "naps": len(sl.naps)}
                 save_state(out, state)
             if day in world.CHECKPOINTS:
                 for arm in ARMS:
