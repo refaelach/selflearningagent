@@ -24,7 +24,7 @@ import random
 import shutil
 from dataclasses import asdict
 
-from . import gate, longterm, nrem, rem
+from . import benchmark, gate, longterm, nrem, rehearse, rem
 from .backends import log
 from .config import DEFAULT, ModelConfig
 from .consolidate import change_probes, change_requests, changed_facts, distill_examples
@@ -54,12 +54,57 @@ def _read_jsonl(path):
         return [json.loads(l) for l in f if l.strip()]
 
 
-def _judge(trainer, adapter, hold_p, reference, best_recall, floor, judge, strict=True):
+def _judge(trainer, adapter, hold_p, reference, best_recall, floor, judge, strict=True,
+           drift=None, drift_floor=0.0):
+    """(recall, retention, kept, drift agreement or None). The drift check runs only on a
+    candidate that already passed recall and retention."""
     gen = trainer.generator_with(adapter)
     recall, retention = gate.recall_and_retention(gen, hold_p, reference, judge)
     ok = (gate.accept(recall, best_recall, retention, floor) if strict
           else recall >= best_recall and retention >= floor)
-    return recall, retention, ok
+    agree = None
+    if ok and drift:
+        items, base_rows = drift
+        agree = benchmark.agreement(benchmark.score(gen, items)["rows"], base_rows)
+        ok = agree >= drift_floor
+    return recall, retention, ok, agree
+
+
+_DRIFT = {}
+
+
+def drift_check(trainer, cfg):
+    """(validation items, the base model's rows) for the drift check, scored once per process;
+    None when cfg.sleep.drift_items is 0."""
+    s = cfg.sleep
+    if not s.drift_items:
+        return None
+    key = (cfg.model_id, s.drift_items, s.seed)
+    if key not in _DRIFT:
+        items = benchmark.load_mmlu(s.drift_items, s.seed, split="validation")
+        base = benchmark.score(trainer.generator_with(None), items)
+        _DRIFT[key] = (items, base["rows"])
+        log(f"DRIFT CHECK: {len(items)} validation questions; base model "
+            f"{base['correct']}/{base['total']} (report only, never used by the gate)")
+    return _DRIFT[key]
+
+
+def cap_replay(replay: list, facts: list, cap: int, text_of) -> list:
+    """At most `cap` old examples, spread over `facts` (priority order): one example of each
+    fact in turn, newest first, until the cap. Original order kept."""
+    buckets = [[] for _ in facts]
+    for i, e in enumerate(replay):
+        t = text_of(e)
+        for k, f in enumerate(facts):
+            if from_line(f.value, t):
+                buckets[k].append(i)
+                break
+    chosen = set()
+    while len(chosen) < cap and any(buckets):
+        for b in buckets:
+            if b and len(chosen) < cap:
+                chosen.add(b.pop())
+    return [e for i, e in enumerate(replay) if i in chosen]
 
 
 def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
@@ -134,14 +179,18 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         replay = [e for e in (replay or [])
                   if any(from_line(f.value, text_of(e)) for f in picked)
                   and not any(from_line(v, text_of(e)) for v in stale)]   # changed today
+        matched = len(replay)
+        if s.replay_cap and matched > s.replay_cap:
+            replay = cap_replay(replay, picked, s.replay_cap, text_of)
         lt_report = {"facts": len(store), "new_today": len(store) - len(old),
-                     "replay_examples": [before, len(replay)],
+                     "replay_examples": [before, len(replay)], "replay_matched": matched,
                      "used_today": sum(f.used == day for f in old), "missed": len(miss),
                      "replayed": len(picked), "faded": len(faded)}
         log(f"LONG-TERM: {lt_report['facts']} facts ({lt_report['new_today']} new today); "
             f"old: {lt_report['used_today']} used today, {lt_report['missed']} missed without "
             f"notes, {lt_report['replayed']} replayed, {lt_report['faded']} faded; "
-            f"old examples kept {before} -> {len(replay)}")
+            f"old examples kept {before} -> {len(replay)}"
+            + (f" (capped from {matched})" if matched > len(replay) else ""))
     notes = rem.with_later(episodes)       # each episode sees what changed later that day
 
     # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.
@@ -179,26 +228,41 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
               "comprehension_adapter": comp_adapter, "rounds": [], "config": asdict(cfg),
               "longterm": lt_report}
     log(f"gate before sleep: recall {best_recall:.3f}")
+    drift = drift_check(trainer, cfg)
+    report["drift"] = {"items": len(drift[0]), "floor": s.drift_floor} if drift else None
+
+    def judge_(adapter, best, strict=True):
+        return _judge(trainer, adapter, hold_p, reference, best, s.retention_floor, base_gen,
+                      strict, drift, s.drift_floor)
+
+    # Self-rehearsal: the base model's own general answers go into every task adapter's
+    # training set (not the comprehension adapter, not kept.jsonl).
+    rehearsal = rehearse.examples(base_gen, s.rehearse) if s.rehearse else []
+    if rehearsal:
+        log(f"REHEARSAL: {len(rehearsal)} general answers by the base model in every task set")
+
+    def train(examples, name):
+        return trainer.train_lora(examples + rehearsal, os.path.join(out_dir, name))
 
     replay = list(replay or [])
     # NREM consolidation: the self-quiz pairs persist in the task adapter (gated like a round).
     quiz_ex = base_comp if s.nrem_consolidate else []
     best_adapter = init_adapter
     if quiz_ex:
-        if comp_adapter and not replay:      # same examples as the comprehension adapter
+        if comp_adapter and not replay and not rehearsal:   # same examples as comprehension
             cand = comp_adapter
         else:
-            cand = trainer.train_lora(replay + quiz_ex, os.path.join(out_dir, "nrem"))
+            cand = train(replay + quiz_ex, "nrem")
         row = {"examples": len(replay) + len(quiz_ex), "recall": None, "retention": None,
-               "kept": False}
+               "drift": None, "kept": False}
         if cand is not None:
-            row["recall"], row["retention"], row["kept"] = _judge(
-                trainer, cand, hold_p, reference, best_recall, s.retention_floor, base_gen)
+            row["recall"], row["retention"], row["kept"], row["drift"] = judge_(cand, best_recall)
         if row["kept"]:
             best_recall, best_adapter = row["recall"], cand
         report["nrem"] = row
         log(f"NREM CONSOLIDATION: {row['examples']} examples; recall {row['recall']}, "
-            f"retention {row['retention']} -> " + ("KEEP" if row["kept"] else "skip"))
+            f"retention {row['retention']}, drift {row['drift']} -> "
+            + ("KEEP" if row["kept"] else "skip"))
 
     known = {normalize(e.get("prompt", "")) for e in replay} | held
     pool = expert_pool if expert_pool is not None else ExpertPool(p_random=s.expert_p_random)
@@ -246,19 +310,19 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
         row = {"round": rnd, "cycle": cycle, "dreams": len(dreams), "real": len(real),
                "novel": len(novel), "selected": len(chosen), "examples": 0,
-               "recall": None, "retention": None, "kept": False}
+               "recall": None, "retention": None, "drift": None, "kept": False}
         cand = None
         if chosen:
             examples = replay + quiz_ex + [d.example() for d in learned + chosen]
             row["examples"] = len(examples)
-            cand = trainer.train_lora(examples, os.path.join(out_dir, f"round{rnd}"))
+            cand = train(examples, f"round{rnd}")
         if cand is not None:
-            row["recall"], row["retention"], row["kept"] = _judge(
-                trainer, cand, hold_p, reference, best_recall, s.retention_floor, base_gen)
+            row["recall"], row["retention"], row["kept"], row["drift"] = judge_(cand, best_recall)
         report["rounds"].append(row)
         log(f"REM round {rnd}: {len(dreams)} dreams, {len(real)} real, {len(novel)} novel, "
             f"{len(chosen)} selected; recall {row['recall']} (best {best_recall:.3f}), "
-            f"retention {row['retention']} -> " + ("KEEP" if row["kept"] else "REVERT, plateau"))
+            f"retention {row['retention']}, drift {row['drift']} -> "
+            + ("KEEP" if row["kept"] else "REVERT, plateau"))
         cycle_landed += novel
         if row["kept"]:
             best_recall, best_adapter = row["recall"], cand
@@ -300,30 +364,38 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             return out
         distilled = teach(items)
         cons_examples = replay + distilled
-        cons = trainer.train_lora(cons_examples, os.path.join(out_dir, "consolidated"))
-        entry = {"examples": len(cons_examples), "recall": None, "retention": None, "kept": False}
+        cons = train(cons_examples, "consolidated")
+        entry = {"examples": len(cons_examples), "recall": None, "retention": None,
+                 "drift": None, "kept": False}
         if cons is not None:
-            entry["recall"], entry["retention"], entry["kept"] = _judge(
-                trainer, cons, hold_p, reference, best_recall, s.retention_floor, base_gen,
-                strict=False)
+            entry["recall"], entry["retention"], entry["kept"], entry["drift"] = judge_(
+                cons, best_recall, strict=False)
         if entry["kept"]:
             best_recall, best_adapter, final_examples = entry["recall"], cons, cons_examples
             pool.add(cons)                                 # a learned expert for later dreams
         report["consolidation"] = entry
         log(f"UPWARD DISTILLATION: {len(distilled)} distilled; recall {entry['recall']}, "
-            f"retention {entry['retention']} -> " + ("KEEP" if entry["kept"] else "skip"))
+            f"retention {entry['retention']}, drift {entry['drift']} -> "
+            + ("KEEP" if entry["kept"] else "skip"))
         # The gate has judged this recipe on the held-out quiz. Now learn those facts too:
         # the same recipe on every quiz question (run 9 never trained a quarter of the day's
         # facts, among them the late fee, the billing owner and the release sign-off).
         if entry["kept"] and s.train_on_holdout and hold_p:
             extra = teach([(p.episode_id, p.question) for p in hold_p])
             full = cons_examples + extra
-            fin = trainer.train_lora(full, os.path.join(out_dir, "consolidated_all"))
+            fin = train(full, "consolidated_all")
             if fin is not None:
-                best_adapter, final_examples = fin, full
-                report["consolidation"]["all_examples"] = len(full)
+                # Recall is not judged (it has now trained on the held-out quiz); retention and
+                # drift are: this adapter is the one the agent wakes up with.
+                _, ret, ok, agree = judge_(fin, 0.0, strict=False)
+                report["consolidation"]["all"] = {"examples": len(full), "retention": ret,
+                                                  "drift": agree, "kept": ok}
+                if ok:
+                    best_adapter, final_examples = fin, full
+                    report["consolidation"]["all_examples"] = len(full)
                 log(f"UPWARD DISTILLATION: retrained on all {len(full)} examples "
-                    f"(+{len(extra)} held-out questions; not gated, the recipe was)")
+                    f"(+{len(extra)} held-out questions); retention {ret}, drift {agree} -> "
+                    + ("KEEP" if ok else "skip, keeping the gated one"))
 
     report["recall_after"] = best_recall
     report["slept"] = best_adapter != init_adapter

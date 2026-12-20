@@ -34,9 +34,17 @@ def sample(rows: list, n: int, seed: int = 0) -> list:
     return out
 
 
-def load_mmlu(n: int, seed: int = 0) -> list:
+def load_mmlu(n: int, seed: int = 0, split: str = "test") -> list:
+    """split="test" is the report card; "validation" feeds the in-loop drift check."""
     from datasets import load_dataset
-    return sample(list(load_dataset("cais/mmlu", "all", split="test")), n, seed)
+    return sample(list(load_dataset("cais/mmlu", "all", split=split)), n, seed)
+
+
+def agreement(rows: list, base_rows: list) -> float:
+    """Share of questions where both picked the same letter (no answer key used)."""
+    base = {r["id"]: r["pick"] for r in base_rows}
+    same = [r["pick"] == base[r["id"]] for r in rows if r["id"] in base]
+    return sum(same) / len(same) if same else 1.0
 
 
 def prompt(item: dict) -> str:

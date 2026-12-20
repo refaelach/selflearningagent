@@ -450,9 +450,12 @@ def encode_full(tok, ex: dict, max_len: int) -> dict:
 
 
 def train_steps(t, n_examples: int) -> int:
-    """Fixed t.train_steps (orig default), or a size-adaptive count when t.train_epochs > 0."""
+    """Fixed t.train_steps (orig default), or a size-adaptive count when t.train_epochs > 0,
+    at most t.max_train_steps when that is set."""
     if t.train_epochs and n_examples > 0:
-        return resolve_max_steps(n_examples, t.train_epochs, t.effective_batch_size)
+        n = resolve_max_steps(n_examples, t.train_epochs, t.effective_batch_size)
+        cap = getattr(t, "max_train_steps", 0)
+        return min(n, cap) if cap else n
     return t.train_steps
 
 

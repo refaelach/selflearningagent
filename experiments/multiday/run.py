@@ -190,6 +190,8 @@ def main(argv=None):
             state["mmlu"]["base"] = [m["correct"], m["total"]]
             print(f"mmlu base: {m['correct']}/{m['total']}", flush=True)
             save_state(out, state)
+        from sleepcycle import night
+        night.drift_check(trainer, cfg)    # load now: a missing split must stop the run here
         for day in range(state["done"] + 1, a.days + 1):
             for arm in ARMS:
                 if state.setdefault("lived", {}).get(arm, 0) >= day:

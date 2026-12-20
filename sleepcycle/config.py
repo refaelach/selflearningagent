@@ -28,6 +28,9 @@ class TrainConfig:
     # Size-adaptive (orig option): a fixed 100 steps x 32 on 10 examples is 320 epochs. 20 epochs
     # = the sweep's 100 steps on its 137 examples.
     train_epochs: float = 20.0
+    # Cap on the size-adaptive count (0 = none). 15-day run: replay grew to 267 examples and 180
+    # steps a night while MMLU slid to 350 vs 369 (night 9, p = 0.014). 80 = night 4's length.
+    max_train_steps: int = 80
     effective_batch_size: int = 32
     train_micro_batch: int = 4
     grad_checkpoint: bool = True
@@ -56,6 +59,10 @@ class SleepConfig:
     change_probes: bool = True        # gate questions on the replaced facts
     fade_days: int = 5                # long-term memory: an old fact unused this many days stops replaying
     memory_cap: int = 60              # long-term memory: at most this many old facts replayed a night
+    replay_cap: int = 80              # at most this many old kept examples a night (0 = no cap),
+                                      # spread over the replayed facts in priority order
+    rehearse: int = 40                # self-rehearsal: base answers to N general requests in
+                                      # every task adapter's training set (rehearse.py; 0 = off)
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per
@@ -89,6 +96,12 @@ class SleepConfig:
     # Gate (this repo's CLAUDE.md, replaces the original's attack-coverage reward): held-out
     # recall must improve AND general answers must stay close to the base model's.
     retention_floor: float = 0.9      # share of general answers still judged GOOD (judge.py)
+    # Drift check (no answer key): the candidate's multiple-choice picks on N MMLU VALIDATION
+    # questions must agree with the base model's picks at least this often. The report card is
+    # the TEST split; the two never share a question. 0 = off. 15-day run on the test split:
+    # agreement 0.84-0.89 on nights within noise, 0.81 on night 9's significant drop.
+    drift_items: int = 400
+    drift_floor: float = 0.83
 
     # Upward distillation after the rounds (orig consolidate_fn / ImitationDistiller).
     consolidate: bool = True

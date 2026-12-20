@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 
@@ -57,7 +58,10 @@ def test_backend_pure_helpers():
     assert backends.batch_plan(32, 4) == (4, 8)
     assert backends.resolve_max_steps(40, 8, 32) == 16          # 8 epochs x ceil(40/32)
     assert backends.train_steps(DEFAULT.train, 7) == 20         # 20 epochs x 1 batch
-    assert backends.train_steps(DEFAULT.train, 137) == 100      # = the sweep's 100 steps
+    assert backends.train_steps(DEFAULT.train, 137) == 80       # capped (the sweep's was 100)
+    uncapped = dataclasses.replace(DEFAULT.train, max_train_steps=0)
+    assert backends.train_steps(uncapped, 137) == 100           # = the sweep's 100 steps
+    assert backends.train_steps(DEFAULT.train, 267) == 80       # 15-day run night 10: was 180
     assert DEFAULT.train.learning_rate == 2e-4 and DEFAULT.train.loss_on == "completion"
     assert "down_proj" in DEFAULT.train.lora_targets and DEFAULT.sleep.expert_scale == 0.002
     padded = backends.pad_rows([{"input_ids": [1], "attention_mask": [1], "labels": [1]},
@@ -294,6 +298,8 @@ def test_night_improves_recall_and_writes_outputs(tmp_path):
     assert comp and set(comp[0][2]) == {"nrem"}                   # comprehension: its own adapter
     rounds = [c for c in trainer.calls if "round" in c[0]]
     srcs = set(rounds[0][2])                         # task: the self-quiz pairs + dreams
+    assert "rehearsal" in srcs                       # + the base model's general answers
+    srcs -= {"rehearsal"}
     assert rounds and srcs in ({"nrem", "rem:focus"}, {"nrem", "rem:focus", "rem:wild"})
     assert "nrem" in rep and rep["nrem"]["examples"] > 0      # NREM consolidation was gated
 
@@ -989,3 +995,96 @@ def test_three_nights_keep_the_newest_value_and_replay_old_facts(tmp_path):
     trained3 = [c for k, (m, _) in trainer.adapters.items() if "nap2" in k for p in m for c in p]
     assert trained3 and not any("1.5%" in t for t in trained3)
     assert any("Bluefin" in t for t in trained3)            # a day-1 fact is still trained on day 3
+
+
+# ---------- general-knowledge drift (15-day run, night 9: MMLU 350 vs 369, p = 0.014) ----------
+
+def test_replay_cap_spreads_old_examples_over_the_replayed_facts_in_priority_order():
+    from sleepcycle.longterm import Fact
+    from sleepcycle.night import cap_replay
+    facts = [Fact(topic=t, value=v, added=0, used=0) for t, v in
+             [("codename", "Bluefin"), ("late fee", "1%"), ("staging", "kestrel-02")]]
+    replay = ([{"prompt": f"codename {i}", "completion": "Bluefin"} for i in range(5)]
+              + [{"prompt": f"fee {i}", "completion": "1%"} for i in range(5)]
+              + [{"prompt": "staging", "completion": "kestrel-02"}])
+    text_of = lambda e: f"{e['prompt']} {e['completion']}"   # noqa: E731
+    out = cap_replay(replay, facts, 4, text_of)
+    assert len(out) == 4
+    assert [e["prompt"] for e in out] == ["codename 3", "codename 4", "fee 4", "staging"]
+    assert cap_replay(replay, facts, 50, text_of) == replay
+
+
+def test_rehearsal_is_in_every_task_set_but_never_kept_or_in_comprehension(tmp_path):
+    from sleepcycle import rehearse
+    trainer = FakeTrainer()
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), trainer, DEFAULT)
+    n = DEFAULT.sleep.rehearse
+    assert n and len(rehearse.PROMPTS) >= n
+    for out_dir, _, srcs in trainer.calls:
+        k = srcs.count("rehearsal")
+        assert k == (0 if "comprehension" in out_dir else n), out_dir
+    kept = [json.loads(l) for l in (tmp_path / "out" / "kept.jsonl").read_text().splitlines()]
+    assert rep["slept"] and kept and not any(e.get("rehearsal") for e in kept)
+    off = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep, rehearse=0))
+    (tmp_path / "b").mkdir()
+    t2 = FakeTrainer()
+    run_night(_day(tmp_path / "b"), str(tmp_path / "out2"), t2, off)
+    assert not any("rehearsal" in c[2] for c in t2.calls)
+
+
+def test_rehearsal_prompts_are_not_the_gate_or_the_report_card():
+    from sleepcycle import gate, rehearse
+    card = {q["question"] for q in quiz.load_key(os.path.join(
+        os.path.dirname(EXP), "remember_yesterday", "retention_key.json"))}
+    p = set(rehearse.PROMPTS)
+    assert len(p) == len(rehearse.PROMPTS) == 40
+    assert not p & set(gate.RETENTION_PROMPTS) and not p & card
+
+
+class _TaggedTrainer(FakeTrainer):
+    def generator_with(self, adapter):
+        g = super().generator_with(adapter)
+        g.adapter = adapter
+        return g
+
+
+def _drifting(monkeypatch, bad):
+    """benchmark.score where adapters whose path contains `bad` pick B, everything else A."""
+    from sleepcycle import benchmark
+
+    def score(gen, items, **_):
+        pick = "B" if bad and bad in str(getattr(gen, "adapter", "")) else "A"
+        rows = [{"id": q["id"], "subject": q["subject"], "answer": pick, "pick": pick,
+                 "correct": False} for q in items]
+        return {"correct": 0, "total": len(rows), "accuracy": 0.0, "unparsed": 0, "rows": rows}
+    monkeypatch.setattr(benchmark, "score", score)
+
+
+def test_drift_check_rejects_a_candidate_whose_answers_moved_away_from_the_base(tmp_path,
+                                                                                monkeypatch):
+    _drifting(monkeypatch, "round")
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), _TaggedTrainer(), DEFAULT)
+    assert rep["drift"] == {"items": 8, "floor": DEFAULT.sleep.drift_floor}
+    r0 = rep["rounds"][0]
+    assert r0["recall"] == 1 and r0["retention"] >= 0.9      # would have passed before
+    assert r0["drift"] == 0.0 and not r0["kept"]
+    assert rep["consolidation"]["drift"] == 1.0                # the distilled one is fine
+
+
+def test_the_final_retrain_on_all_examples_is_gated_too(tmp_path, monkeypatch):
+    _drifting(monkeypatch, "consolidated_all")
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), _TaggedTrainer(), DEFAULT)
+    allr = rep["consolidation"]["all"]
+    assert allr["drift"] == 0.0 and not allr["kept"]
+    assert rep["consolidation"]["kept"] and rep["slept"]
+    assert rep["adapter"].endswith(("consolidated", "adapter"))  # the gated one, not _all
+    _drifting(monkeypatch, None)
+    (tmp_path / "x").mkdir()
+    rep2 = run_night(_day(tmp_path / "x"), str(tmp_path / "out2"), _TaggedTrainer(), DEFAULT)
+    assert rep2["consolidation"]["all"]["kept"]
+
+
+def test_drift_check_is_off_at_zero_items(tmp_path):
+    off = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep, drift_items=0))
+    rep = run_night(_day(tmp_path), str(tmp_path / "out"), FakeTrainer(), off)
+    assert rep["drift"] is None and rep["rounds"][0]["drift"] is None
