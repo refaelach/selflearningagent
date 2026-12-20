@@ -36,8 +36,12 @@ def _same(topic):
     return ALIASES.get(t, t)
 
 
+_NOTE = re.compile(r"note: ([a-z][a-z ]*?): ([^\n]+)")
+
+
 def facts_in(text):
-    return _FACT.findall(text)
+    """'key = value' facts, and long-term memory lines 'note: topic: value'."""
+    return _FACT.findall(text) + [(k, v.strip()) for k, v in _NOTE.findall(text)]
 
 
 class FakeGenerator:

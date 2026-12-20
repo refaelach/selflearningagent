@@ -139,11 +139,17 @@ def parse_ops(text: str) -> list:
     return out
 
 
-def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -> tuple:
+def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
+            seed: str = None, sheet: list = None) -> tuple:
     """(episodes with every fact current, log rows), the same contract as organize(). Lines are
     handled one at a time, oldest first, because each answer depends on the sheet the earlier
     lines left. Log rows: kind replaced / unresolved change / refused / no change cue /
-    not confirmed."""
+    not confirmed.
+
+    seed: id of an episode of "note: topic: value" lines (long-term memory from earlier days).
+    Its lines go straight onto the sheet with no model call, so today's lines can update them.
+    sheet: if a list is given, the live facts at the end are appended to it
+    ({"topic", "value", "episode"})."""
     flat = [(i, l) for i, e in enumerate(episodes) for l in e.text.splitlines()]
     body = [_split(l)[1].strip() for _, l in flat]
 
@@ -154,6 +160,13 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
     slots, line_facts, log = [], {k: [] for k in range(len(flat))}, []
     for k, b in enumerate(body):
         if not b:
+            continue
+        if seed is not None and episodes[flat[k][0]].id == seed:
+            topic, sep, value = b.partition(": ")
+            if sep and topic.strip() and value.strip():
+                slots.append({"topic": topic.strip(), "value": value.strip(), "line": k,
+                              "weak": False})
+                line_facts[k].append(len(slots) - 1)
             continue
         prompt = LOG_PROMPT.format(sheet=render_sheet(slots), context=context(k), line=b)
         reply = judge.generate_many(TEACHER_SYSTEM, [prompt], max_new_tokens=120 + think)[0]
@@ -256,6 +269,9 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0) -
             live = [sl for sl in live if not sl.get("weak")]
             speaker = _split(l)[0]
             new_lines[k] = "\n".join(f"{speaker}{s['topic']}: {s['value']}" for s in live) or None
+    if sheet is not None:
+        sheet.extend({"topic": sl["topic"], "value": sl["value"],
+                      "episode": episodes[flat[sl["line"]][0]].id} for sl in slots if sl is not None)
     out_eps = []
     for i, e in enumerate(episodes):
         lines = [new_lines[k] for k, (ei, _) in enumerate(flat) if ei == i]

@@ -35,13 +35,23 @@ class Brain:
         self.resets = 0
         self.sleeper = Sleeper(trainer, cfg, f"{work_dir}/run{self.resets}")
 
-    def reset(self, cfg=None):
-        """Back to the base model. cfg: sleep settings for the next naps (e.g. no dreaming)."""
+    def reset(self, cfg=None, longterm: bool = False):
+        """Back to the base model. cfg: sleep settings for the next naps (e.g. no dreaming).
+        longterm: keep a long-term fact store from night to night (multi-day runs)."""
         with self.lock:
             self.resets += 1
             self.sleeper = Sleeper(self.trainer, cfg or self.cfg,
-                                   f"{self.work_dir}/run{self.resets}")
+                                   f"{self.work_dir}/run{self.resets}",
+                                   memory=[] if longterm else None)
             self.frozen = False
+        return self.sleeper
+
+    def use(self, sleeper):
+        """Serve another agent's sleeper (its adapter, replay and memory); returns the old one.
+        Lets two agents live their days in turn on one loaded model."""
+        with self.lock:
+            old, self.sleeper, self.frozen = self.sleeper, sleeper, False
+        return old
 
     def gen(self):
         return self.trainer.generator_with(self.sleeper.adapter)

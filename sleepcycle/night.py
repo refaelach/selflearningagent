@@ -24,11 +24,11 @@ import random
 import shutil
 from dataclasses import asdict
 
-from . import gate, nrem, rem
+from . import gate, longterm, nrem, rem
 from .backends import log
 from .config import DEFAULT, ModelConfig
 from .consolidate import change_probes, change_requests, changed_facts, distill_examples
-from .day import load_day
+from .day import Episode, load_day
 from .experts import ExpertPool
 from .factlog import factlog
 from .organize import organize
@@ -63,7 +63,11 @@ def _judge(trainer, adapter, hold_p, reference, best_recall, floor, judge, stric
 
 
 def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
-              prior_memory: str = "", init_adapter=None, replay=None, expert_pool=None) -> dict:
+              prior_memory: str = "", init_adapter=None, replay=None, expert_pool=None,
+              memory: list = None, day: int = 0) -> dict:
+    """memory: long-term facts from earlier nights (longterm.Fact), or None for a single night.
+    With it, the store is updated in out_dir/longterm.json, the old facts worth keeping are
+    replayed as one more episode, and `replay` (old kept examples) is not used."""
     s = cfg.sleep
     os.makedirs(out_dir, exist_ok=True)
     episodes = load_day(day_dir)
@@ -73,6 +77,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
     base_gen = trainer.generator_with(None)
     self_gen = trainer.generator_with(init_adapter)        # the agent at bedtime
+    today_text = "\n".join(e.text for e in episodes)
+    if memory is not None:
+        if not (s.organize and cfg.organizer.method == "factlog"):
+            raise ValueError("long-term memory needs the fact log organizer")
+        replay = []                       # old facts come back through the memory episode
+        if memory:
+            episodes = [longterm.episode(memory)] + episodes
 
     # ORGANIZE: a memory organizer pass (organize.py overnight, or factlog.py line by line).
     # Each new fact replaces at most one earlier fact on the same thing; newest wins. No stale value reaches
@@ -85,8 +96,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             from .backends import organizer_generator
             judge = organizer_generator(cfg, org)
             micro = org.micro_batch
-        method = factlog if org.method == "factlog" else organize
-        episodes, replaced = method(judge, episodes, micro, think=org.think_tokens)
+        sheet = []
+        if org.method == "factlog":
+            episodes, replaced = factlog(judge, episodes, micro, think=org.think_tokens,
+                                         seed=longterm.MEMORY_ID if memory else None,
+                                         sheet=sheet)
+        else:
+            episodes, replaced = organize(judge, episodes, micro, think=org.think_tokens)
         _write_jsonl(os.path.join(out_dir, "organized.jsonl"), replaced)
         org_dir = os.path.join(out_dir, "organized")
         os.makedirs(org_dir, exist_ok=True)
@@ -97,6 +113,23 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         for r in replaced:
             kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
         log("ORGANIZE: " + (", ".join(f"{v} {k}" for k, v in kinds.items()) or "nothing changed"))
+    lt_report = None
+    if memory is not None:            # LONG-TERM: update the store, replay what matters
+        store = longterm.update(memory, sheet, day, today_text)
+        longterm.save(os.path.join(out_dir, "longterm.json"), store)
+        old = [f for f in store if f.added < day]
+        miss = longterm.missed(self_gen, old, s.micro_batch)
+        miss = {store.index(f) for i, f in enumerate(old) if i in miss}
+        picked, faded = longterm.pick(store, day, s.fade_days, s.memory_cap, miss)
+        episodes = [e for e in episodes if e.id != longterm.MEMORY_ID]
+        if picked:
+            episodes = [longterm.episode(picked)] + episodes
+        lt_report = {"facts": len(store), "new_today": len(store) - len(old),
+                     "used_today": sum(f.used == day for f in old), "missed": len(miss),
+                     "replayed": len(picked), "faded": len(faded)}
+        log(f"LONG-TERM: {lt_report['facts']} facts ({lt_report['new_today']} new today); "
+            f"old: {lt_report['used_today']} used today, {lt_report['missed']} missed without "
+            f"notes, {lt_report['replayed']} replayed, {lt_report['faded']} faded")
     notes = rem.with_later(episodes)       # each episode sees what changed later that day
 
     # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.
@@ -126,7 +159,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     best_recall = gate.recall_score(self_gen, hold_p, base_gen)
     report = {"model_id": cfg.model_id, "day": day_dir, "episodes": [e.id for e in episodes],
               "probes": len(probes), "holdout": len(hold_p), "recall_before": best_recall,
-              "comprehension_adapter": comp_adapter, "rounds": [], "config": asdict(cfg)}
+              "comprehension_adapter": comp_adapter, "rounds": [], "config": asdict(cfg),
+              "longterm": lt_report}
     log(f"gate before sleep: recall {best_recall:.3f}")
 
     replay = list(replay or [])

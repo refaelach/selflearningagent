@@ -879,3 +879,74 @@ def test_night_practises_a_changed_fact_and_gates_on_it(tmp_path):
     assert not any("still 1.5%" in q for q in prompts)       # unsupported answer: dropped
     trained = [c for m, _ in on.adapters.values() for p in m for c in p]
     assert not any("1.5%" in t for t in trained)
+
+
+# ---------- long-term memory across nights: newest wins, replay what is used, fade the rest ----------
+
+def test_longterm_update_pick_and_fade():
+    from sleepcycle import longterm as lt
+    F = lt.Fact
+    store = [F("late fee", "1.5%", 1, 1), F("staging", "kestrel-02", 1, 1),
+             F("printer", "room 4", 1, 1), F("codename", "Bluefin", 2, 2)]
+    sheet = [{"topic": "staging", "value": "kestrel-02", "episode": lt.MEMORY_ID},
+             {"topic": "printer", "value": "room 4", "episode": lt.MEMORY_ID},
+             {"topic": "codename", "value": "Bluefin", "episode": lt.MEMORY_ID},
+             {"topic": "late fee", "value": "1%", "episode": "s1"},          # changed today
+             {"topic": "database", "value": "Postgres", "episode": "s1"}]     # new today
+    new = lt.update(store, sheet, day=7, today_text="user: deploy to staging tonight")
+    by = {f.topic: f for f in new}
+    assert (by["late fee"].value, by["late fee"].added) == ("1%", 7)          # the old value is gone
+    assert by["staging"].used == 7 and by["staging"].added == 1               # mentioned today
+    assert by["printer"].used == 1 and by["codename"].used == 2
+    picked, faded = lt.pick(new, day=7, fade_days=6, cap=10, miss=set())
+    assert [f.topic for f in faded] == ["printer"]                          # unused for 6 days
+    assert [f.topic for f in picked] == ["staging", "codename"]             # used today first
+    miss = {[f.topic for f in new].index("codename")}
+    assert [f.topic for f in lt.pick(new, 7, 6, 1, miss)[0]] == ["staging"]
+    assert [f.topic for f in lt.pick(new, 3, 6, 1, miss)[0]] == ["codename"]  # cap 1: missed wins
+    assert lt.episode(picked).text == "note: staging: kestrel-02\nnote: codename: Bluefin"
+
+
+def test_factlog_seed_updates_a_fact_from_an_earlier_day():
+    from sleepcycle import longterm as lt
+    from sleepcycle.factlog import factlog
+    mem = lt.episode([lt.Fact("late fee", "1.5%", 1, 1), lt.Fact("owner", "Ido", 1, 1)])
+    calls = []
+
+    class Spy(FakeGenerator):
+        def generate_many(self, system, prompts, **kw):
+            calls.extend(prompts)
+            return super().generate_many(system, prompts, **kw)
+    sheet = []
+    new, log = factlog(Spy(), [mem, Episode("s1", "user: update late fee = 1%")],
+                       seed=lt.MEMORY_ID, sheet=sheet)
+    assert not any("note: owner" in c.split("<line>")[-1] for c in calls)  # memory: no model call
+    assert [(r["kind"], r["old"], r["new"]) for r in log] == [("replaced", "late fee: 1.5%",
+                                                               "late fee: 1%")]
+    assert {(s["topic"], s["value"]) for s in sheet} == {("owner", "Ido"), ("late fee", "1%")}
+    assert new[0].text == "note: owner: Ido"
+
+
+def test_three_nights_keep_the_newest_value_and_replay_old_facts(tmp_path):
+    import dataclasses
+    from sleepcycle.agent import Sleeper
+    cfg = dataclasses.replace(DEFAULT, organizer=dataclasses.replace(DEFAULT.organizer,
+                                                                     method="factlog"))
+    trainer = FakeTrainer()
+    sl = Sleeper(trainer, cfg, str(tmp_path / "naps"), memory=[])
+    days = ["user: codename = Bluefin\nuser: late fee = 1.5%\nuser: staging = kestrel-02",
+            "user: database = Postgres\nuser: hello there",
+            "user: update late fee = 1%\nuser: report day = Friday"]
+    rows = [sl.nap(d) for d in days]
+    assert all("error" not in r for r in rows), rows
+    assert sl.day == 3
+    store = {f.topic: f.value for f in sl.memory}
+    assert store["late fee"] == "1%" and store["codename"] == "Bluefin"
+    assert rows[0]["longterm"]["facts"] == 3 and rows[1]["longterm"]["replayed"] == 3
+    night3 = tmp_path / "naps" / "nap2"
+    assert "note: codename: Bluefin" in (night3 / "organized" / "0-memory.md").read_text()
+    kept = (night3 / "kept.jsonl").read_text() if (night3 / "kept.jsonl").exists() else ""
+    assert "1.5%" not in kept
+    trained3 = [c for k, (m, _) in trainer.adapters.items() if "nap2" in k for p in m for c in p]
+    assert trained3 and not any("1.5%" in t for t in trained3)
+    assert any("Bluefin" in t for t in trained3)            # a day-1 fact is still trained on day 3

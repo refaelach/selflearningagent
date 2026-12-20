@@ -94,6 +94,8 @@ class Sleeper:
     replay: list = field(default_factory=list)
     naps: list = field(default_factory=list)
     pool: Optional[object] = None
+    memory: Optional[list] = None     # long-term facts across nights (None: single nights)
+    day: int = 0                      # nights slept with long-term memory
 
     def nap(self, text, n_turns: int = 0) -> dict:
         """text: one episode, or a list of episodes (each judged and dreamed on its own)."""
@@ -115,7 +117,8 @@ class Sleeper:
                "recall_before": None, "recall_after": None}
         try:
             rep = run_night(day, night, self.trainer, self.cfg, init_adapter=self.adapter,
-                            replay=self.replay, expert_pool=self.pool)
+                            replay=self.replay, expert_pool=self.pool, memory=self.memory,
+                            day=self.day)
         except Exception as e:                # never leave the agent half-updated
             import traceback
             traceback.print_exc()
@@ -123,6 +126,11 @@ class Sleeper:
             row["traceback"] = traceback.format_exc()[-2000:]
             self.naps.append(row)
             return row
+        if self.memory is not None:           # the store is kept whether or not the gate passed
+            from .longterm import load
+            self.memory = load(os.path.join(night, "longterm.json"))
+            self.day += 1
+            row["longterm"] = rep.get("longterm")
         if rep["slept"]:
             self.adapter = rep["adapter"]
             with open(os.path.join(night, "kept.jsonl"), encoding="utf-8") as f:

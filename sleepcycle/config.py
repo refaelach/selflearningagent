@@ -54,6 +54,8 @@ class SleepConfig:
     train_on_holdout: bool = True
     change_practice: int = 3          # requests per fact the organizer replaced (0 = off)
     change_probes: bool = True        # gate questions on the replaced facts
+    fade_days: int = 5                # long-term memory: an old fact unused this many days stops replaying
+    memory_cap: int = 60              # long-term memory: at most this many old facts replayed a night
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per
