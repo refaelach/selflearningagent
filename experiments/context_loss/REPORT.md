@@ -359,3 +359,24 @@ p13, p17). McNemar exact p = 0.39. **The dreamer is ahead, but not by a signific
   that still cites notes is dropped.
 - The run ended with exit 134 ("terminate called without an active exception") after all
   results were written. Teardown only.
+
+## Run 11: run 10's night, answers that do not cite notes (dreamer only)
+
+Run 9's saved day again, fix23 night. Hermes is not re-run: it gave identical answers in runs 9
+and 10, so its 35/60 from run 10 is the pair.
+
+| Agent | Total | Latest | New situation | Preference | Target | General |
+|---|---|---|---|---|---|---|
+| hermes (run 10) | 35/60 | 12/15 | 4/16 | 11/14 | 8/15 | 12/12 |
+| dreamer | 40/60 | 11/15 | 8/16 | 11/14 | 10/15 | 12/12 |
+
+Only dreamer passed 6 (n06, n09, t07, n15, n22, t12), only hermes passed 1 (l18). McNemar exact
+p = 0.125. **Ahead again, still not significant: only 7 tasks differ.**
+
+- The four run 10 losses are fixed (t03, l12, p13, p17): no more wrong-rule answers there.
+- The night is not exactly repeatable (sampled quiz and dreams): 95 quiz questions vs 86, recall
+  0.21 -> 0.375. Dreamer vs dreamer across runs 10 and 11: 7 tasks flipped one way, 6 the other.
+  So part of any single-run difference is night-to-night noise.
+- Passed by both dreamers and not by hermes: n06, t07, t12.
+- Held-out recall: 5/24 before, NREM 7/24 (KEPT), REM round 0 9/24 (KEPT), round 1 7/24
+  (reverted), distillation 9/24 (KEPT, retention 0.92).
