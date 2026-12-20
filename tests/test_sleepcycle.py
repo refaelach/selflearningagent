@@ -58,10 +58,11 @@ def test_backend_pure_helpers():
     assert backends.batch_plan(32, 4) == (4, 8)
     assert backends.resolve_max_steps(40, 8, 32) == 16          # 8 epochs x ceil(40/32)
     assert backends.train_steps(DEFAULT.train, 7) == 20         # 20 epochs x 1 batch
-    assert backends.train_steps(DEFAULT.train, 137) == 80       # capped (the sweep's was 100)
+    assert backends.train_steps(DEFAULT.train, 137) == 100      # = the sweep's 100 steps
+    assert backends.train_steps(DEFAULT.train, 190) == 120      # 20 epochs x 6 batches
+    assert backends.train_steps(DEFAULT.train, 267) == 120      # 15-day run night 10: was 180
     uncapped = dataclasses.replace(DEFAULT.train, max_train_steps=0)
-    assert backends.train_steps(uncapped, 137) == 100           # = the sweep's 100 steps
-    assert backends.train_steps(DEFAULT.train, 267) == 80       # 15-day run night 10: was 180
+    assert backends.train_steps(uncapped, 267) == 180
     assert DEFAULT.train.learning_rate == 2e-4 and DEFAULT.train.loss_on == "completion"
     assert "down_proj" in DEFAULT.train.lora_targets and DEFAULT.sleep.expert_scale == 0.002
     padded = backends.pad_rows([{"input_ids": [1], "attention_mask": [1], "labels": [1]},

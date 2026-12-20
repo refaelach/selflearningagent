@@ -28,9 +28,12 @@ class TrainConfig:
     # Size-adaptive (orig option): a fixed 100 steps x 32 on 10 examples is 320 epochs. 20 epochs
     # = the sweep's 100 steps on its 137 examples.
     train_epochs: float = 20.0
-    # Cap on the size-adaptive count (0 = none). 15-day run: replay grew to 267 examples and 180
-    # steps a night while MMLU slid to 350 vs 369 (night 9, p = 0.014). 80 = night 4's length.
-    max_train_steps: int = 80
+    # Cap on the size-adaptive count (0 = none). 120 = the recipe's 20 epochs at the ~190
+    # examples a night holds once replay is capped (SleepConfig.replay_cap), so it binds only on
+    # unusually large nights. 15-day run: 20-80 steps learned (nights 1-4) and so did 160-180
+    # (night 14: 0.625 -> 0.94); MMLU fell on nights 9-11 (140-180 steps) but recovered on 12-13
+    # with more, so steps alone do not explain the slide and a tighter cap could cost learning.
+    max_train_steps: int = 120
     effective_batch_size: int = 32
     # 8 x 4 = the same 32 per update as 4 x 8, with fewer, fuller GPU passes (48 GB L40S; the
     # 15-day run spent ~31 of a night's ~41 minutes training).
