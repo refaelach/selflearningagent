@@ -421,6 +421,7 @@ def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
         assert "- office" in cfg and (home / "plugins" / "office" / "__init__.py").exists()
         assert ("provider: dreamer" in cfg) == (arm == "dreamer")
         assert "nudge_interval" not in cfg and "threshold_tokens" not in cfg
+        assert "tool_search:" in cfg and "enabled: \"off\"" in cfg
         assert not (home / "MEMORY.md").exists()               # the exam left no trace
         st_off = json.load(open(out / arm / "office.json"))
         assert not any(r["text"] == "exam scribble" for r in st_off["reminders"])

@@ -114,8 +114,11 @@ def _user(arm: str) -> str:
 
 
 def setup_home(home: str, port: int, dreamer: bool, compress_at: int) -> None:
-    """Stock Hermes config for one arm, with the office plugin installed."""
-    ctx.setup_home(home, port, dreamer, compress_at, stock=True, plugins={"office": PLUGIN})
+    """Stock Hermes config for one arm, with the office plugin installed. The office tools are
+    eager (tool_search off): on day 1 of the first GPU run the 8B agent reached them only through
+    tool_call, never opened tool_describe, guessed every argument name, and no write landed."""
+    ctx.setup_home(home, port, dreamer, compress_at, stock=True, plugins={"office": PLUGIN},
+                   eager_tools=True)
 
 
 def _hermes(args: list, home: str, port: int, arm: str, extra_env: dict = None) -> None:
