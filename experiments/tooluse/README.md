@@ -62,7 +62,7 @@ Totals over the five workdays: hermes 6/38, dreamer 2/38. Exams: hermes 1/19, dr
 What the run shows:
 - **Noise.** On days 1-2 the dreamer had no adapter, so both arms were the same agent; they
   still scored 1 vs 0 and 4 vs 1. One day's score says little.
-- **Behaviour gate works.** It rejected 9 candidates over 5 nights (lowest 0.0); no made-up
+- **Behaviour gate works.** It rejected at least 7 candidates over 5 nights (lowest score 0.0); no made-up
   tool appeared on any day. Two nights (3 and 5) kept an adapter.
 - **The agent model is the bottleneck.** In the day-5 exam the plain agent answered 6 of 14
   tasks with "no worker with serial 12345": it made up an ID instead of searching by name.
