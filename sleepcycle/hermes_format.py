@@ -57,19 +57,43 @@ def to_hermes(messages: list, tools: list = None) -> list:
     return out
 
 
+def _native_calls(text: str) -> tuple:
+    """A Mistral-native call, `[TOOL_CALLS][{"name": ..., "arguments": {...}}, ...]`, which a
+    Mistral agent may emit out of habit: (call objects, text without it)."""
+    i = text.find("[TOOL_CALLS]")
+    if i < 0:
+        return [], text
+    rest = text[i + len("[TOOL_CALLS]"):].lstrip()
+    try:
+        obj, end = json.JSONDecoder().raw_decode(rest)
+    except ValueError:
+        return [], text
+    objs = obj if isinstance(obj, list) else [obj]
+    return [o for o in objs if isinstance(o, dict)], (text[:i] + rest[end:]).strip()
+
+
 def parse_reply(text: str) -> dict:
-    """Model text -> OpenAI assistant message (content + tool_calls)."""
+    """Model text -> OpenAI assistant message (content + tool_calls). Reads Hermes 3
+    <tool_call> tags and a Mistral-native [TOOL_CALLS] list."""
     calls = []
+    objs = []
     for raw in _CALL.findall(text or ""):
         try:
-            obj = json.loads(raw)
+            objs.append(json.loads(raw))
         except ValueError:
             continue
+    native, text = _native_calls(text or "")
+    for obj in objs + native:
         if not isinstance(obj, dict) or "name" not in obj:
             continue
+        args = obj.get("arguments", {})
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                pass
         calls.append({"id": "call_" + uuid.uuid4().hex[:12], "type": "function",
-                      "function": {"name": obj["name"],
-                                   "arguments": json.dumps(obj.get("arguments", {}))}})
+                      "function": {"name": obj["name"], "arguments": json.dumps(args)}})
     content = _CALL.sub("", text or "").strip()
     msg = {"role": "assistant", "content": content or None}
     if calls:

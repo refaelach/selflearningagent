@@ -4,7 +4,8 @@ The engine follows the zero-day-proof dreamer (`rig/dreaming/loop.py::dream_seq`
 `rig/model/config.py`) and the sleep paper (arXiv 2606.03979). Values marked "orig" are copied
 from zero-day-proof's config defaults; "paper" means the paper's Table 5 / §3.4.
 
-Model: Hermes 3 8B (Nous Research), a fine-tune of Llama-3.1-8B. The run checks the
+Model: Hermes 3 8B (Nous Research), a fine-tune of Llama-3.1-8B, by default; AGENTS lists the
+other approved agent models. The run checks the
 architecture on the box before it trains (backends.preflight) and stops if it is not
 LlamaForCausalLM, so a wrong guess can't waste GPU time.
 
@@ -45,6 +46,9 @@ class TrainConfig:
     grad_checkpoint: bool = True
     lora_targets: tuple = ("q_proj", "k_proj", "v_proj", "o_proj",
                            "gate_proj", "up_proj", "down_proj")
+    # A regex instead (PEFT full-matches module names): limits the targets to part of the model,
+    # e.g. a multimodal checkpoint's language model and not its vision tower. "" = the names above.
+    lora_target_regex: str = ""
     # "completion": loss on the reply only (standard SFT). "full": the whole chat incl. the
     # system prompt and request (orig), which spends most of the loss on the shared system prompt.
     loss_on: str = "completion"
@@ -196,9 +200,26 @@ ORGANIZERS = {
 class ModelConfig:
     model_id: str = "NousResearch/Hermes-3-Llama-3.1-8B"
     expected_architecture: str = "LlamaForCausalLM"
+    # 4-bit (NF4) for serving and QLoRA training: a 24B model in bf16 (~48 GB) does not fit the
+    # 48 GB L40S next to its activations.
+    load_4bit: bool = False
     train: TrainConfig = field(default_factory=TrainConfig)
     sleep: SleepConfig = field(default_factory=SleepConfig)
     organizer: OrganizerConfig = field(default_factory=OrganizerConfig)
 
 
 DEFAULT = ModelConfig()
+
+_LM_ONLY = (r".*language_model.*\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj)")
+
+# Agent models. Mistral Small 3.1 24B as the agent: owner approved 2026-12-21 (Mistral AI,
+# France; already approved as the organizer). Its checkpoint carries a vision tower, so LoRA is
+# kept to the language model. Tool calls use the same text protocol as Hermes 3 (signatures in
+# the system prompt, <tool_call> JSON out), see hermes_format.py.
+AGENTS = {
+    "hermes-3-8b": DEFAULT,
+    "mistral-small-3.1-24b": ModelConfig(
+        model_id="mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+        expected_architecture="Mistral3ForConditionalGeneration", load_4bit=True,
+        train=TrainConfig(lora_target_regex=_LM_ONLY)),
+}

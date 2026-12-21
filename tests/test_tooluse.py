@@ -1,3 +1,4 @@
+import pytest
 import copy
 import importlib.util
 import json
@@ -409,9 +410,12 @@ def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
             json.dump({"reply": "Nimal Perera 1051"},
                       open(args[args.index("--out-path") + 1], "w"))
     monkeypatch.setattr(run, "_hermes", fake_hermes)
+    monkeypatch.setattr(run, "tool_smoke", lambda gen, out: {
+        "ok": True, "rows": [{"calls": ["email_inbox"]}]})
     out = tmp_path / "pilot"
     run.main(["--out", str(out), "--days", "3"])
     st = json.load(open(out / "state.json"))
+    assert st["smoke"] == [["email_inbox"]]
     assert st["done"] == 3 and len(st["nights"]) == 3
     assert [d for d, _, _ in naps] == [1, 2, 3]
     assert "Medical group" in naps[0][1] and naps[0][2] >= 1   # world text + tool practice
@@ -523,3 +527,67 @@ def test_night_keeps_no_adapter_that_stops_acting_like_the_agent(tmp_path):
     bad = run_night(str(d), str(tmp_path / "bad"), _MadeUpTools(), DEFAULT, behavior_probes=ps)
     assert not bad["slept"] and bad["behavior"]["candidates"]
     assert all(not c["kept"] and c["score"] == 0.0 for c in bad["behavior"]["candidates"])
+
+
+def test_tool_smoke_needs_calls_the_server_can_read(tmp_path):
+    run = _load("run")
+
+    class Gen:
+        def __init__(self, replies):
+            self.replies = list(replies)
+
+        def complete(self, msgs, max_new_tokens=0):
+            assert "<tools>" in msgs[0]["content"] and "workers_find" in msgs[0]["content"]
+            return self.replies.pop(0), 0, 0
+    call = '<tool_call>{"name": "email_inbox", "arguments": {}}</tool_call>'
+    native = '[TOOL_CALLS][{"name": "workers_find", "arguments": {"query": "Ion Rusu"}}]'
+    ok = run.tool_smoke(Gen([call, native, "Sure, one moment."]), str(tmp_path))
+    assert ok["ok"] and [r["calls"] for r in ok["rows"]] == [["email_inbox"], ["workers_find"], []]
+    bad = run.tool_smoke(Gen(["Let me check.", call, "Shall I proceed?"]), str(tmp_path))
+    assert not bad["ok"]
+    assert json.load(open(tmp_path / "tool_smoke.json"))["ok"] is False
+
+
+def test_probe_bank_keeps_earlier_days_newest_first():
+    run = _load("run")
+    p = lambda t: {"messages": [{"role": "user", "content": t}], "tools": ["x"]}
+    bank = run.probe_bank([], [p("a"), p("b")])
+    bank = run.probe_bank(bank, [p("c"), p("a")])
+    assert [b["messages"][-1]["content"] for b in bank] == ["c", "a", "b"]
+    assert len(run.probe_bank(bank, [p(str(i)) for i in range(40)], cap=30)) == 30
+
+
+def test_slow_agent_gets_a_longer_hermes_timeout():
+    run = _load("run")
+    y = run.ctx.config_yaml(8765, False, 0, stock=True, eager_tools=True, request_timeout=3600)
+    assert "providers:\n  custom:\n    request_timeout_seconds: 3600" in y
+    assert "local_stream_stale_timeout: 3600" in y
+    assert "providers:" not in run.ctx.config_yaml(8765, False, 0)
+
+
+def test_mistral_agent_is_4bit_and_trains_the_language_model_only():
+    import re
+    from sleepcycle.config import AGENTS
+    m = AGENTS["mistral-small-3.1-24b"]
+    assert m.load_4bit and "Mistral" in m.model_id and "Chinese" not in m.model_id
+    rx = m.train.lora_target_regex
+    assert re.fullmatch(rx, "model.language_model.layers.3.mlp.gate_proj")
+    assert re.fullmatch(rx, "language_model.model.layers.3.self_attn.q_proj")
+    assert not re.fullmatch(rx, "model.vision_tower.transformer.layers.3.feed_forward.gate_proj")
+    assert AGENTS["hermes-3-8b"].load_4bit is False
+
+
+def test_mistral_template_shows_tool_results_and_any_role_order():
+    jinja2 = pytest.importorskip("jinja2")
+    from sleepcycle.backends import MISTRAL_TEMPLATE
+    from sleepcycle.hermes_format import to_hermes
+    msgs = to_hermes([{"role": "system", "content": "S"}, {"role": "user", "content": "U"},
+                      {"role": "assistant", "content": None, "tool_calls": [
+                          _call("c1", "email_inbox", {})]},
+                      {"role": "tool", "tool_call_id": "c1", "content": "{}"},
+                      {"role": "tool", "tool_call_id": "c2", "content": "{}"}],
+                     [office.SCHEMAS[0]])
+    text = jinja2.Template(MISTRAL_TEMPLATE).render(messages=msgs, bos_token="<s>",
+                                                    eos_token="</s>")
+    assert text.startswith("<s>[SYSTEM_PROMPT]S")
+    assert text.count("[INST]<tool_response>") == 2 and "<tool_call>" in text

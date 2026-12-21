@@ -15,6 +15,7 @@ for this project:
 torch / transformers / peft are imported inside functions, so the rest of the package (and the
 test suite) runs without them.
 """
+import json
 import os
 import time
 from dataclasses import dataclass, field
@@ -105,11 +106,14 @@ def _pretrained(cls, model_id, **kw):
         return cls.from_pretrained(model_id, **kw)
 
 
-# Mistral Small 3.x (V7-Tekken) prompt format, for repos whose tokenizer carries no template.
+# Mistral Small 3.x (V7-Tekken) prompt format. Used for every Mistral model, not only repos that
+# ship no template: the repo templates refuse roles that do not alternate user/assistant, and the
+# agent's chats hold tool results. A tool result (already wrapped in <tool_response> by
+# hermes_format.to_hermes) is shown as an [INST] turn.
 MISTRAL_TEMPLATE = (
     "{{ bos_token }}{% for m in messages %}"
     "{% if m['role'] == 'system' %}[SYSTEM_PROMPT]{{ m['content'] }}[/SYSTEM_PROMPT]"
-    "{% elif m['role'] == 'user' %}[INST]{{ m['content'] }}[/INST]"
+    "{% elif m['role'] in ('user', 'tool') %}[INST]{{ m['content'] }}[/INST]"
     "{% elif m['role'] == 'assistant' %}{{ m['content'] }}{{ eos_token }}{% endif %}"
     "{% endfor %}")
 
@@ -120,8 +124,12 @@ def _tokenizer(model_id):
     if model_id.lower().startswith("mistralai/"):
         kw["fix_mistral_regex"] = True    # known bad pre-tokenizer regex in these repos
     tok = _pretrained(AutoTokenizer, model_id, **kw)
-    if getattr(tok, "chat_template", None) is None and "mistral" in model_id.lower():
-        tok.chat_template = MISTRAL_TEMPLATE      # repos that ship only tekken.json have none
+    if "mistral" in model_id.lower():
+        own = getattr(tok, "chat_template", None)
+        if own and os.environ.get("SLEEP_TEMPLATE_DUMP"):    # kept for later inspection
+            with open(os.environ["SLEEP_TEMPLATE_DUMP"], "w", encoding="utf-8") as f:
+                f.write(own if isinstance(own, str) else json.dumps(own))
+        tok.chat_template = MISTRAL_TEMPLATE
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     return tok
@@ -168,6 +176,18 @@ def _decode(tok, ids, thinks: bool = False) -> str:
     return tok.decode(ids, skip_special_tokens=True).strip()
 
 
+def reply_text(tok, ids) -> str:
+    """A chat reply without special tokens, except a native [TOOL_CALLS] marker (Mistral), which
+    hermes_format.parse_reply reads as a tool call."""
+    raw = tok.decode(ids, skip_special_tokens=False)
+    if "[TOOL_CALLS]" not in raw:
+        return tok.decode(ids, skip_special_tokens=True).strip()
+    for t in tok.all_special_tokens:
+        if t != "[TOOL_CALLS]":
+            raw = raw.replace(t, "")
+    return raw.strip()
+
+
 def _model_class(model_id):
     """Text-only checkpoints load as causal LMs; Mistral Small 3.x ships with a vision tower and
     loads as an image-text-to-text model, used here with text only."""
@@ -188,7 +208,8 @@ def _load(model_id, adapter_path=None, quant4=False, quant8=False):
     key = (model_id, adapter_path, quant4) + (("8bit",) if quant8 else ())
     if _LIVE["key"] == key:
         return _LIVE["model"], _LIVE["tok"]
-    if _LIVE["model"] is not None and _LIVE["key"][0] == model_id and not (quant4 or quant8):
+    if (_LIVE["model"] is not None and _LIVE["key"][0] == model_id
+            and _LIVE["key"][2:] == key[2:]):          # same model, same quantization
         t0 = time.time()
         model = _swap_adapter(_LIVE["model"], bool(_LIVE["key"][1]), adapter_path)
         _LIVE.update(key=key, model=model)
@@ -244,6 +265,8 @@ def apply_random_expert(model, seed: int, rank: int, scale: float, layer_frac: f
     import torch
     g = torch.Generator(device="cpu").manual_seed(int(seed))
     pick = _random.Random(int(seed))
+    if _quantized(model):
+        return _expert_hooks(model, g, pick, rank, scale, layer_frac)
     ffn = [p for n, p in model.named_parameters()
            if p.ndim == 2 and "weight" in n and "mlp" in n and "lora" not in n]
     chosen = [p for p in ffn if pick.random() < layer_frac] or ffn[:1]
@@ -262,11 +285,49 @@ def apply_random_expert(model, seed: int, rank: int, scale: float, layer_frac: f
     return deltas
 
 
+def _quantized(model) -> bool:
+    return bool(getattr(model, "is_loaded_in_4bit", False) or getattr(model, "is_loaded_in_8bit", False)
+                or getattr(getattr(model, "base_model", None), "is_loaded_in_4bit", False))
+
+
+def _expert_hooks(model, g, pick, rank, scale, layer_frac):
+    """The same random low-rank expert for a 4-bit model, whose packed weights cannot be added
+    to: a forward hook adds x @ (A @ B)^T to the chosen FFN layers' output, scaled against the
+    dequantized weight's norm. Undo = remove the hooks."""
+    import torch
+    ffn = [(n, m) for n, m in model.named_modules()
+           if "mlp" in n and "lora" not in n and not list(m.children())
+           and hasattr(m, "in_features") and hasattr(m, "weight")]
+    chosen = [m for _, m in ffn if pick.random() < layer_frac] or [m for _, m in ffn[:1]]
+    hooks = []
+    for m in chosen:
+        w = m.weight
+        if getattr(w, "quant_state", None) is not None:
+            import bitsandbytes.functional as bnbf
+            wn = bnbf.dequantize_4bit(w.data, w.quant_state).float().norm()
+        else:
+            wn = w.float().norm()
+        out_f, in_f = m.out_features, m.in_features
+        a = torch.randn(out_f, rank, generator=g).to(w.device, torch.bfloat16)
+        b = torch.randn(rank, in_f, generator=g).to(w.device, torch.bfloat16)
+        dn = (a.float() @ b.float()).norm()
+        c = float(scale * wn / dn) if dn > 0 else 0.0
+
+        def hook(mod, inp, out, a=a, b=b, c=c):
+            x = inp[0]
+            return out + ((x.to(b.dtype) @ b.T) @ a.T).to(out.dtype) * c
+        hooks.append(("hook", m.register_forward_hook(hook)))
+    return hooks
+
+
 def remove_expert(deltas):
     import torch
     with torch.no_grad():
         for p, d in deltas:
-            p.sub_(d)
+            if p == "hook":
+                d.remove()
+            else:
+                p.sub_(d)
 
 
 # ---------- generator ----------
@@ -292,7 +353,9 @@ class HFGenerator:
     thinks: bool = False               # a reasoning model: keep only what follows </think>
 
     def _model(self):
-        return _load(self.model_id or self.cfg.model_id, self.adapter_path, self.quant4, self.quant8)
+        quant4 = self.quant4 or (not self.model_id or self.model_id == self.cfg.model_id) \
+            and getattr(self.cfg, "load_4bit", False) and not self.quant8
+        return _load(self.model_id or self.cfg.model_id, self.adapter_path, quant4, self.quant8)
 
     def generate_many(self, system: str, prompts: list, max_new_tokens: int = 512,
                       temperature: float = 0.0, expert_seed: Optional[int] = None) -> list:
@@ -342,7 +405,7 @@ class HFGenerator:
                                  temperature=max(temperature, 1e-5),
                                  pad_token_id=tok.pad_token_id)
         new = out[0][ids.shape[1]:]
-        return tok.decode(new, skip_special_tokens=True).strip(), ids.shape[1], len(new)
+        return reply_text(tok, new), ids.shape[1], len(new)
 
     def loss_many(self, examples: list) -> list:
         """Mean per-token loss on each example's completion under this model."""
@@ -497,12 +560,19 @@ class HFTrainer:
                                   TrainingArguments)
         t = self.cfg.train
         tok = _tokenizer(self.cfg.model_id)
-        log("LoRA: loading base model")
-        model = _pretrained(AutoModelForCausalLM, self.cfg.model_id,
-                            torch_dtype=torch.bfloat16, device_map="auto")
+        log("LoRA: loading base model" + (" (4-bit, QLoRA)" if self.cfg.load_4bit else ""))
+        kw_m = {"torch_dtype": torch.bfloat16, "device_map": "auto"}
+        if self.cfg.load_4bit:
+            from transformers import BitsAndBytesConfig
+            kw_m["quantization_config"] = BitsAndBytesConfig(
+                load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=torch.bfloat16)
+        cls = AutoModelForCausalLM if not self.cfg.load_4bit else _model_class(self.cfg.model_id)
+        model = _pretrained(cls, self.cfg.model_id, **kw_m)
         log("LoRA: wrapping with a fresh adapter")
+        targets = getattr(t, "lora_target_regex", "") or list(t.lora_targets)
         model = get_peft_model(model, LoraConfig(
-            r=t.lora_rank, lora_alpha=t.lora_alpha, target_modules=list(t.lora_targets),
+            r=t.lora_rank, lora_alpha=t.lora_alpha, target_modules=targets,
             lora_dropout=0.0, bias="none", task_type="CAUSAL_LM"))
         model.config.use_cache = False
         model.enable_input_require_grads()
@@ -538,7 +608,8 @@ class HFTrainer:
                 log(f"  step {state.global_step}/{state.max_steps} loss={h.get('loss', '?')}")
 
         log(f"LoRA: {len(rows)} examples, {steps} steps, lr {t.learning_rate}, "
-            f"batch {micro}x{accum}, loss on {t.loss_on}, targets {','.join(t.lora_targets)}")
+            f"batch {micro}x{accum}, loss on {t.loss_on}, targets "
+            f"{getattr(t, 'lora_target_regex', '') or ','.join(t.lora_targets)}")
         t0 = time.time()
         Trainer(model=model, args=TrainingArguments(**kw), train_dataset=ds,
                 data_collator=collate, callbacks=[Beat()]).train()

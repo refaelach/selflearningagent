@@ -74,3 +74,13 @@ What the run shows:
   3 passed at 0.83; on day 4's requests the same adapter agreed with base on 2 of 4).
 - **Reliability.** One dreamer exam reply was empty after retries (slow server, client gave up).
 - **General knowledge** (570 MMLU questions): base 64.7%, after night 3 65.1%, after night 5 62.8%.
+
+## Next: v3, a stronger agent model
+
+Same pilot, both arms on Mistral Small 3.1 24B (owner approved 2026-12-21) instead of Hermes 3 8B:
+`--agent mistral-small-3.1-24b`. Served and trained in 4-bit (QLoRA, language model only).
+Tool calls keep the text protocol the server already speaks (signatures in the system prompt,
+`<tool_call>` JSON out; a native `[TOOL_CALLS]` list is read too). Before day 1 the run checks
+that the model calls the office tools in that form (`tool_smoke.json`) and stops if not. Hermes
+waits up to an hour per reply (both arms). Behaviour probes now carry over from earlier days (up
+to 30), so the gate sees more than one day's 4-10 requests.

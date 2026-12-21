@@ -50,12 +50,16 @@ def load_session() -> dict:
 
 
 def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536,
-                stock: bool = False, plugins: tuple = (), eager_tools: bool = False) -> str:
+                stock: bool = False, plugins: tuple = (), eager_tools: bool = False,
+                request_timeout: int = 0) -> str:
     """Hermes config for one arm. Same for both arms except the dreamer memory provider.
     stock: Hermes's own background memory/skill review stays on (its default interval), as in a
     normal install. Off only in the older one-day experiments.
     eager_tools: Hermes's documented tools.tool_search.enabled: off, so plugin tools reach the model
-    with their full schemas instead of behind the tool_search/tool_describe/tool_call bridge."""
+    with their full schemas instead of behind the tool_search/tool_describe/tool_call bridge.
+    request_timeout: seconds Hermes waits on one model call (its documented
+    providers.<id>.request_timeout_seconds / stale_timeout_seconds and
+    agent.local_stream_stale_timeout); 0 = Hermes's defaults. For a slow local model."""
     lines = [
         "model:", f"  default: {MODEL_NAME}", "  provider: custom",
         f"  base_url: http://127.0.0.1:{port}/v1", "  api_key: local",
@@ -78,6 +82,10 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
     lines += ["auxiliary:", "  compression:", "    provider: main", f"    model: {MODEL_NAME}"]
     if eager_tools:
         lines += ["tools:", "  tool_search:", "    enabled: \"off\""]
+    if request_timeout > 0:
+        lines += ["providers:", "  custom:", f"    request_timeout_seconds: {request_timeout}",
+                  f"    stale_timeout_seconds: {request_timeout}",
+                  "agent:", f"  local_stream_stale_timeout: {request_timeout}"]
     enabled = (["dreamer"] if dreamer else []) + list(plugins)
     if enabled:
         lines += ["plugins:", "  enabled:"] + [f"    - {p}" for p in enabled]
@@ -85,13 +93,14 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
 
 
 def setup_home(home: str, port: int, dreamer: bool, compress_at: int,
-               stock: bool = False, plugins: dict = None, eager_tools: bool = False) -> None:
+               stock: bool = False, plugins: dict = None, eager_tools: bool = False,
+               request_timeout: int = 0) -> None:
     """plugins: {name: source dir} of extra Hermes plugins to install and enable (both arms)."""
     os.makedirs(home, exist_ok=True)
     plugins = plugins or {}
     with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
         f.write(config_yaml(port, dreamer, compress_at, stock=stock, plugins=tuple(plugins),
-                            eager_tools=eager_tools))
+                            eager_tools=eager_tools, request_timeout=request_timeout))
     if dreamer:
         shutil.copytree(PLUGIN, os.path.join(home, "plugins", "dreamer"), dirs_exist_ok=True)
     for name, src in plugins.items():

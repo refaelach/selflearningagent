@@ -133,12 +133,53 @@ def _user(arm: str) -> str:
     return pre + arm if pre else ""
 
 
-def setup_home(home: str, port: int, dreamer: bool, compress_at: int) -> None:
+def setup_home(home: str, port: int, dreamer: bool, compress_at: int,
+               request_timeout: int = 0) -> None:
     """Stock Hermes config for one arm, with the office plugin installed. The office tools are
     eager (tool_search off): on day 1 of the first GPU run the 8B agent reached them only through
-    tool_call, never opened tool_describe, guessed every argument name, and no write landed."""
+    tool_call, never opened tool_describe, guessed every argument name, and no write landed.
+    request_timeout: how long Hermes waits on one reply (a 24B agent in 4-bit is slow; v2d's 8B
+    already had one exam reply given up on)."""
     ctx.setup_home(home, port, dreamer, compress_at, stock=True, plugins={"office": PLUGIN},
-                   eager_tools=True)
+                   eager_tools=True, request_timeout=request_timeout)
+
+
+SMOKE = ["morning! can u check the inbox pls", "whats the passport number of Ion Rusu?",
+         "anything new in the Medical group?"]
+
+
+def tool_smoke(gen, out: str, need: int = 2) -> dict:
+    """Before any day: the served model, given the office tools the way the server shows them,
+    must answer at least `need` of three plain requests with a tool call the server can parse.
+    A model that cannot would waste the whole run. Office state is not touched."""
+    from sleepcycle.hermes_format import parse_reply, to_hermes
+    system = PERSONA.format(weekday=WEEKDAY[1], date=office.DATES[1])
+    rows = []
+    for req in SMOKE:
+        msgs = to_hermes([{"role": "system", "content": system}, {"role": "user", "content": req}],
+                         office.SCHEMAS)
+        text = gen.complete(msgs, max_new_tokens=200)[0]
+        calls = [c["function"]["name"] for c in parse_reply(text).get("tool_calls") or []]
+        rows.append({"request": req, "reply": text, "calls": calls})
+    res = {"ok": sum(bool(r["calls"]) for r in rows) >= need, "rows": rows}
+    with open(os.path.join(out, "tool_smoke.json"), "w", encoding="utf-8") as f:
+        json.dump(res, f, indent=2)
+    print(f"tool smoke test: {sum(bool(r['calls']) for r in rows)}/{len(rows)} with a call "
+          f"{[r['calls'] for r in rows]}", flush=True)
+    return res
+
+
+def probe_bank(bank: list, new: list, cap: int = 30) -> list:
+    """Behaviour probes kept from night to night: today's plus earlier days', newest first, at
+    most `cap`. v2d's nights had 4-10 probes each: night 3's adapter passed at 5 of 6 and then
+    agreed with the base model on 2 of day 4's 4 requests."""
+    seen, out = set(), []
+    for p in list(new) + list(bank):
+        key = json.dumps(p.get("messages", [])[-1:], sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+    return out[:cap]
 
 
 def _hermes(args: list, home: str, port: int, arm: str, extra_env: dict = None) -> None:
@@ -270,6 +311,10 @@ def main(argv=None):
                     help="0 = Hermes default (75%% of the context window)")
     ap.add_argument("--mmlu", type=int, default=0)
     ap.add_argument("--organizer", default="mistral-small-3.1-24b")
+    ap.add_argument("--agent", default="hermes-3-8b", help="a name in config.AGENTS")
+    ap.add_argument("--request-timeout", type=int, default=-1,
+                    help="seconds Hermes waits on one reply; -1 = 3600 for a 4-bit agent, else "
+                         "Hermes's default")
     ap.add_argument("--dreams", type=int, default=60)
     ap.add_argument("--keep", type=int, default=15)
     ap.add_argument("--nap-rounds", type=int, default=2)
@@ -288,14 +333,19 @@ def main(argv=None):
     from sleepcycle import benchmark, longterm
     from sleepcycle.agent import Sleeper
     from sleepcycle.backends import HFTrainer, preflight
-    from sleepcycle.config import DEFAULT, ORGANIZERS
+    from sleepcycle.config import AGENTS, ORGANIZERS
     from sleepcycle.server import Brain, serve
+    base = AGENTS[a.agent]
     org = dataclasses.replace(ORGANIZERS[a.organizer], method="factlog")
-    cfg = dataclasses.replace(DEFAULT, organizer=org, sleep=dataclasses.replace(
-        DEFAULT.sleep, rounds=a.nap_rounds, dreams_per_round=a.dreams, keep_per_round=a.keep))
+    cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
+        base.sleep, rounds=a.nap_rounds, dreams_per_round=a.dreams, keep_per_round=a.keep))
+    timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)
     preflight(cfg)
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
+    os.environ.setdefault("SLEEP_TEMPLATE_DUMP", os.path.join(out, "repo_chat_template.txt"))
+    print(f"agent {a.agent}: {cfg.model_id}" + (" (4-bit)" if cfg.load_4bit else "")
+          + f", request timeout {timeout or 'Hermes default'}", flush=True)
     if os.environ.get("AGENT_USER_PREFIX"):   # agents can pass through out/, not list or read it
         os.umask(0o077)
         os.chmod(out, 0o711)
@@ -303,8 +353,13 @@ def main(argv=None):
     brain = Brain(trainer, cfg, os.path.join(out, "naps"))
     srv = serve(brain, a.port)
     today = {"day": 0}
-    brain.night_inputs = lambda msgs: night_inputs(msgs, today["day"],
-                                                   list(brain.tools_seen.values()))
+    bank = []
+
+    def inputs(msgs):
+        text, tex, probes = night_inputs(msgs, today["day"], list(brain.tools_seen.values()))
+        bank[:] = probe_bank(bank, probes)
+        return text, tex, list(bank)
+    brain.night_inputs = inputs
     sp = os.path.join(out, "state.json")
     state = json.load(open(sp)) if os.path.exists(sp) else {"done": 0, "lived": {},
                                                             "days": {}, "nights": [],
@@ -325,11 +380,19 @@ def main(argv=None):
     offices = {arm: os.path.join(out, arm, "office.json") for arm in ARMS}
     for arm in ARMS:
         if not os.path.isdir(homes[arm]):
-            setup_home(homes[arm], a.port, arm == "dreamer", a.compress_at)
+            setup_home(homes[arm], a.port, arm == "dreamer", a.compress_at, timeout)
         if not os.path.exists(offices[arm]):
             office.Office(offices[arm]).save()
     bench = ctx._bench(a.mmlu)
     try:
+        if "smoke" not in state:
+            brain.use(sleepers["hermes"])
+            sm = tool_smoke(brain.gen(), out)
+            if not sm["ok"]:
+                raise SystemExit("tool smoke test failed: the agent model does not call the "
+                                 "office tools in a form the server reads (tool_smoke.json)")
+            state["smoke"] = [r["calls"] for r in sm["rows"]]
+            save_state(out, state)
         if bench and "base" not in state["mmlu"]:
             brain.use(sleepers["hermes"])
             m = benchmark.score(brain.gen(), bench)
