@@ -97,7 +97,8 @@ class Sleeper:
     memory: Optional[list] = None     # long-term facts across nights (None: single nights)
     day: int = 0                      # nights slept with long-term memory
 
-    def nap(self, text, n_turns: int = 0, tool_examples: list = None) -> dict:
+    def nap(self, text, n_turns: int = 0, tool_examples: list = None,
+            behavior_probes: list = None) -> dict:
         """text: one episode, or a list of episodes (each judged and dreamed on its own).
         tool_examples: the day's tool calls that worked (toolpractice.py), or None."""
         i = len(self.naps)                    # every attempt gets its own folder and row
@@ -119,7 +120,8 @@ class Sleeper:
         try:
             rep = run_night(day, night, self.trainer, self.cfg, init_adapter=self.adapter,
                             replay=self.replay, expert_pool=self.pool, memory=self.memory,
-                            day=self.day, tool_examples=tool_examples)
+                            day=self.day, tool_examples=tool_examples,
+                            behavior_probes=behavior_probes)
         except Exception as e:                # never leave the agent half-updated
             import traceback
             traceback.print_exc()

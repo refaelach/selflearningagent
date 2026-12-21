@@ -148,3 +148,51 @@ def _same(a: list, b: list) -> bool:
             if da.get(k) != db.get(k):
                 return False
     return True
+
+
+# ---------- behaviour retention (gate) ----------
+# Self-supervised, no answer key: the base model's next action on today's requests is the
+# reference, and a kept adapter must still choose the same kind of action (a plain reply, or a
+# call to the same tool). A call to a tool the prompt does not offer never agrees. The tool pilot's
+# night-1 adapter passed recall and general-answer retention, then on day 2 answered small talk
+# with a made-up "traffic_report" tool and handed the office work to background helpers (0/10).
+
+
+def probes(history: list, system: str, tools: list, max_chars: int = MAX_CHARS) -> list:
+    """One probe per user message of the day: the role prompt with the given tools, and that
+    message alone. {"messages", "tools"}; tools are the names the prompt offers."""
+    names = sorted({(t.get("function") or t).get("name") for t in tools or []} - {None})
+    out = []
+    for m in history:
+        if m.get("role") != "user" or not isinstance(m.get("content"), str):
+            continue
+        msgs = to_hermes([{"role": "system", "content": system}, m], tools)
+        if sum(len(x["content"]) for x in msgs) <= max_chars:
+            out.append({"messages": msgs, "tools": names})
+    return out
+
+
+def action(text: str, offered: list) -> tuple:
+    """("reply", "") for a plain answer, ("call", first tool name) for a tool call, and
+    ("unknown", name) for a call to a tool the prompt does not offer."""
+    calls = calls_of(text)
+    if not calls:
+        return ("reply", "")
+    name = calls[0][0]
+    return ("call", name) if name in offered else ("unknown", name)
+
+
+def behavior_reference(gen, probe_list: list, max_new_tokens: int = 200) -> list:
+    return [action(gen.complete(p["messages"], max_new_tokens=max_new_tokens)[0], p["tools"])
+            for p in probe_list]
+
+
+def behavior_score(gen, probe_list: list, reference: list, max_new_tokens: int = 200) -> float:
+    """Share of probes where the model acts as the base model did. A made-up tool never counts."""
+    if not probe_list:
+        return 1.0
+    ok = 0
+    for p, ref in zip(probe_list, reference):
+        a = action(gen.complete(p["messages"], max_new_tokens=max_new_tokens)[0], p["tools"])
+        ok += a[0] != "unknown" and a == ref
+    return ok / len(probe_list)

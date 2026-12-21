@@ -44,6 +44,13 @@ def batch_plan(effective_batch: int, micro: int) -> tuple:
     return micro, max(1, eff // micro)
 
 
+def token_micro(micro: int, longest: int, budget: int) -> int:
+    """Rows per micro-batch so that rows x longest row stays within the token budget (>= 1)."""
+    if budget <= 0 or longest <= 0:
+        return max(1, int(micro or 1))
+    return max(1, min(int(micro or 1), budget // longest))
+
+
 def mask_prompt(input_ids: list, prompt_len: int) -> list:
     """Labels for completion-only loss: -100 over the prompt tokens."""
     n = min(max(prompt_len, 0), len(input_ids))
@@ -503,7 +510,9 @@ class HFTrainer:
         encode = encode_example if t.loss_on == "completion" else encode_full
         rows = [encode(tok, ex, t.max_seq_len) for ex in examples]
         ds = Dataset.from_list(rows)
-        micro, accum = batch_plan(t.effective_batch_size, t.train_micro_batch)
+        longest = max((r["length"] for r in rows), default=0)
+        micro, accum = batch_plan(t.effective_batch_size, token_micro(
+            t.train_micro_batch, longest, getattr(t, "train_token_budget", 0)))
         steps = train_steps(t, len(rows))
         import inspect
         kw = dict(output_dir=out_dir, per_device_train_batch_size=micro,

@@ -110,14 +110,17 @@ def cap_replay(replay: list, facts: list, cap: int, text_of) -> list:
 
 def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
               prior_memory: str = "", init_adapter=None, replay=None, expert_pool=None,
-              memory: list = None, day: int = 0, tool_examples: list = None) -> dict:
+              memory: list = None, day: int = 0, tool_examples: list = None,
+              behavior_probes: list = None) -> dict:
     """memory: long-term facts from earlier nights (longterm.Fact), or None for a single night.
     With it, the store is updated in out_dir/longterm.json, the old facts worth keeping are
     replayed as one more episode, and `replay` (old kept examples) keeps only the examples of
     the facts replayed tonight.
     tool_examples: today's tool calls that worked (toolpractice.examples), for the tool-use
     experiment. They join the distillation set with the old ones (kind "tool" in `replay`), and
-    a held-out share gates it: the kept adapter must still make those calls."""
+    a held-out share gates it: the kept adapter must still make those calls.
+    behavior_probes: today's requests (toolpractice.probes). Every kept adapter must act on them
+    as the base model does (reply vs which tool) at least cfg.sleep.behavior_floor of the time."""
     s = cfg.sleep
     os.makedirs(out_dir, exist_ok=True)
     episodes = load_day(day_dir)
@@ -257,12 +260,34 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             return True, None
         t = toolpractice.score(trainer.generator_with(adapter), tool_hold)
         return t >= tool_before, t
+    behave, behave_ref = [], []
+    if behavior_probes:
+        ref = toolpractice.behavior_reference(base_gen, behavior_probes)
+        keep = [i for i, r in enumerate(ref) if r[0] != "unknown"]   # base's own slips don't count
+        behave, behave_ref = [behavior_probes[i] for i in keep], [ref[i] for i in keep]
+        bed = toolpractice.behavior_score(self_gen, behave, behave_ref) if behave else None
+        report["behavior"] = {"probes": len(behave), "floor": s.behavior_floor, "bedtime": bed,
+                              "candidates": []}
+        log(f"gate before sleep: behaviour {bed} on {len(behave)} of today's requests "
+            f"(base model's own action = reference)")
+
+    def behaves(adapter):
+        """True if the adapter acts on today's requests as the base model does, often enough."""
+        if not behave:
+            return True
+        b = toolpractice.behavior_score(trainer.generator_with(adapter), behave, behave_ref)
+        ok = b >= s.behavior_floor
+        report["behavior"]["candidates"].append({"adapter": str(adapter), "score": b, "kept": ok})
+        log(f"behaviour check: {b:.3f} (floor {s.behavior_floor}) -> {'pass' if ok else 'FAIL'}")
+        return ok
     drift = drift_check(trainer, cfg)
     report["drift"] = {"items": len(drift[0]), "floor": s.drift_floor} if drift else None
 
     def judge_(adapter, best, strict=True):
-        return _judge(trainer, adapter, hold_p, reference, best, s.retention_floor, base_gen,
-                      strict, drift, s.drift_floor, s.accept_ties)
+        recall, ret, ok, agree = _judge(trainer, adapter, hold_p, reference, best,
+                                        s.retention_floor, base_gen, strict, drift,
+                                        s.drift_floor, s.accept_ties)
+        return recall, ret, ok and behaves(adapter), agree
 
     # Self-rehearsal: the base model's own general answers go into every task adapter's
     # training set (not the comprehension adapter, not kept.jsonl).

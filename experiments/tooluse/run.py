@@ -237,7 +237,7 @@ def _tool_name(t: dict) -> str:
 
 
 def night_inputs(hist: list, day: int, tools: list) -> tuple:
-    """(text, tool examples) for the dreamer's night, from the whole day's session as Hermes
+    """(text, tool examples, behaviour probes) for the dreamer's night, from the whole day's session as Hermes
     hands it to the dreamer plugin. Text: what the world said (the manager's messages and the
     tools' replies). Practice examples carry the role line and only the tools the agent called
     that day: Hermes's whole prompt and its ~30 tool schemas are far past the 4096-token
@@ -247,7 +247,11 @@ def night_inputs(hist: list, day: int, tools: list) -> tuple:
     used = {(c.get("function") or {}).get("name") for m in hist for c in m.get("tool_calls") or []}
     tl = [t for t in tools or [] if _tool_name(t) in used]
     system = PERSONA.format(weekday=WEEKDAY[day], date=office.DATES[day])
-    return text, toolpractice.examples(hist, system, tl)
+    # Behaviour probes: each of today's messages with all the office tools on offer, so the gate
+    # can see the agent still picks a reply or the same tool as the base model (and no made-up one).
+    office_names = {sch["name"] for sch in office.SCHEMAS}
+    probes = toolpractice.probes(hist, system, [t for t in tools or [] if _tool_name(t) in office_names])
+    return text, toolpractice.examples(hist, system, tl), probes
 
 
 def save_state(out: str, state: dict) -> None:

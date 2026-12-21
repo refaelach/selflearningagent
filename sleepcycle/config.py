@@ -38,6 +38,10 @@ class TrainConfig:
     # 8 x 4 = the same 32 per update as 4 x 8, with fewer, fuller GPU passes (48 GB L40S; the
     # 15-day run spent ~31 of a night's ~41 minutes training).
     train_micro_batch: int = 8
+    # Rows per micro-batch also obey a token budget: micro * longest row <= this. Eight 4k-token
+    # tool examples need ~17 GB of logits alone (128k vocabulary); the tool pilot's night 2 ran
+    # out of GPU memory there. Short fact rows keep the full micro-batch.
+    train_token_budget: int = 8192
     grad_checkpoint: bool = True
     lora_targets: tuple = ("q_proj", "k_proj", "v_proj", "o_proj",
                            "gate_proj", "up_proj", "down_proj")
@@ -85,6 +89,10 @@ class SleepConfig:
     # the agent at bedtime. Only when the night is given tool examples (tool-use experiment).
     tool_holdout_frac: float = 0.2
     tool_replay_cap: int = 40         # old tool examples kept from night to night (newest first)
+    # Behaviour retention (toolpractice.behavior_score): on today's requests the kept adapter must
+    # act as the base model does (plain reply vs which tool) at least this often. Only when the
+    # night is given behaviour probes. Gates every candidate, like general-answer retention.
+    behavior_floor: float = 0.8
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per

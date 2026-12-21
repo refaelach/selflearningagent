@@ -395,9 +395,10 @@ def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
             assert ("DREAMER_NIGHT_SESSION" in extra_env) == (arm == "dreamer")
             if arm == "dreamer":               # what the plugin sends when Hermes ends the day
                 b = cap["brain"]
-                text, tex = b.night_inputs(hist)
+                text, tex, probes = b.night_inputs(hist)
                 naps.append((day, text, len(tex)))
-                row = b.nap(hist, text=text, tool_examples=tex)
+                assert probes and all(p["tools"] for p in probes)    # every message, office tools
+                row = b.nap(hist, text=text, tool_examples=tex, behavior_probes=probes)
                 with open(extra_env["DREAMER_LOG"], "a") as f:
                     f.write(json.dumps(row, default=str) + "\n")
         else:
@@ -464,3 +465,61 @@ def test_dreamer_plugin_sleeps_on_the_whole_session(monkeypatch, tmp_path):
     p.shutdown()
     p.shutdown()
     assert len(sent) == 1 and sent[0]["session"] is True and sent[0]["messages"] == session
+
+
+def test_token_budget_shrinks_the_micro_batch_for_long_rows():
+    from sleepcycle.backends import token_micro, batch_plan
+    assert token_micro(8, 300, 8192) == 8                 # short fact rows: full micro-batch
+    assert token_micro(8, 4096, 8192) == 2                # long tool rows: two at a time
+    assert token_micro(8, 9000, 8192) == 1 and token_micro(8, 4096, 0) == 8
+    assert batch_plan(32, token_micro(8, 4096, 8192)) == (2, 16)   # same 32 per update
+
+
+def _probe_history():
+    return [{"role": "user", "content": "PROBE morning, traffic was insane"},
+            {"role": "assistant", "content": "Good morning!"},
+            {"role": "user", "content": "PROBE thanks, bye"}]
+
+
+def test_behaviour_probes_offer_the_tools_and_spot_made_up_ones():
+    tools = [{"type": "function", "function": s} for s in office.SCHEMAS]
+    ps = toolpractice.probes(_probe_history(), "SYSTEM", tools)
+    assert len(ps) == 2 and "medical_group_read" in ps[0]["tools"]
+    assert ps[0]["messages"][-1]["content"].startswith("PROBE morning")
+    names = ps[0]["tools"]
+    assert toolpractice.action("Good morning!", names) == ("reply", "")
+    assert toolpractice.action('<tool_call>{"name": "email_inbox", "arguments": {}}</tool_call>',
+                               names) == ("call", "email_inbox")
+    assert toolpractice.action('<tool_call>{"name": "traffic_report", "arguments": {}}'
+                               '</tool_call>', names)[0] == "unknown"
+
+
+class _MadeUpTools(FakeTrainer):
+    """Every trained adapter answers the day's messages with a tool that does not exist."""
+    def generator_with(self, adapter):
+        g = super().generator_with(adapter)
+        if adapter is None:
+            return g
+        inner = g.complete
+
+        def complete(messages, max_new_tokens=0, temperature=0.0):
+            last = messages[-1]["content"] if messages else ""
+            if "PROBE" in last:
+                return '<tool_call>{"name": "traffic_report", "arguments": {}}</tool_call>', 10, 5
+            return inner(messages, max_new_tokens, temperature)
+        g.complete = complete
+        return g
+
+
+def test_night_keeps_no_adapter_that_stops_acting_like_the_agent(tmp_path):
+    d = tmp_path / "day"
+    d.mkdir()
+    (d / "s1.md").write_text("codename = Bluefin\nlaunch = March 3\nstaging = kestrel-02\n")
+    tools = [{"type": "function", "function": s} for s in office.SCHEMAS]
+    ps = toolpractice.probes(_probe_history(), "SYSTEM", tools)
+    ok = run_night(str(d), str(tmp_path / "ok"), FakeTrainer(), DEFAULT, behavior_probes=ps)
+    assert ok["slept"] and ok["behavior"]["probes"] == 2
+    assert all(c["score"] == 1.0 for c in ok["behavior"]["candidates"])
+    bad = run_night(str(d), str(tmp_path / "bad"), _MadeUpTools(), DEFAULT, behavior_probes=ps)
+    assert not bad["slept"] and bad["behavior"]["candidates"]
+    assert all(not c["kept"] and c["score"] == 0.0 for c in bad["behavior"]["candidates"])

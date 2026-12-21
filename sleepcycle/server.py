@@ -93,7 +93,7 @@ class Brain:
             f.write(json.dumps(row) + "\n")
 
     def nap(self, messages: list, episode_turns: int = 0, text=None,
-            tool_examples: list = None) -> dict:
+            tool_examples: list = None, behavior_probes: list = None) -> dict:
         """episode_turns > 0: cut the messages into episodes of that many user turns. A long day
         as one episode is too much for the judge to read (a 96-turn day gave 0 real dreams)."""
         if text is not None:               # the caller built the night's text itself
@@ -107,7 +107,8 @@ class Brain:
             return {"slept": False, "skipped": "frozen" if self.frozen else "empty"}
         with self.lock:
             return self.sleeper.nap(text, n_turns=sum(m.get("role") == "user" for m in messages),
-                                    tool_examples=tool_examples)
+                                    tool_examples=tool_examples,
+                                    behavior_probes=behavior_probes)
 
     def state(self) -> dict:
         return {"adapter": self.sleeper.adapter, "naps": self.sleeper.naps, "frozen": self.frozen}
@@ -188,9 +189,10 @@ def make_handler(brain: Brain):
                     return self._stream(out) if body.get("stream") else self._send(200, out)
                 if self.path == "/nap":
                     if body.get("session") and brain.night_inputs:
-                        text, tex = brain.night_inputs(body.get("messages", []))
+                        text, tex, *more = brain.night_inputs(body.get("messages", []))
                         return self._send(200, brain.nap(body.get("messages", []), text=text,
-                                                         tool_examples=tex))
+                                                         tool_examples=tex,
+                                                         behavior_probes=more[0] if more else None))
                     return self._send(200, brain.nap(body.get("messages", []),
                                                      int(body.get("episode_turns") or 0)))
                 if self.path == "/reset":
