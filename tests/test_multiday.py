@@ -196,3 +196,9 @@ def test_dreamer_plugin_sleeps_once_at_session_end(monkeypatch, tmp_path):
     ex.on_turn_start(1, "what is the codename?")
     ex.shutdown()
     assert len(sent) == 1
+
+
+def test_compress_at_zero_keeps_hermes_default():
+    from experiments.context_loss.run import config_yaml
+    assert "threshold_tokens: 8000" in config_yaml(1, False, 8000, stock=True)
+    assert "threshold_tokens" not in config_yaml(1, True, 0, stock=True)

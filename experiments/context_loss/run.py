@@ -58,7 +58,9 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
         "model:", f"  default: {MODEL_NAME}", "  provider: custom",
         f"  base_url: http://127.0.0.1:{port}/v1", "  api_key: local",
         f"  context_length: {context}",
-        "compression:", "  enabled: true", f"  threshold_tokens: {compress_at}",
+        "compression:", "  enabled: true",
+        # compress_at 0: Hermes's own default (a share of the context window, 75% here)
+        *([f"  threshold_tokens: {compress_at}"] if compress_at > 0 else []),
         # Hermes gives up on a compression after 300s without progress and sends the turn uncompressed.
         # A nap runs inside that window (~10 min on one GPU), so the dreamer arm never compressed at all.
         # Both arms get the long window; it changes nothing for a compression that finishes in time.

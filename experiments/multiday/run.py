@@ -177,7 +177,8 @@ def main(argv=None):
     ap.add_argument("--out", default="runs/multiday")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--days", type=int, default=world.N_DAYS)
-    ap.add_argument("--compress-at", type=int, default=8000)
+    ap.add_argument("--compress-at", type=int, default=8000,
+                    help="0 = Hermes default (75%% of the context window)")
     ap.add_argument("--episode-turns", type=int, default=20)
     ap.add_argument("--mmlu", type=int, default=0)
     ap.add_argument("--organizer", default="mistral-small-3.1-24b")
