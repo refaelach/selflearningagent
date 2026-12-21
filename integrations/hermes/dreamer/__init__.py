@@ -5,6 +5,11 @@ We send those messages to our model server's /nap, which trains them into the mo
 adapter (NREM + REM, gated) and serves the new adapter from the next reply on. Hermes' own
 notes and summary work exactly as without us: this only adds the nap.
 
+Night mode (DREAMER_NIGHT_TURNS > 0): no nap at compression. The plugin keeps what the user
+said in the session (on_turn_start) and sleeps once on it when Hermes ends the session
+(shutdown), in episodes of that many user turns. That is the 15-day setup: work all day, sleep
+at night.
+
 Server address: DREAMER_URL (default http://127.0.0.1:8765).
 """
 import json
@@ -25,12 +30,31 @@ class DreamerProvider(MemoryProvider):
     def initialize(self, session_id: str, **kwargs) -> None:
         self.url = os.environ.get("DREAMER_URL", "http://127.0.0.1:8765").rstrip("/")
         self.log = os.environ.get("DREAMER_LOG", "")
+        self.night = int(os.environ.get("DREAMER_NIGHT_TURNS", "0") or 0)
+        self.said = []
+        self.slept = False
 
     def get_tool_schemas(self) -> list:
         return []
 
+    def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
+        if self.night and message:
+            self.said.append(message)
+
     def on_pre_compress(self, messages, **kwargs) -> str:
-        body = json.dumps({"messages": messages}, default=str).encode()
+        if self.night:                       # night mode sleeps once, at the end of the day
+            return ""
+        self._nap({"messages": messages})
+        return ""
+
+    def shutdown(self) -> None:
+        if self.night and self.said and not self.slept:
+            self.slept = True
+            self._nap({"messages": [{"role": "user", "content": t} for t in self.said],
+                       "episode_turns": self.night})
+
+    def _nap(self, payload: dict) -> None:
+        body = json.dumps(payload, default=str).encode()
         req = urllib.request.Request(self.url + "/nap", body, {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=None) as r:
@@ -46,7 +70,6 @@ class DreamerProvider(MemoryProvider):
         if self.log:
             with open(self.log, "a", encoding="utf-8") as f:
                 f.write(json.dumps(out) + "\n")
-        return ""
 
 
 def register(ctx):

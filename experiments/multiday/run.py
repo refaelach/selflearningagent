@@ -2,9 +2,11 @@
 it make it dumber?
 
 Two agents live the same 15 workdays (world.py), each on its own Hermes home that persists from
-day to day (Hermes's own notes carry over; each day is a new session):
-  hermes   stock Hermes with its notes, on the base model. Never sleeps.
-  dreamer  the same, plus a sleep every night on what the user said that day. Long-term memory
+day to day (each day is a new session; notes, skills and past chats carry over):
+  hermes   stock Hermes as its CLI builds it (all default tools, SOUL.md, background memory and
+           skill review, past-chat search), on the base model. Never sleeps.
+  dreamer  the same, plus the dreamer plugin: when Hermes ends the day's session it sleeps on what
+           the user said that day. Long-term memory
            (sleepcycle/longterm.py) carries the facts from night to night: newest value wins,
            what is used is replayed, what is not used fades.
 Both are served by one loaded model; the server switches between their adapters.
@@ -41,61 +43,113 @@ ARMS = ("hermes", "dreamer")
 
 
 # ---------- inside a Hermes subprocess ----------
+# Both agents are stock Hermes as its CLI builds it (ctx.stock_agent): every default tool, SOUL.md,
+# the background memory/skill review, past-chat search. The dreamer's home adds the dreamer
+# plugin, which sleeps on the day when Hermes ends the session. That is the only difference.
 
-def live_day(port: int, day: int, out_path: str) -> None:
-    """One workday in a new Hermes session; the notes in HERMES_HOME carry over."""
-    msgs = world.days()[day - 1]
-    agent, history, log, compressions = ctx._agent(port), [], [], 0
-    for i, msg in enumerate(ctx._limit("CTX_LIMIT_DAY", msgs)):
+def _as_agent(work: str) -> None:
+    if os.environ.get("AGENT_USER"):
+        ctx.drop_to(os.environ["AGENT_USER"], work)
+
+
+def live_day(port: int, day: int, out_path: str, work: str) -> None:
+    """One workday in a new Hermes session; Hermes's home carries over from day to day."""
+    msgs = ctx._limit("CTX_LIMIT_DAY", world.days()[day - 1])
+    _as_agent(work)
+    agent, history, log, compressions = ctx.stock_agent(port), [], [], 0
+    for i, msg in enumerate(msgs):
         res = agent.run_conversation(msg, conversation_history=history)
         new = res.get("messages", [])
         compressions += len(new) < len(history) + 2
         history = new
-        log.append({"turn": i + 1, "user": msg, "reply": ctx._reply(res)})
+        waited = ctx.wait_for_review()
+        log.append({"turn": i + 1, "user": msg, "reply": ctx._reply(res),
+                    "review_wait_s": round(waited, 1)})
         print(f"day {day} turn {i + 1}/{len(msgs)}", flush=True)
     home = os.environ.get("HERMES_HOME", "")
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump({"day": day, "compressions": compressions, "log": log, "history": history,
                    "notes_chars": ctx.notes_chars(home)}, f, indent=2)
+    agent.shutdown_memory_provider(history)   # session end, as when the CLI exits; dreamer sleeps here
 
 
-def exam(port: int, day: int, day_path: str, out_path: str) -> None:
-    """The exam at the end of `day`, from that day's history; notes restored before each task."""
+def exam_task(port: int, q_path: str, day_path: str, out_path: str, work: str) -> None:
+    """One exam question in a new Hermes session, from the end-of-day history. The parent restores
+    the whole Hermes home before each question, so the exam leaves no trace."""
     with open(day_path, encoding="utf-8") as f:
-        d = json.load(f)
-    key = ctx._limit("CTX_LIMIT_EXAM", world.key(day))
-    mem = os.path.join(os.environ.get("HERMES_HOME", ""), "memories")
-    snap = mem + f".exam{day}"
-    if os.path.isdir(mem):
-        shutil.copytree(mem, snap, dirs_exist_ok=True)
-    answers = []
-    for q in key:
-        if os.path.isdir(snap):
-            shutil.rmtree(mem, ignore_errors=True)
-            shutil.copytree(snap, mem)
-        res = ctx._agent(port).run_conversation(q["prompt"],
-                                                conversation_history=copy.deepcopy(d["history"]))
-        answers.append(ctx._reply(res))
-        print(f"exam day {day} {q['id']} done", flush=True)
-    if os.path.isdir(snap):              # the exam leaves no trace in the notes
-        shutil.rmtree(mem, ignore_errors=True)
-        shutil.copytree(snap, mem)
-        shutil.rmtree(snap, ignore_errors=True)
+        history = json.load(f)["history"]
+    with open(q_path, encoding="utf-8") as f:
+        prompt = json.load(f)["prompt"]
+    _as_agent(work)
+    res = ctx.stock_agent(port).run_conversation(prompt, conversation_history=history)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump({"day": day, "probes": ctx.grade_rows(key, answers)}, f, indent=2)
+        json.dump({"reply": ctx._reply(res)}, f)
 
 
 # ---------- the parent ----------
 
-def _hermes(args: list, home: str, port: int) -> None:
+def _user(arm: str) -> str:
+    pre = os.environ.get("AGENT_USER_PREFIX", "")
+    return pre + arm if pre else ""
+
+
+def _hermes(args: list, home: str, port: int, arm: str, extra_env: dict = None) -> None:
     import subprocess
+    adir = os.path.dirname(home)
+    work = os.path.join(adir, "work")
+    os.makedirs(work, exist_ok=True)
     env = dict(os.environ, HERMES_HOME=home, OPENAI_BASE_URL=f"http://127.0.0.1:{port}/v1",
-               OPENAI_API_KEY="local")
+               OPENAI_API_KEY="local", DREAMER_URL=f"http://127.0.0.1:{port}")
+    for k in ("DREAMER_NIGHT_TURNS", "DREAMER_LOG", "AGENT_USER"):
+        env.pop(k, None)
+    env.update(extra_env or {})
+    if _user(arm):
+        env["AGENT_USER"] = _user(arm)
+        ctx.give(adir, _user(arm))
     if os.environ.get("HERMES_PYTHONPATH"):
         env["PYTHONPATH"] = os.environ["HERMES_PYTHONPATH"]
     py = os.environ.get("HERMES_PYTHON", sys.executable)
-    subprocess.run([py, os.path.abspath(__file__), "--port", str(port)] + args,
-                   env=env, check=True)
+    subprocess.run([py, os.path.abspath(__file__), "--port", str(port), "--work", work] + args,
+                   env=env, check=True, cwd=work)
+
+
+def run_exam(out: str, arm: str, day: int, home: str, port: int) -> dict:
+    """Every question on a copy of the home as it was at the end of the day."""
+    adir = os.path.dirname(home)
+    snap = os.path.join(out, f"snap_{arm}_day{day:02d}")
+    shutil.rmtree(snap, ignore_errors=True)
+    shutil.copytree(home, snap, symlinks=True)
+    day_path = os.path.join(adir, f"day{day:02d}.json")
+    key = ctx._limit("CTX_LIMIT_EXAM", world.key(day))
+    answers = []
+    try:
+        for q in key:
+            shutil.rmtree(home, ignore_errors=True)
+            shutil.copytree(snap, home, symlinks=True)
+            qp, ap = os.path.join(adir, "exam_q.json"), os.path.join(adir, "exam_a.json")
+            with open(qp, "w", encoding="utf-8") as f:
+                json.dump({"prompt": q["prompt"]}, f)
+            if os.path.exists(ap):
+                os.remove(ap)
+            _hermes(["--exam-q", qp, "--day-path", day_path, "--out-path", ap], home, port, arm)
+            answers.append(json.load(open(ap, encoding="utf-8"))["reply"])
+            print(f"exam day {day} {arm} {q['id']} done", flush=True)
+    finally:                                  # the exam leaves no trace in the home
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.copytree(snap, home, symlinks=True)
+        shutil.rmtree(snap, ignore_errors=True)
+        if _user(arm):
+            ctx.give(adir, _user(arm))
+    return {"day": day, "probes": ctx.grade_rows(key, answers)}
+
+
+def night_row(log_path: str) -> dict:
+    """The dreamer plugin's report of the night (last line of its log)."""
+    try:
+        lines = [l for l in open(log_path, encoding="utf-8") if l.strip()]
+        return json.loads(lines[-1])
+    except (OSError, IndexError, ValueError) as e:
+        return {"slept": False, "error": f"no night report: {e}"}
 
 
 def scored(probes: dict) -> list:
@@ -131,14 +185,15 @@ def main(argv=None):
     ap.add_argument("--keep", type=int, default=15)
     ap.add_argument("--nap-rounds", type=int, default=2)
     ap.add_argument("--live-day", type=int, help=argparse.SUPPRESS)
-    ap.add_argument("--exam-day", type=int, help=argparse.SUPPRESS)
+    ap.add_argument("--exam-q", help=argparse.SUPPRESS)
     ap.add_argument("--day-path", help=argparse.SUPPRESS)
     ap.add_argument("--out-path", help=argparse.SUPPRESS)
+    ap.add_argument("--work", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.live_day:
-        return live_day(a.port, a.live_day, a.out_path)
-    if a.exam_day:
-        return exam(a.port, a.exam_day, a.day_path, a.out_path)
+        return live_day(a.port, a.live_day, a.out_path, a.work)
+    if a.exam_q:
+        return exam_task(a.port, a.exam_q, a.day_path, a.out_path, a.work)
 
     from sleepcycle import longterm
     from sleepcycle.agent import Sleeper
@@ -151,6 +206,9 @@ def main(argv=None):
     preflight(cfg)
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
+    if os.environ.get("AGENT_USER_PREFIX"):   # agents run as their own users: keep the rest private
+        os.umask(0o077)
+        os.chmod(out, 0o711)
     trainer = HFTrainer(cfg)
     brain = Brain(trainer, cfg, os.path.join(out, "naps"))
     srv = serve(brain, a.port)
@@ -174,7 +232,7 @@ def main(argv=None):
     homes = {arm: os.path.join(out, arm, "hermes_home") for arm in ARMS}
     for arm in ARMS:
         if not os.path.isdir(homes[arm]):
-            ctx.setup_home(homes[arm], a.port, False, a.compress_at)
+            ctx.setup_home(homes[arm], a.port, arm == "dreamer", a.compress_at, stock=True)
     bench = ctx._bench(a.mmlu)
     general = quiz.load_key(ctx.GENERAL_KEY)
     exams = {}
@@ -198,11 +256,13 @@ def main(argv=None):
                     continue                  # resume: this arm finished the day before a crash
                 brain.use(sleepers[arm])
                 path = os.path.join(out, arm, f"day{day:02d}.json")
-                _hermes(["--live-day", str(day), "--out-path", path], homes[arm], a.port)
+                nights = os.path.join(out, arm, "nights.jsonl")
+                extra = ({"DREAMER_NIGHT_TURNS": str(a.episode_turns), "DREAMER_LOG": nights}
+                         if arm == "dreamer" else {})
+                _hermes(["--live-day", str(day), "--out-path", path], homes[arm], a.port, arm,
+                        extra)
                 if arm == "dreamer":
-                    log = json.load(open(path))["log"]
-                    row = brain.nap(ctx.day_messages(log, "user"), a.episode_turns)
-                    row = {k: v for k, v in row.items() if k != "traceback"}
+                    row = {k: v for k, v in night_row(nights).items() if k != "traceback"}
                     print(f"dreamer night {day}: {row}", flush=True)
                     state["nights"].append(dict(row, day=day))
                     g = quiz.grade(brain.gen(), general, ctx.GENERAL_SYSTEM, max_new_tokens=96)
@@ -233,10 +293,9 @@ def main(argv=None):
                     brain.use(sleepers[arm])
                     brain.frozen = True
                     p = os.path.join(out, f"exam_{arm}_day{day:02d}.json")
-                    _hermes(["--exam-day", str(day), "--day-path",
-                             os.path.join(out, arm, f"day{day:02d}.json"), "--out-path", p],
-                            homes[arm], a.port)
-                    exams[(arm, day)] = json.load(open(p))
+                    exams[(arm, day)] = run_exam(out, arm, day, homes[arm], a.port)
+                    with open(p, "w") as f:
+                        json.dump(exams[(arm, day)], f, indent=2)
                     pr = exams[(arm, day)]["probes"]
                     print(f"exam day {day} {arm}: {pr['correct']}/{pr['total']} "
                           f"{pr['by_scenario']}", flush=True)

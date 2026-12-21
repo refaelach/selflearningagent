@@ -49,8 +49,11 @@ def load_session() -> dict:
         return json.load(f)
 
 
-def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536) -> str:
-    """Hermes config for one arm. Same for both arms except the dreamer memory provider."""
+def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536,
+                stock: bool = False) -> str:
+    """Hermes config for one arm. Same for both arms except the dreamer memory provider.
+    stock: Hermes's own background memory/skill review stays on (its default interval), as in a
+    normal install. Off only in the older one-day experiments."""
     lines = [
         "model:", f"  default: {MODEL_NAME}", "  provider: custom",
         f"  base_url: http://127.0.0.1:{port}/v1", "  api_key: local",
@@ -61,10 +64,11 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
         # Both arms get the long window; it changes nothing for a compression that finishes in time.
         "  context_timeout_seconds: 3600", "  context_total_ceiling_seconds: 7200",
         "memory:", "  memory_enabled: true", "  user_profile_enabled: true",
+    ]
+    if not stock:
         # no hidden background memory review: it forks a second agent on the same GPU, its
         # writes land at random times, and the next turn cancels it
-        "  nudge_interval: 0",
-    ]
+        lines.append("  nudge_interval: 0")
     if dreamer:
         lines.append("  provider: dreamer")
     lines += ["auxiliary:", "  compression:", "    provider: main", f"    model: {MODEL_NAME}"]
@@ -73,10 +77,11 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
     return "\n".join(lines) + "\n"
 
 
-def setup_home(home: str, port: int, dreamer: bool, compress_at: int) -> None:
+def setup_home(home: str, port: int, dreamer: bool, compress_at: int,
+               stock: bool = False) -> None:
     os.makedirs(home, exist_ok=True)
     with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
-        f.write(config_yaml(port, dreamer, compress_at))
+        f.write(config_yaml(port, dreamer, compress_at, stock=stock))
     if dreamer:
         shutil.copytree(PLUGIN, os.path.join(home, "plugins", "dreamer"), dirs_exist_ok=True)
 
@@ -103,6 +108,70 @@ def _agent(port: int):
     return AIAgent(base_url=f"http://127.0.0.1:{port}/v1", api_key="local", provider="custom",
                    model=MODEL_NAME, enabled_toolsets=["memory"], quiet_mode=True,
                    skip_context_files=True, skip_background_review=True, max_iterations=6)
+
+
+def stock_agent(port: int):
+    """Hermes as its CLI builds it: every default tool, SOUL.md identity, context files, the
+    background memory/skill review, the session store (past-chat search) and no step cap.
+    The only differences from a person at the CLI: no terminal UI, and quiet output."""
+    from run_agent import AIAgent
+    home = os.environ.get("HERMES_HOME", "")
+    soul = os.path.join(home, "SOUL.md")
+    if home and not os.path.exists(soul):     # what Hermes seeds into a new home on first run
+        from hermes_cli.default_soul import DEFAULT_SOUL_MD
+        with open(soul, "w", encoding="utf-8") as f:
+            f.write(DEFAULT_SOUL_MD)
+    db = None
+    try:                                      # the home's session store (state.db), as Hermes opens it
+        from persistence_assembly import open_persistence, profile_scope
+        db = open_persistence(profile_scope(), eager=True)
+    except Exception as e:                    # the CLI warns and goes on without it
+        print(f"session store unavailable: {e}", flush=True)
+    return AIAgent(base_url=f"http://127.0.0.1:{port}/v1", api_key="local", provider="custom",
+                   model=MODEL_NAME, quiet_mode=True, platform="cli", session_db=db,
+                   persistence=db)
+
+
+def drop_to(user: str, workdir: str) -> None:
+    """Run the rest of this process as `user`, in `workdir`. With file and terminal tools on, the
+    agent must not see the answer keys, the other agent's folder or the machine's cloud access."""
+    import pwd
+    pw = pwd.getpwnam(user)
+    os.setgroups([])
+    os.setgid(pw.pw_gid)
+    os.setuid(pw.pw_uid)
+    os.umask(0o077)
+    os.environ.update(HOME=workdir, USER=user, LOGNAME=user)
+    os.chdir(workdir)
+
+
+def give(path: str, user: str) -> None:
+    """chown -R path to user, mode 700 on the top folder."""
+    import pwd
+    pw = pwd.getpwnam(user)
+    for root, dirs, files in os.walk(path):
+        for n in [root] + [os.path.join(root, x) for x in dirs + files]:
+            try:
+                os.lchown(n, pw.pw_uid, pw.pw_gid)
+            except FileNotFoundError:
+                pass
+    os.chmod(path, 0o700)
+
+
+def wait_for_review(limit: float = 1200.0) -> float:
+    """Let Hermes's background review finish before the next message, as it does when a person
+    takes a while to type. The scripted next turn would otherwise cancel it at once."""
+    import threading
+    import time
+    t0 = time.time()
+    time.sleep(0.2)
+    while time.time() - t0 < limit:
+        busy = [t for t in threading.enumerate() if t.name.startswith("bg-review") and t.is_alive()
+                and t.name != "bg-review-idle-queue"]
+        if not busy:
+            break
+        busy[0].join(timeout=min(5.0, limit))
+    return time.time() - t0
 
 
 def _reply(res: dict) -> str:

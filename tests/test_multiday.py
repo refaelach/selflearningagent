@@ -79,28 +79,40 @@ def test_runner_plays_both_agents_sleeps_the_dreamer_and_resumes(tmp_path, monke
     class Srv:
         def shutdown(self):
             pass
-    monkeypatch.setattr(server, "serve", lambda brain, port: Srv())
+    cap = {}
+
+    def fake_serve(brain, port):
+        cap["brain"] = brain
+        return Srv()
+    monkeypatch.setattr(server, "serve", fake_serve)
     items = [{"id": f"m{i}", "subject": "x", "question": "q", "choices": list("wxyz"),
               "answer": 0} for i in range(4)]
     monkeypatch.setattr(run.ctx, "_bench", lambda n: items if n else None)
     lived, crash = [], {"after": 3}
 
-    def fake_hermes(args, home, port):
+    def fake_hermes(args, home, port, arm, extra_env=None):
+        assert os.path.basename(os.path.dirname(home)) == arm
         if "--live-day" in args:
             day = int(args[args.index("--live-day") + 1])
-            if crash["after"] is not None and day > crash["after"] and "dreamer" in home:
+            if crash["after"] is not None and day > crash["after"] and arm == "dreamer":
                 raise RuntimeError("box lost")
-            lived.append((os.path.basename(os.path.dirname(home)), day))
+            lived.append((arm, day))
             msgs = [f"codename = Bluefin{day}", "late fee = 1.5%" if day < 3 else
                     "update late fee = 1%"]
             log = [{"turn": i + 1, "user": m, "reply": "ok"} for i, m in enumerate(msgs)]
             path = args[args.index("--out-path") + 1]
             json.dump({"day": day, "log": log, "history": []}, open(path, "w"))
+            assert ("DREAMER_NIGHT_TURNS" in (extra_env or {})) == (arm == "dreamer")
+            if arm == "dreamer":               # what the dreamer plugin does at session end
+                row = cap["brain"].nap([{"role": "user", "content": m} for m in msgs],
+                                       int(extra_env["DREAMER_NIGHT_TURNS"]))
+                with open(extra_env["DREAMER_LOG"], "a") as f:
+                    f.write(json.dumps(row) + "\n")
         else:
-            day = int(args[args.index("--exam-day") + 1])
-            key = world.key(day)
-            ans = ["kestrel-02" if "dreamer" in home else "no idea"] * len(key)
-            json.dump({"day": day, "probes": run.ctx.grade_rows(key, ans)},
+            assert "--exam-q" in args and "DREAMER_NIGHT_TURNS" not in (extra_env or {})
+            json.load(open(args[args.index("--exam-q") + 1]))["prompt"]
+            open(os.path.join(home, "MEMORY.md"), "w").write("exam scribble")
+            json.dump({"reply": "kestrel-02" if arm == "dreamer" else "no idea"},
                       open(args[args.index("--out-path") + 1], "w"))
     monkeypatch.setattr(run, "_hermes", fake_hermes)
     out = tmp_path / "md"
@@ -121,3 +133,66 @@ def test_runner_plays_both_agents_sleeps_the_dreamer_and_resumes(tmp_path, monke
     mem = {f["topic"]: f["value"] for f in json.load(open(out / "longterm_latest.json"))}
     assert mem["late fee"] == "1%"                        # changed on day 3, kept after resume
     assert st["dreamer"]["day"] == 5
+    for arm in ("hermes", "dreamer"):          # the exam left no trace in the homes
+        assert not os.path.exists(out / arm / "hermes_home" / "MEMORY.md")
+        assert (out / arm / "hermes_home" / "config.yaml").exists()
+    cfg = open(out / "dreamer" / "hermes_home" / "config.yaml").read()
+    assert "provider: dreamer" in cfg and "nudge_interval" not in cfg
+    assert "provider: dreamer" not in open(out / "hermes" / "hermes_home" / "config.yaml").read()
+
+
+def test_dreamer_plugin_sleeps_once_at_session_end(monkeypatch, tmp_path):
+    """Night mode: no nap at compression; one nap on what the user said when Hermes ends the
+    session; review forks (no turn hooks) and exams (no night setting) never nap."""
+    import json
+    import sys
+    import types
+    mp = types.ModuleType("agent.memory_provider")
+    mp.MemoryProvider = object
+    monkeypatch.setitem(sys.modules, "agent", types.ModuleType("agent"))
+    monkeypatch.setitem(sys.modules, "agent.memory_provider", mp)
+    spec = importlib.util.spec_from_file_location(
+        "dreamer_plugin", os.path.join(ROOT, "integrations", "hermes", "dreamer", "__init__.py"))
+    plug = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plug)
+    sent = []
+
+    class Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps({"slept": True, "n": len(self.body["messages"])}).encode()
+
+    def fake_open(req, timeout=None):
+        sent.append(json.loads(req.data))
+        return Resp(sent[-1])
+    monkeypatch.setattr(plug.urllib.request, "urlopen", fake_open)
+    log = tmp_path / "nights.jsonl"
+    monkeypatch.setenv("DREAMER_NIGHT_TURNS", "20")
+    monkeypatch.setenv("DREAMER_LOG", str(log))
+    p = plug.DreamerProvider()
+    p.initialize("s1")
+    p.on_turn_start(1, "codename is Bluefin")
+    p.on_turn_start(2, "late fee is 1%")
+    assert p.on_pre_compress([{"role": "user", "content": "x"}]) == "" and not sent
+    p.shutdown()
+    p.shutdown()
+    assert len(sent) == 1 and sent[0]["episode_turns"] == 20
+    assert [m["content"] for m in sent[0]["messages"]] == ["codename is Bluefin", "late fee is 1%"]
+    assert json.loads(log.read_text().strip())["slept"] is True
+    fork = plug.DreamerProvider()               # a review fork: Hermes suppresses its turn hooks
+    fork.initialize("fork")
+    fork.shutdown()
+    monkeypatch.delenv("DREAMER_NIGHT_TURNS")   # the exam
+    ex = plug.DreamerProvider()
+    ex.initialize("exam")
+    ex.on_turn_start(1, "what is the codename?")
+    ex.shutdown()
+    assert len(sent) == 1
