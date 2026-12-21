@@ -221,5 +221,7 @@ AGENTS = {
     "mistral-small-3.1-24b": ModelConfig(
         model_id="mistralai/Mistral-Small-3.1-24B-Instruct-2503",
         expected_architecture="Mistral3ForConditionalGeneration", load_4bit=True,
-        train=TrainConfig(lora_target_regex=_LM_ONLY)),
+        # Pilot v3 (2026-12-21): at lr 2e-4 every 24B candidate moved 20-46% of the drift
+        # check's answers (floor: keep 83%). Half the step size; the gate itself is unchanged.
+        train=TrainConfig(lora_target_regex=_LM_ONLY, learning_rate=1e-4)),
 }
