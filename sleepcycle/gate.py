@@ -44,12 +44,17 @@ RETENTION_PROMPTS = (
 )
 
 
-def recall_score(gen, probes: list, judge, max_new_tokens: int = 160) -> float:
+def recall_score(gen, probes: list, judge, max_new_tokens: int = 160, samples=None) -> float:
     if not probes:
         return 0.0
     outs = gen.generate_many(MEMORY_SYSTEM, [p.question for p in probes],
                              max_new_tokens=max_new_tokens)
-    return mean(J.same_details(judge, [p.answer for p in probes], outs))
+    verdicts = J.same_details(judge, [p.answer for p in probes], outs)
+    if samples is not None:
+        for p, a, v, r in zip(probes, outs, verdicts, list(J.RAW)):
+            samples.append({"question": p.question, "expected": p.answer, "answer": a,
+                            "judge": r, "same": v})
+    return mean(verdicts)
 
 
 def reference_answers(base_gen, max_new_tokens: int = 160) -> list:
@@ -63,14 +68,21 @@ def retention_score(gen, reference: list, judge, max_new_tokens: int = 160) -> f
     return mean(J.still_good(judge, list(RETENTION_PROMPTS), reference, outs))
 
 
-def recall_and_retention(gen, probes: list, reference: list, judge) -> tuple:
+def recall_and_retention(gen, probes: list, reference: list, judge, samples=None) -> tuple:
     """Both gate scores, with all of `gen`'s answers first and then all of the judge's verdicts
-    (one model switch instead of four)."""
+    (one model switch instead of four). With `samples` (a list), one row per held-out question
+    is appended: question, expected, answer, the judge's raw reply and verdict."""
     rec = gen.generate_many(MEMORY_SYSTEM, [p.question for p in probes], max_new_tokens=160) \
         if probes else []
     ret = gen.generate_many(RETENTION_SYSTEM, list(RETENTION_PROMPTS), max_new_tokens=160)
-    recall = mean(J.same_details(judge, [p.answer for p in probes], rec)) if probes else 0.0
+    verdicts = J.same_details(judge, [p.answer for p in probes], rec) if probes else []
+    raw = list(J.RAW)
+    recall = mean(verdicts) if probes else 0.0
     retention = mean(J.still_good(judge, list(RETENTION_PROMPTS), reference, ret))
+    if samples is not None:
+        for p, a, v, r in zip(probes, rec, verdicts, raw):
+            samples.append({"question": p.question, "expected": p.answer, "answer": a,
+                            "judge": r, "same": v})
     return recall, retention
 
 

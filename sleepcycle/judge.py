@@ -44,9 +44,13 @@ GOOD_PROMPT = """<question>
 answer to <question>? Wording and length do not matter. Answer GOOD or BAD only."""
 
 
+RAW = []  # the judge's last raw replies (debug samples; see gate.recall_and_retention)
+
+
 def _verdicts(judge, prompts: list, word: str, micro: int) -> list:
     outs = generate_batched(judge, TEACHER_SYSTEM, prompts, micro, max_new_tokens=4)
-    return [o.strip().upper().startswith(word) for o in outs]
+    RAW[:] = list(outs)
+    return [o.strip().strip("*#`'\" .").upper().startswith(word) for o in outs]
 
 
 def same_details(judge, references: list, answers: list, micro: int = 6) -> list:

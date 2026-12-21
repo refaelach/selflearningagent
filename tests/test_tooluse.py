@@ -591,3 +591,10 @@ def test_mistral_template_shows_tool_results_and_any_role_order():
                                                     eos_token="</s>")
     assert text.startswith("<s>[SYSTEM_PROMPT]S")
     assert text.count("[INST]<tool_response>") == 2 and "<tool_call>" in text
+
+
+def test_judge_reads_bold_verdict(monkeypatch):
+    from sleepcycle import judge as J
+    monkeypatch.setattr(J, "generate_batched", lambda *a, **k: ["**SAME**", "DIFFERENT", " same."])
+    assert J.same_details(None, ["a", "b", "c"], ["a", "x", "c"]) == [True, False, True]
+    assert J.RAW == ["**SAME**", "DIFFERENT", " same."]

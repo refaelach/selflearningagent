@@ -56,18 +56,28 @@ def _read_jsonl(path):
 
 
 def _judge(trainer, adapter, hold_p, reference, best_recall, floor, judge, strict=True,
-           drift=None, drift_floor=0.0, ties=False):
+           drift=None, drift_floor=0.0, ties=False, samples_path=None):
     """(recall, retention, kept, drift agreement or None). The drift check runs only on a
-    candidate that already passed recall and retention."""
+    candidate that already passed recall and retention. With samples_path, the gate's answers
+    (recall rows, and drift rows whose pick differs from the base model's) are appended there."""
     gen = trainer.generator_with(adapter)
-    recall, retention = gate.recall_and_retention(gen, hold_p, reference, judge)
+    rows = [] if samples_path else None
+    recall, retention = gate.recall_and_retention(gen, hold_p, reference, judge, rows)
     ok = (gate.accept(recall, best_recall, retention, floor, ties) if strict
           else recall >= best_recall and retention >= floor)
     agree = None
     if ok and drift:
         items, base_rows = drift
-        agree = benchmark.agreement(benchmark.score(gen, items)["rows"], base_rows)
+        scored = benchmark.score(gen, items)["rows"]
+        agree = benchmark.agreement(scored, base_rows)
         ok = agree >= drift_floor
+        if rows is not None:
+            base = {r["id"]: r for r in base_rows}
+            rows += [{"drift_id": r["id"], "answer": r["answer"], "pick": r["pick"],
+                      "base_answer": base[r["id"]]["answer"], "base_pick": base[r["id"]]["pick"]}
+                     for r in scored if r["id"] in base and r["pick"] != base[r["id"]]["pick"]][:20]
+    if rows is not None:
+        _append_jsonl(samples_path, [dict(r, adapter=str(adapter)) for r in rows])
     return recall, retention, ok, agree
 
 
@@ -241,7 +251,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         log(f"DEEP SLEEP: comprehension adapter {comp_adapter} (used only to dream)")
 
     reference = gate.reference_answers(base_gen)
-    best_recall = gate.recall_score(self_gen, hold_p, base_gen)
+    before = []
+    best_recall = gate.recall_score(self_gen, hold_p, base_gen, samples=before)
+    _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
+                  [dict(r, adapter="before sleep") for r in before])
     report = {"model_id": cfg.model_id, "day": day_dir, "episodes": [e.id for e in episodes],
               "probes": len(probes), "holdout": len(hold_p), "recall_before": best_recall,
               "comprehension_adapter": comp_adapter, "rounds": [], "config": asdict(cfg),
@@ -286,7 +299,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     def judge_(adapter, best, strict=True):
         recall, ret, ok, agree = _judge(trainer, adapter, hold_p, reference, best,
                                         s.retention_floor, base_gen, strict, drift,
-                                        s.drift_floor, s.accept_ties)
+                                        s.drift_floor, s.accept_ties,
+                                        os.path.join(out_dir, "gate_samples.jsonl"))
         return recall, ret, ok and behaves(adapter), agree
 
     # Self-rehearsal: the base model's own general answers go into every task adapter's
