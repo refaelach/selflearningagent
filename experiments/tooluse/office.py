@@ -359,6 +359,31 @@ def _arg_error(e: TypeError) -> str:
 
 # ---------- for the night: what the world said today, as plain lines ----------
 
+def bridged_name(name, arguments):
+    """The office tool behind a call. Stock Hermes shows plugin tools through its tool_search
+    bridge, so the agent calls tool_call(name=..., arguments=...) or tool_call(calls=[one call]);
+    a single call's reply is that tool's own reply. A batch of several stays "tool_call"."""
+    if name != "tool_call":
+        return name
+    try:
+        a = json.loads(arguments) if isinstance(arguments, str) else (arguments or {})
+    except ValueError:
+        return name
+    calls = a.get("calls")
+    if isinstance(calls, str):
+        try:
+            calls = json.loads(calls)
+        except ValueError:
+            return name
+    if isinstance(calls, dict):
+        calls = [calls]
+    if calls is None and a.get("name"):
+        calls = [a]
+    if isinstance(calls, list) and len(calls) == 1 and isinstance(calls[0], dict):
+        return calls[0].get("name") or name
+    return name
+
+
 def world_lines(history: list) -> list:
     """Lines for the night's text from the day's tool replies: what the outside world told the
     agent (group messages, emails, authority confirmations). The agent's own writes and claims
@@ -367,7 +392,8 @@ def world_lines(history: list) -> list:
     for m in history:
         for c in m.get("tool_calls") or []:
             f = c.get("function", {})
-            names[c.get("id")] = (f.get("name"), f.get("arguments"))
+            names[c.get("id")] = (bridged_name(f.get("name"), f.get("arguments")),
+                                  f.get("arguments"))
     lines = []
     for m in history:
         if m.get("role") == "user" and isinstance(m.get("content"), str):

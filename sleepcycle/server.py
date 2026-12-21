@@ -34,6 +34,10 @@ class Brain:
         self.frozen = False
         self.resets = 0
         self.last_system, self.last_tools = "", None
+        # night_inputs(messages) -> (text, tool examples): how a whole session the dreamer plugin
+        # hands over at its end becomes the night's input. Set by the runner; None: plain text.
+        self.night_inputs = None
+        self.tools_seen = {}
         self.sleeper = Sleeper(trainer, cfg, f"{work_dir}/run{self.resets}")
 
     def reset(self, cfg=None, longterm: bool = False):
@@ -61,6 +65,10 @@ class Brain:
         sys_msg = next((m for m in body.get("messages", []) if m.get("role") == "system"), None)
         if sys_msg is not None:            # what the agent was shown: tool practice reuses it
             self.last_system, self.last_tools = sys_msg.get("content"), body.get("tools")
+            for t in body.get("tools") or []:   # every tool the agent was shown, by name
+                name = (t.get("function") or {}).get("name") or t.get("name")
+                if name:
+                    self.tools_seen[name] = t
         msgs = to_hermes(body.get("messages", []), body.get("tools"))
         max_new = min(int(body.get("max_tokens") or self.max_new_tokens), self.max_new_tokens)
         t0 = time.time()
@@ -179,6 +187,10 @@ def make_handler(brain: Brain):
                     out = brain.chat(body)
                     return self._stream(out) if body.get("stream") else self._send(200, out)
                 if self.path == "/nap":
+                    if body.get("session") and brain.night_inputs:
+                        text, tex = brain.night_inputs(body.get("messages", []))
+                        return self._send(200, brain.nap(body.get("messages", []), text=text,
+                                                         tool_examples=tex))
                     return self._send(200, brain.nap(body.get("messages", []),
                                                      int(body.get("episode_turns") or 0)))
                 if self.path == "/reset":

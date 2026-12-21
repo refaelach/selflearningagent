@@ -237,7 +237,7 @@ def test_exam_text_tasks():
 
 def test_every_change_and_every_process_is_in_the_days():
     text = " ".join(m for ms in days.MESSAGES.values() for m in ms)
-    for word in ("runaway", "authority", "transit pass", "health policy", "BL/250",
+    for word in ("runaway", "authority", "rav kav", "health policy", "BL/250",
                  "family doctor", "deposit", "bonus", "advance", "transferred"):
         assert word.lower() in text.lower(), word
     assert set(days.EVENTS) == set(days.MESSAGES) == set(days.DAY_CHECKS) == {1, 2, 3, 4, 5}
@@ -334,3 +334,132 @@ def test_training_example_can_carry_its_whole_chat():
     assert example_messages(ex, False) == ex["messages"]
     assert example_messages({"system": "S", "prompt": "P", "completion": "C"})[-1] == \
         {"role": "assistant", "content": "C"}
+
+
+# ---------- pilot v2: stock Hermes, office plugin, the dreamer sleeps from inside Hermes ----------
+
+def test_bridged_calls_name_the_office_tool():
+    assert office.bridged_name("email_inbox", "{}") == "email_inbox"
+    assert office.bridged_name("tool_call", json.dumps({"name": "email_inbox"})) == "email_inbox"
+    one = json.dumps({"calls": [{"name": "medical_group_read", "arguments": {}}]})
+    assert office.bridged_name("tool_call", one) == "medical_group_read"
+    two = json.dumps({"calls": [{"name": "a"}, {"name": "b"}]})
+    assert office.bridged_name("tool_call", two) == "tool_call"
+    hist = [{"role": "user", "content": "inbox pls"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                _call("x", "tool_call", {"name": "email_inbox", "arguments": {}})]},
+            {"role": "tool", "tool_call_id": "x", "content": json.dumps({"emails": [
+                {"id": "e1", "date": "2027-01-25", "from": "Moran", "subject": "Hi",
+                 "body": "Bekzod's advance is 1,500 NIS."}]})}]
+    lines = office.world_lines(hist)
+    assert lines[0] == "inbox pls" and "1,500 NIS" in lines[1]
+
+
+def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
+    """Both arms get the office plugin; only the dreamer's home has the dreamer and only its
+    plugin naps (on the whole session); exams restore office and home."""
+    from fakes import FakeGenerator
+    from sleepcycle import backends, server
+    run = _load("run")
+    trainer = FakeTrainer()
+    monkeypatch.setattr(backends, "HFTrainer", lambda cfg: trainer)
+    monkeypatch.setattr(backends, "preflight", lambda cfg: {})
+    monkeypatch.setattr(backends, "organizer_generator", lambda cfg, org: FakeGenerator())
+
+    class Srv:
+        def shutdown(self):
+            pass
+    cap = {}
+
+    def fake_serve(brain, port):
+        cap["brain"] = brain
+        brain.tools_seen = {s["name"]: {"type": "function", "function": s}
+                            for s in office.SCHEMAS}
+        return Srv()
+    monkeypatch.setattr(server, "serve", fake_serve)
+    naps = []
+
+    def fake_hermes(args, home, port, arm, extra_env=None):
+        extra_env = extra_env or {}
+        off = office.Office(args[args.index("--office") + 1])
+        if "--live-day" in args:
+            day = int(args[args.index("--live-day") + 1])
+            off.set_task(f"d{day}-t1")
+            r = off.call("medical_group_read", {})
+            hist = [{"role": "user", "content": days.MESSAGES[day][0]},
+                    {"role": "assistant", "content": None,
+                     "tool_calls": [_call("c1", "medical_group_read", {})]},
+                    {"role": "tool", "tool_call_id": "c1", "content": json.dumps(r)}]
+            json.dump({"day": day, "log": [], "history": hist},
+                      open(args[args.index("--out-path") + 1], "w"))
+            assert ("DREAMER_NIGHT_SESSION" in extra_env) == (arm == "dreamer")
+            if arm == "dreamer":               # what the plugin sends when Hermes ends the day
+                b = cap["brain"]
+                text, tex = b.night_inputs(hist)
+                naps.append((day, text, len(tex)))
+                row = b.nap(hist, text=text, tool_examples=tex)
+                with open(extra_env["DREAMER_LOG"], "a") as f:
+                    f.write(json.dumps(row, default=str) + "\n")
+        else:
+            q = json.load(open(args[args.index("--exam-q") + 1]))
+            off.set_task(q["id"])
+            off.call("reminder_add", {"date": "2027-02-01", "text": "exam scribble"})
+            open(os.path.join(home, "MEMORY.md"), "w").write("exam scribble")
+            json.dump({"reply": "Nimal Perera 1051"},
+                      open(args[args.index("--out-path") + 1], "w"))
+    monkeypatch.setattr(run, "_hermes", fake_hermes)
+    out = tmp_path / "pilot"
+    run.main(["--out", str(out), "--days", "3"])
+    st = json.load(open(out / "state.json"))
+    assert st["done"] == 3 and len(st["nights"]) == 3
+    assert [d for d, _, _ in naps] == [1, 2, 3]
+    assert "Medical group" in naps[0][1] and naps[0][2] >= 1   # world text + tool practice
+    assert "exam_hermes_day03" not in st["compare"] and "3" in st["compare"]
+    for arm in ("hermes", "dreamer"):
+        home = out / arm / "hermes_home"
+        cfg = open(home / "config.yaml").read()
+        assert "- office" in cfg and (home / "plugins" / "office" / "__init__.py").exists()
+        assert ("provider: dreamer" in cfg) == (arm == "dreamer")
+        assert "nudge_interval" not in cfg and "threshold_tokens" not in cfg
+        assert not (home / "MEMORY.md").exists()               # the exam left no trace
+        st_off = json.load(open(out / arm / "office.json"))
+        assert not any(r["text"] == "exam scribble" for r in st_off["reminders"])
+    ex = json.load(open(out / "exam_dreamer_day03.json"))
+    assert any(r["id"] == "work-accident-who" and r["correct"] for r in ex["rows"])
+
+
+def test_dreamer_plugin_sleeps_on_the_whole_session(monkeypatch, tmp_path):
+    import types
+    mp = types.ModuleType("agent.memory_provider")
+    mp.MemoryProvider = object
+    monkeypatch.setitem(sys.modules, "agent", types.ModuleType("agent"))
+    monkeypatch.setitem(sys.modules, "agent.memory_provider", mp)
+    spec = importlib.util.spec_from_file_location(
+        "dreamer_plugin2", os.path.join(ROOT, "integrations", "hermes", "dreamer", "__init__.py"))
+    plug = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plug)
+    sent = []
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'{"slept": true}'
+    monkeypatch.setattr(plug.urllib.request, "urlopen",
+                        lambda req, timeout=None: sent.append(json.loads(req.data)) or Resp())
+    monkeypatch.setenv("DREAMER_NIGHT_TURNS", "1")
+    monkeypatch.setenv("DREAMER_NIGHT_SESSION", "1")
+    p = plug.DreamerProvider()
+    p.initialize("s1")
+    p.on_turn_start(1, "inbox pls")
+    session = [{"role": "user", "content": "inbox pls"},
+               {"role": "assistant", "tool_calls": [_call("a", "email_inbox", {})]},
+               {"role": "tool", "tool_call_id": "a", "content": "{}"}]
+    p.on_session_end(session)
+    p.shutdown()
+    p.shutdown()
+    assert len(sent) == 1 and sent[0]["session"] is True and sent[0]["messages"] == session

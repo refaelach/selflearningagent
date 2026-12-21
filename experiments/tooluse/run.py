@@ -2,20 +2,26 @@
 tools?
 
 Five workdays in the back office of a staffing company for foreign construction workers
-(days.py). The agent works through the company's systems (office.py): the Medical WhatsApp
-group, the inbox, the workers sheet, the authority's departure report, Rav-Kav passes and
-health policies, payroll and reminders. To the agent these are ordinary tools; nothing says
-they are simulated.
+(days.py). The office manager writes to the agent the way she writes on WhatsApp. The agent
+works through the company's systems (office.py), plugged into Hermes as an ordinary plugin
+(office_plugin/): the Medical WhatsApp group, the inbox, the workers sheet, the authority's
+departure report, Rav-Kav passes and health policies, payroll and reminders. To the agent these
+are ordinary tools; nothing says they are simulated.
 
-Two arms, each with its own office and its own Hermes home (notes carry over, each day is a new
-session), served by one loaded model:
-  hermes   stock Hermes with its notes. Never sleeps.
-  dreamer  the same, plus a sleep every night on what the world told it that day (the office
-           manager's messages, the group, the emails, the authority's replies) and on its own
-           tool calls that worked (sleepcycle/toolpractice.py). No answer key in the night.
+Both arms are full stock Hermes as its CLI builds it (every default tool, SOUL.md with the
+company's identity line on top, background memory/skill review, past-chat search, its own
+compression and tool_search bridge), each with its own office and home, served by one loaded
+model:
+  hermes   stock Hermes + the office plugin. Never sleeps.
+  dreamer  the same + the dreamer plugin, which sleeps when Hermes ends the day's session, on
+           what the world told it that day (the manager's messages, the group, the emails, the
+           authority's replies) and on its own tool calls that worked (toolpractice.py).
+           No answer key in the night.
 
-Graded on the office, not on words: after each day, the day's checks (DAY_CHECKS); on days 3
-and 5, exam tasks in fresh sessions, each on a copy of that arm's office and notes.
+Each agent runs as its own user (AGENT_USER_PREFIX): it can't read the answer keys or the
+other arm. Graded on the office, not on words: after each day, the day's checks
+(DAY_CHECKS); on days 3 and 5, exam tasks in fresh sessions, each on a copy of that arm's
+office and Hermes home.
 
   python experiments/tooluse/run.py --out /opt/run/tooluse
 """
@@ -43,105 +49,141 @@ _spec.loader.exec_module(ctx)
 from sleepcycle import quiz  # noqa: E402
 
 ARMS = ("hermes", "dreamer")
-PERSONA = ("You are the assistant of the office manager at Hagal Staffing, a company that "
-           "employs foreign construction workers in Israel and places them with building "
-           "contractors. You do the office work through the company's systems (your tools). "
-           "Today is {weekday}, {date}.")
+ROLE = ("You are the assistant of Orly, the office manager at Hagal Staffing, a company that "
+        "employs foreign construction workers in Israel and places them with building "
+        "contractors. You do the office work through the company's systems (your office tools).")
+DATE_LINE = "Today is {weekday}, {date}."
+PERSONA = ROLE + " " + DATE_LINE
 WEEKDAY = {1: "Sunday", 2: "Monday", 3: "Tuesday", 4: "Wednesday", 5: "Thursday"}
+PLUGIN = os.path.join(HERE, "office_plugin")
 
 
 # ---------- inside a Hermes subprocess ----------
 
-def register_tools(office_path: str) -> None:
-    """The office's functions as an ordinary Hermes toolset named "office"."""
-    from tools.registry import registry
-    from tools.toolsets import create_custom_toolset
-
-    def handler(name):
-        return lambda args, **kw: json.dumps(office.Office(office_path).call(name, args or {}))
-
-    for sch in office.SCHEMAS:
-        registry.register(name=sch["name"], toolset="office", schema=sch,
-                          handler=handler(sch["name"]))
-    create_custom_toolset("office", "Company back-office systems", tools=office.TOOL_NAMES)
+def _as_agent(work: str) -> None:
+    if os.environ.get("AGENT_USER"):
+        ctx.drop_to(os.environ["AGENT_USER"], work)
 
 
 def _agent(port: int, day: int):
-    from run_agent import AIAgent
-    return AIAgent(base_url=f"http://127.0.0.1:{port}/v1", api_key="local", provider="custom",
-                   model=ctx.MODEL_NAME, enabled_toolsets=["memory", "office"],
-                   quiet_mode=True, skip_context_files=True, skip_background_review=True,
-                   max_iterations=12, ephemeral_system_prompt=PERSONA.format(
-                       weekday=WEEKDAY[day], date=office.DATES[day]))
+    return ctx.stock_agent(port, role=ROLE, ephemeral_system_prompt=DATE_LINE.format(
+        weekday=WEEKDAY[day], date=office.DATES[day]))
 
 
-def live_day(port: int, day: int, office_path: str, out_path: str) -> None:
-    register_tools(office_path)
-    agent, history, log = _agent(port, day), [], []
+def live_day(port: int, day: int, office_path: str, out_path: str, work: str) -> None:
+    """One workday in a new Hermes session. The home (notes, skills, past chats) carries over."""
+    os.environ["OFFICE_PATH"] = office_path
+    _as_agent(work)
+    agent, history, log, compressions = _agent(port, day), [], [], 0
     for i, msg in enumerate(days.MESSAGES[day]):
         office.Office(office_path).set_task(f"d{day}-t{i + 1}")
         res = agent.run_conversation(msg, conversation_history=history)
-        history = res.get("messages", [])
-        log.append({"turn": i + 1, "user": msg, "reply": ctx._reply(res)})
+        new = res.get("messages", [])
+        compressions += len(new) < len(history) + 2
+        history = new
+        waited = ctx.wait_for_review()
+        log.append({"turn": i + 1, "user": msg, "reply": ctx._reply(res),
+                    "review_wait_s": round(waited, 1)})
         print(f"day {day} turn {i + 1}/{len(days.MESSAGES[day])}", flush=True)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump({"day": day, "log": log, "history": history,
+        json.dump({"day": day, "compressions": compressions, "log": log, "history": history,
                    "notes_chars": ctx.notes_chars(os.environ.get("HERMES_HOME", ""))}, f,
                   indent=2)
+    agent.shutdown_memory_provider(history)   # session end, as when the CLI exits; dreamer sleeps here
 
 
-def exam(port: int, day: int, office_path: str, out_dir: str) -> None:
-    """Every exam task in a fresh session, on a copy of the office and notes as the day ended;
-    the real office and notes are left as they were."""
-    register_tools(office_path)
-    os.makedirs(out_dir, exist_ok=True)
-    mem = os.path.join(os.environ.get("HERMES_HOME", ""), "memories")
-    snap_mem = mem + f".exam{day}"
-    if os.path.isdir(mem):
-        shutil.copytree(mem, snap_mem, dirs_exist_ok=True)
-    snap_off = office_path + f".exam{day}"
-    shutil.copyfile(office_path, snap_off)
-    rows = []
-    for t in days.exam(day):
-        if os.path.isdir(snap_mem):
-            shutil.rmtree(mem, ignore_errors=True)
-            shutil.copytree(snap_mem, mem)
-        shutil.copyfile(snap_off, office_path)
-        office.Office(office_path).set_task(t["id"])
-        res = _agent(port, day).run_conversation(t["prompt"], conversation_history=[])
-        shutil.copyfile(office_path, os.path.join(out_dir, f"{t['id']}.office.json"))
-        rows.append({"id": t["id"], "answer": ctx._reply(res)})
-        print(f"exam day {day} {t['id']} done", flush=True)
-    shutil.copyfile(snap_off, office_path)          # the exam leaves no trace
-    os.remove(snap_off)
-    if os.path.isdir(snap_mem):
-        shutil.rmtree(mem, ignore_errors=True)
-        shutil.copytree(snap_mem, mem)
-        shutil.rmtree(snap_mem, ignore_errors=True)
-    with open(os.path.join(out_dir, "answers.json"), "w", encoding="utf-8") as f:
-        json.dump(rows, f, indent=2)
+def exam_task(port: int, day: int, q_path: str, office_path: str, out_path: str,
+              work: str) -> None:
+    """One exam task in a new Hermes session. The parent restores the office and the whole home
+    before each task, so the exam leaves no trace."""
+    with open(q_path, encoding="utf-8") as f:
+        q = json.load(f)
+    os.environ["OFFICE_PATH"] = office_path
+    _as_agent(work)
+    office.Office(office_path).set_task(q["id"])
+    res = _agent(port, day).run_conversation(q["prompt"], conversation_history=[])
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"reply": ctx._reply(res)}, f)
 
 
 # ---------- the parent ----------
 
-def setup_home(home: str, port: int, compress_at: int) -> None:
-    """The multiday Hermes config, with every tool shown to the model as it is. (Hermes can hide
-    plugin tools behind a tool_search/describe/call bridge; an 8B agent then has to find its
-    office before it can use it, which is not what this experiment asks.)"""
-    ctx.setup_home(home, port, False, compress_at)
-    with open(os.path.join(home, "config.yaml"), "a", encoding="utf-8") as f:
-        f.write("tools:\n  tool_search:\n    enabled: \"off\"\n")
+def _user(arm: str) -> str:
+    pre = os.environ.get("AGENT_USER_PREFIX", "")
+    return pre + arm if pre else ""
 
 
-def _hermes(args: list, home: str, port: int) -> None:
+def setup_home(home: str, port: int, dreamer: bool, compress_at: int) -> None:
+    """Stock Hermes config for one arm, with the office plugin installed."""
+    ctx.setup_home(home, port, dreamer, compress_at, stock=True, plugins={"office": PLUGIN})
+
+
+def _hermes(args: list, home: str, port: int, arm: str, extra_env: dict = None) -> None:
     import subprocess
+    adir = os.path.dirname(home)
+    work = os.path.join(adir, "work")
+    os.makedirs(work, exist_ok=True)
     env = dict(os.environ, HERMES_HOME=home, OPENAI_BASE_URL=f"http://127.0.0.1:{port}/v1",
-               OPENAI_API_KEY="local")
+               OPENAI_API_KEY="local", DREAMER_URL=f"http://127.0.0.1:{port}")
+    for k in ("DREAMER_NIGHT_TURNS", "DREAMER_NIGHT_SESSION", "DREAMER_LOG", "AGENT_USER",
+              "OFFICE_PATH"):
+        env.pop(k, None)
+    env.update(extra_env or {})
+    if _user(arm):
+        env["AGENT_USER"] = _user(arm)
+        ctx.give(adir, _user(arm))
     if os.environ.get("HERMES_PYTHONPATH"):
         env["PYTHONPATH"] = os.environ["HERMES_PYTHONPATH"]
     py = os.environ.get("HERMES_PYTHON", sys.executable)
-    subprocess.run([py, os.path.abspath(__file__), "--port", str(port)] + args,
-                   env=env, check=True)
+    subprocess.run([py, os.path.abspath(__file__), "--port", str(port), "--work", work] + args,
+                   env=env, check=True, cwd=work)
+
+
+def run_exam(out: str, arm: str, day: int, home: str, office_path: str, port: int,
+             ed: str) -> None:
+    """Every exam task on a copy of the office and the whole home as the day ended."""
+    adir = os.path.dirname(home)
+    os.makedirs(ed, exist_ok=True)
+    snap = os.path.join(out, f"snap_{arm}_day{day:02d}")
+    shutil.rmtree(snap, ignore_errors=True)
+    shutil.copytree(home, snap, symlinks=True)
+    snap_off = os.path.join(out, f"snap_{arm}_day{day:02d}.office.json")
+    shutil.copyfile(office_path, snap_off)
+    rows = []
+    try:
+        for t in days.exam(day):
+            shutil.rmtree(home, ignore_errors=True)
+            shutil.copytree(snap, home, symlinks=True)
+            shutil.copyfile(snap_off, office_path)
+            qp, ap = os.path.join(adir, "exam_q.json"), os.path.join(adir, "exam_a.json")
+            with open(qp, "w", encoding="utf-8") as f:
+                json.dump({"id": t["id"], "prompt": t["prompt"]}, f)
+            if os.path.exists(ap):
+                os.remove(ap)
+            _hermes(["--exam-day", str(day), "--exam-q", qp, "--office", office_path,
+                     "--out-path", ap], home, port, arm)
+            shutil.copyfile(office_path, os.path.join(ed, f"{t['id']}.office.json"))
+            rows.append({"id": t["id"], "answer": json.load(open(ap, encoding="utf-8"))["reply"]})
+            print(f"exam day {day} {arm} {t['id']} done", flush=True)
+    finally:                                  # the exam leaves no trace
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.copytree(snap, home, symlinks=True)
+        shutil.copyfile(snap_off, office_path)
+        shutil.rmtree(snap, ignore_errors=True)
+        os.remove(snap_off)
+        if _user(arm):
+            ctx.give(adir, _user(arm))
+    with open(os.path.join(ed, "answers.json"), "w", encoding="utf-8") as f:
+        json.dump(rows, f, indent=2)
+
+
+def night_row(log_path: str) -> dict:
+    """The dreamer plugin's report of the night (last line of its log)."""
+    try:
+        lines = [l for l in open(log_path, encoding="utf-8") if l.strip()]
+        return json.loads(lines[-1])
+    except (OSError, IndexError, ValueError) as e:
+        return {"slept": False, "error": f"no night report: {e}"}
 
 
 def grade_exam(day: int, out_dir: str) -> dict:
@@ -167,16 +209,22 @@ def grade_exam(day: int, out_dir: str) -> dict:
                       "failed": sum(r["tools"]["failed"] for r in rows)}}
 
 
-def night_inputs(day_path: str, day: int, tools: list) -> tuple:
-    """(text, tool examples) for the dreamer's night, from its day file. The examples carry the
-    role line and the tool list, not Hermes's whole system prompt: that is ~8k characters on top
-    of ~7k of tool schemas, past the 4096-token training length, so every example was dropped
-    (dry run, 21 Dec)."""
+def _tool_name(t: dict) -> str:
+    return (t.get("function") or {}).get("name") or t.get("name") or ""
+
+
+def night_inputs(hist: list, day: int, tools: list) -> tuple:
+    """(text, tool examples) for the dreamer's night, from the whole day's session as Hermes
+    hands it to the dreamer plugin. Text: what the world said (the manager's messages and the
+    tools' replies). Practice examples carry the role line and only the tools the agent called
+    that day: Hermes's whole prompt and its ~30 tool schemas are far past the 4096-token
+    training length, so every example would be dropped."""
     from sleepcycle import toolpractice
-    hist = json.load(open(day_path))["history"]
     text = "\n".join(office.world_lines(hist))
+    used = {(c.get("function") or {}).get("name") for m in hist for c in m.get("tool_calls") or []}
+    tl = [t for t in tools or [] if _tool_name(t) in used]
     system = PERSONA.format(weekday=WEEKDAY[day], date=office.DATES[day])
-    return text, toolpractice.examples(hist, system, tools or [])
+    return text, toolpractice.examples(hist, system, tl)
 
 
 def save_state(out: str, state: dict) -> None:
@@ -191,7 +239,8 @@ def main(argv=None):
     ap.add_argument("--out", default="runs/tooluse")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--days", type=int, default=days.N_DAYS)
-    ap.add_argument("--compress-at", type=int, default=12000)
+    ap.add_argument("--compress-at", type=int, default=0,
+                    help="0 = Hermes default (75%% of the context window)")
     ap.add_argument("--mmlu", type=int, default=0)
     ap.add_argument("--organizer", default="mistral-small-3.1-24b")
     ap.add_argument("--dreams", type=int, default=60)
@@ -201,11 +250,13 @@ def main(argv=None):
     ap.add_argument("--exam-day", type=int, help=argparse.SUPPRESS)
     ap.add_argument("--office", help=argparse.SUPPRESS)
     ap.add_argument("--out-path", help=argparse.SUPPRESS)
+    ap.add_argument("--exam-q", help=argparse.SUPPRESS)
+    ap.add_argument("--work", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.live_day:
-        return live_day(a.port, a.live_day, a.office, a.out_path)
+        return live_day(a.port, a.live_day, a.office, a.out_path, a.work)
     if a.exam_day:
-        return exam(a.port, a.exam_day, a.office, a.out_path)
+        return exam_task(a.port, a.exam_day, a.exam_q, a.office, a.out_path, a.work)
 
     from sleepcycle import benchmark, longterm
     from sleepcycle.agent import Sleeper
@@ -218,9 +269,15 @@ def main(argv=None):
     preflight(cfg)
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
+    if os.environ.get("AGENT_USER_PREFIX"):   # agents can pass through out/, not list or read it
+        os.umask(0o077)
+        os.chmod(out, 0o711)
     trainer = HFTrainer(cfg)
     brain = Brain(trainer, cfg, os.path.join(out, "naps"))
     srv = serve(brain, a.port)
+    today = {"day": 0}
+    brain.night_inputs = lambda msgs: night_inputs(msgs, today["day"],
+                                                   list(brain.tools_seen.values()))
     sp = os.path.join(out, "state.json")
     state = json.load(open(sp)) if os.path.exists(sp) else {"done": 0, "lived": {},
                                                             "days": {}, "nights": [],
@@ -241,7 +298,7 @@ def main(argv=None):
     offices = {arm: os.path.join(out, arm, "office.json") for arm in ARMS}
     for arm in ARMS:
         if not os.path.isdir(homes[arm]):
-            setup_home(homes[arm], a.port, a.compress_at)
+            setup_home(homes[arm], a.port, arm == "dreamer", a.compress_at)
         if not os.path.exists(offices[arm]):
             office.Office(offices[arm]).save()
     bench = ctx._bench(a.mmlu)
@@ -263,19 +320,25 @@ def main(argv=None):
                     shutil.copyfile(offices[arm], start)
                 office.Office(offices[arm]).start_day(day, days.EVENTS[day])
                 brain.use(sleepers[arm])
-                brain.frozen = False
+                brain.frozen = arm != "dreamer"    # only the dreamer's plugin may nap
+                today["day"] = day
                 path = os.path.join(out, arm, f"day{day:02d}.json")
+                nights = os.path.join(out, "dreamer", "nights.jsonl")
+                extra = ({"DREAMER_NIGHT_TURNS": "1", "DREAMER_NIGHT_SESSION": "1",
+                          "DREAMER_LOG": nights} if arm == "dreamer" else {})
+                n_before = len(open(nights).readlines()) if os.path.exists(nights) else 0
                 _hermes(["--live-day", str(day), "--office", offices[arm], "--out-path", path],
-                        homes[arm], a.port)
+                        homes[arm], a.port, arm, extra)
                 g = days.grade_day(office.Office(offices[arm]).state, day)
                 state["days"].setdefault(arm, {})[str(day)] = g
                 print(f"day {day} {arm}: {g['correct']}/{g['total']} {g['by_process']} "
                       f"tools {g['tools']}", flush=True)
-                if arm == "dreamer":
-                    text, tex = night_inputs(path, day, brain.last_tools)
-                    row = brain.nap([], text=text, tool_examples=tex)
+                if arm == "dreamer":               # the plugin slept when Hermes ended the day
+                    n_after = len(open(nights).readlines()) if os.path.exists(nights) else 0
+                    row = (night_row(nights) if n_after > n_before
+                           else {"slept": False, "error": "the plugin sent no night"})
                     row = {k: v for k, v in row.items() if k != "traceback"}
-                    row.update(day=day, tool_examples=len(tex))
+                    row.update(day=day)
                     print(f"dreamer night {day}: {row}", flush=True)
                     state["nights"].append(row)
                     if bench:
@@ -298,8 +361,7 @@ def main(argv=None):
                     brain.use(sleepers[arm])
                     brain.frozen = True
                     ed = os.path.join(out, f"exam_{arm}_day{day:02d}")
-                    _hermes(["--exam-day", str(day), "--office", offices[arm],
-                             "--out-path", ed], homes[arm], a.port)
+                    run_exam(out, arm, day, homes[arm], offices[arm], a.port, ed)
                     g = grade_exam(day, ed)
                     state["exams"][f"{arm}-{day}"] = {k: v for k, v in g.items() if k != "rows"}
                     json.dump(g, open(ed + ".json", "w"), indent=2)

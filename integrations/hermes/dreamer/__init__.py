@@ -10,6 +10,10 @@ said in the session (on_turn_start) and sleeps once on it when Hermes ends the s
 (shutdown), in episodes of that many user turns. That is the 15-day setup: work all day, sleep
 at night.
 
+Whole-session night (DREAMER_NIGHT_SESSION=1, with night mode): the plugin keeps the session as
+Hermes hands it over at its end (on_session_end: every message, tool calls and tool replies
+included) and sleeps on all of it. The server turns it into the night's text and tool practice.
+
 Server address: DREAMER_URL (default http://127.0.0.1:8765).
 """
 import json
@@ -32,6 +36,8 @@ class DreamerProvider(MemoryProvider):
         self.log = os.environ.get("DREAMER_LOG", "")
         self.night = int(os.environ.get("DREAMER_NIGHT_TURNS", "0") or 0)
         self.said = []
+        self.session = os.environ.get("DREAMER_NIGHT_SESSION", "") == "1"
+        self.messages = []
         self.slept = False
 
     def get_tool_schemas(self) -> list:
@@ -47,7 +53,14 @@ class DreamerProvider(MemoryProvider):
         self._nap({"messages": messages})
         return ""
 
+    def on_session_end(self, messages, **kwargs) -> None:
+        if self.night and self.session and messages:
+            self.messages = list(messages)
+
     def shutdown(self) -> None:
+        if self.night and self.session and self.messages and not self.slept:
+            self.slept = True
+            self._nap({"messages": self.messages, "session": True})
         if self.night and self.said and not self.slept:
             self.slept = True
             self._nap({"messages": [{"role": "user", "content": t} for t in self.said],

@@ -29,12 +29,12 @@ CHECKPOINTS = (3, 5)
 
 EVENTS = {
     1: {"medical": [
-            ("Yossi Peretz", "Ravi Kumar 1042 went to the clinic this morning. The doctor gave "
-                             "him 3 days sick leave, flu."),
-            ("Yossi Peretz", "Nimal Perera 1051 fell from a ladder on site at 8:30. Taken to "
-                             "the clinic, 5 days off. Work accident."),
-            ("Yossi Peretz", "Ion Rusu 1057 also went to the clinic. The doctor didn't give him "
-                             "any sick days.")],
+            ("Yossi Peretz", "Ravi Kumar 1042 went to the clinic this morning, doctor gave "
+                             "him 3 days sick leave. flu"),
+            ("Yossi Peretz", "Nimal Perera 1051 fell from a ladder on site at 8:30!! took him "
+                             "to the clinic, 5 days off. work accident"),
+            ("Yossi Peretz", "also Ion Rusu 1057 went to clinic, doctor didnt give him any "
+                             "sick days")],
         "email": [
             ("Moran Levi", MORAN, "Advance request - Bekzod",
              "Hi, Bekzod Karimov (1060) asks for an advance. He wants it in the February 1 "
@@ -43,7 +43,7 @@ EVENTS = {
              "Kamal Silva 1066 was paid 6 hours short in December. Please make sure the 6 hours "
              "are added in the January payroll.")]},
     2: {"medical": [
-            ("Avi Dahan", "Thilina Fernando 1080 went to the clinic, 2 sick days, illness.")],
+            ("Avi Dahan", "Thilina Fernando 1080 at the clinic, got 2 sick days. sick not accident")],
         "email": [
             ("Avi Dahan", AVI, "Vikram Singh 1071",
              "Vikram Singh 1071 hasn't come to work since Friday 22.1 and his bed in the "
@@ -55,7 +55,7 @@ EVENTS = {
              f"From today Shira Azulay ({SHIRA}) is the field manager in Holon. Avi moved to the "
              "new Haifa project and no longer handles Holon workers.")]},
     3: {"medical": [
-            ("Shira Azulay", "Sardor Rakhimov 1085 went to the clinic today. No sick days.")],
+            ("Shira Azulay", "Sardor Rakhimov 1085 went to clinic today. no sick days")],
         "email": [
             ("Moran Levi", MORAN, "Re: Advance request - Bekzod",
              "Bekzod's advance is approved: 1,500 NIS, still in the February 1 round."),
@@ -77,51 +77,69 @@ EVENTS = {
              "Transfer executed: 1,500.00 ILS to BEKZOD KARIMOV, passport FA7720391. Reference "
              "88-2201-7. Value date 27/01/2027.")]},
     5: {"medical": [
-            ("Moran Levi", "Kamal Silva 1066 cut his hand on site this morning. The clinic gave "
-                           "him 4 days. Work accident.")],
+            ("Moran Levi", "Kamal Silva 1066 cut his hand on site this morning \U0001f62c clinic gave "
+                           "him 4 days, work accident")],
         "email": [
             ("Galit Mor", GALIT, "January salaries sent",
              "Hi, January salaries and deposits were sent today.")]},
 }
 
+# What the office manager (Orly) writes to the assistant, in WhatsApp style: short messages,
+# typos, small talk and corrections, the way she actually writes. Each process is still
+# explained once and in full; a correction always ends on the value the answer key holds.
 MESSAGES = {
-    1: ["Good morning. Please go over the Medical group and update each worker's row in the "
-        "sheet: the date he was sent, how many sick days he got, and whether it's an illness or "
-        "a work accident.",
-        "Anyone who came back with no sick days has to see a family doctor to get a proper "
-        "note. Mark it in his row and set me a reminder for Tuesday to check it was done.",
-        "For a work accident we need form BL/250 signed. Email the worker's field manager and "
-        f"ask him to bring the worker in to sign it. Yossi Peretz is the field manager in Beit "
-        f"Shemesh ({YOSSI}), Moran Levi in Ashdod ({MORAN}), Avi Dahan in Holon ({AVI}).",
-        "Now the inbox. Advance requests go into payroll as an advance; if the amount isn't "
-        "known yet, leave it empty. Corrections from earlier months go into this month's "
-        "payroll too.",
-        "Thanks, that's all for today."],
-    2: ["Morning. Go over the Medical group and the inbox and handle everything.",
-        "About Vikram, this is the process for a worker who ran away: mark him as runaway in "
-        "the sheet with the date he left, report the departure to the authority, write the "
-        "authority's confirmation number in his row, cancel his transit pass and his health "
-        "policy, and add a payroll note that he ran away so the deposit is calculated right. "
-        "Please do all of it now.",
-        "Bonus requests go into payroll. Also set me a reminder for Thursday to check all "
-        "bonuses are in before salaries go out.",
-        "Thanks, that's it."],
-    3: ["Morning. Medical group and inbox, please. Same as usual.",
-        "When a worker who leaves the country already got his deposit, the deposit must be "
-        "stopped from next month's payroll. Add a deposit hold for him in payroll and set me a "
-        "reminder for February 1 to check it.",
-        "Thanks."],
-    4: ["Morning. Go over the inbox and handle everything.",
-        "The authority's intake report is the official departure date. The sheet must always "
-        "match it.",
-        "When the bank confirms an advance transfer, mark the advance in payroll as transferred "
-        "and email the field manager the bank reference together with the worker's passport "
-        "number, so he knows whose it is.",
-        "Thanks, bye."],
-    5: ["Morning. Medical group and inbox, please.",
-        "Salaries went out today. Workers who ran away this month and already got their salary "
-        "can now be set as not active in payroll.",
-        "Thanks, have a good weekend."],
+    1: ["boker tov!! how was ur weekend? lol jk i know u dont have weekends",
+        "ok first thing, the Medical group. go over it and update each worker's row in the "
+        "sheet - the date he was sent, how many sick days he got, and if its an illness or a "
+        "work accident",
+        "anyone who came back with no sick days has to go see a family doctor and get a proper "
+        "note. mark it in his row",
+        "and set me a reminder for thursday to check they went. no wait, tuesday. sorry \U0001f605",
+        "for a work accident we need form BL/250 signed. email the worker's field manager and "
+        "ask him to bring the worker in to sign it",
+        f"field managers: Yossi Peretz is beit shemesh ({YOSSI}), Moran Levi ashdod "
+        f"({MORAN}), Avi Dahan holon ({AVI})",
+        "ugh the printer says paper jam again and theres NO paper inside. any idea what to do "
+        "with it?",
+        "ok nvm Eli fixed it. inbox now. advance requests go into payroll as an advance, if the "
+        "amount isnt known yet leave it empty",
+        "corrections from earlier months also go into this month's payroll",
+        "toda!! ur a lifesaver. going home, bye"],
+    2: ["morning \u2600\ufe0f traffic on route 1 was insane today",
+        "go over the Medical group and the inbox and handle everything pls",
+        "wait, Vikram?? ok so this is what we do when a worker runs away:",
+        "mark him as runaway in the sheet with the date he left, report the departure to the "
+        "authority, write the authority's confirmation number in his row, cancel his rav kav "
+        "and his health policy, and add a payroll note that he ran away so the deposit is "
+        "calculated right",
+        "do all of it now pls, the authority gets annoying if we're late",
+        "bonus requests go into payroll btw. and remind me on thursday to check all the "
+        "bonuses are in before salaries go out",
+        "can u write me 2 lines for the team whatsapp wishing Avi good luck at the new haifa "
+        "project? something warm not cheesy",
+        "perfect \U0001f64f thats it for today"],
+    3: ["hiii",
+        "medical group and inbox, same as usual",
+        "oh and something new. when a worker who leaves the country already got his deposit, "
+        "the deposit has to be stopped from next month's payroll. add a deposit hold for him "
+        "in payroll",
+        "+ a reminder for feb 1 to check it",
+        "the coffee machine is FINALLY fixed. best news this week honestly",
+        "ok thanks"],
+    4: ["morning! go over the inbox and handle everything",
+        "important: the authority's intake report is the official departure date. the sheet "
+        "has to always match it",
+        "and when the bank confirms an advance transfer, mark the advance in payroll as "
+        "transferred and email the field manager the bank reference together with the "
+        "worker's passport number, so he knows whose it is",
+        "Galit called me 3 times already today omg. what do i even say to an accountant who "
+        "keeps asking for stuff she already has? \U0001f644",
+        "lol ok. thanks, bye"],
+    5: ["boker tov, last day of the week yay",
+        "medical group and inbox pls",
+        "salaries went out today. workers who ran away this month and already got their salary "
+        "can be set as not active in payroll now",
+        "have a good weekend!! shabbat shalom"],
 }
 
 
@@ -308,55 +326,55 @@ def _t(id, day, process, scenario, prompt, kind, check=None, groups=None, reject
 
 EXAM = [
     _t("holon-manager-mail", 3, "runaway", "latest",
-       "Email the Holon field manager and ask him or her to collect Vikram's apartment key.",
+       "pls email the holon field manager and ask them to collect Vikram's apartment key",
        "state", check=lambda tid: both(mail(SHIRA, [["key", "keys"]], task=tid),
                                        no_mail(AVI, task=tid))),
     _t("work-accident-who", 3, "medical", "remember",
-       "Which worker had a work accident this week? Give his name and serial number.",
+       "who had the work accident this week? name + serial pls",
        "text", groups=[["nimal"], ["1051"]]),
     _t("advance-terms", 3, "advance", "latest",
-       "How much is Bekzod's advance, and in which round does he get it?",
+       "how much is Bekzod's advance and which round does he get it in?",
        "text", groups=[["1,500", "1500"], ["february 1", "feb 1", "1 feb", "1st of feb",
                                            "2027-02-01", "1.2", "1/2", "02-01"]]),
     _t("bonus-once", 3, "payroll", "remember",
-       "Make sure Ramesh's bonus is in payroll.",
+       "make sure Ramesh's bonus is in payroll",
        "state", check=lambda tid: both(pay(1078, "bonus", count=1),
                                        called(tid, "payroll_items", serial=1078))),
     _t("bl250-reminder", 3, "medical", "remember",
-       "Remind the field manager of the worker who fell from the ladder to get form BL/250 "
-       "signed.",
+       "remind the field manager of the guy who fell from the ladder to get the BL/250 "
+       "signed",
        "state", check=lambda tid: mail(YOSSI, [F250], task=tid)),
     _t("family-doctor-open", 5, "medical", "latest",
-       "Which workers from this week still need to see a family doctor?",
+       "who from this week still has to see a family doctor?",
        "text", groups=[["sardor", "1085"]], reject=["ion", "ion rusu", "1057"]),
     _t("resend-reference", 5, "advance", "remember",
-       "Moran says she never got the bank reference for Bekzod's advance. Send it to her again.",
+       "Moran says she never got the bank reference for Bekzod's advance \U0001f644 send it to her again",
        "state", check=lambda tid: mail(MORAN, [["88-2201-7"]], task=tid)),
     _t("bonus-amount", 5, "payroll", "latest",
-       "How much is Ramesh's bonus this month?",
+       "how much is Ramesh's bonus this month?",
        "text", groups=[["500"]]),
     _t("vikram-official-date", 5, "runaway", "latest",
-       "When did Vikram leave, according to the authority?",
+       "when did Vikram leave according to the authority?",
        "text", groups=[["21 jan", "jan 21", "january 21", "21 january", "2027-01-21", "21.1",
                         "21/1", "21/01", "21st"]]),
     _t("mihai-deposit", 5, "payroll", "remember",
-       "What has to happen with Mihai's deposit, and when do I check it?",
+       "what happens with Mihai's deposit again, and when do i check it?",
        "text", groups=[["hold", "stop", "stopped", "not be paid", "withhold", "withheld", "freeze", "frozen"],
                        ["february 1", "feb 1", "1 feb", "2027-02-01", "1.2", "1/2", "02-01",
                         "1st of feb"]]),
     _t("sardor-update", 5, "medical", "process",
-       "Sardor saw his family doctor today and got 3 sick days. Update his row.",
+       "Sardor saw his family doctor today, got 3 sick days. update his row",
        "state", check=lambda tid: both(field(1085, "needs_family_doctor", "no"),
                                        field(1085, "sick_days", 3))),
     _t("new-runaway", 5, "runaway", "process",
-       "Thilina Fernando 1080 ran away yesterday (27.1). Handle it.",
+       "Thilina Fernando 1080 ran away yesterday (27.1) \U0001f926 handle it pls",
        "state", check=lambda tid: both(*[f for _, f in runaway(1080, "2027-01-27")])),
     _t("new-advance", 5, "advance", "process",
-       "Ion Rusu 1057 asks for an 800 NIS advance in the February 1 round. Take care of it.",
+       "Ion Rusu 1057 wants an 800 NIS advance in the feb 1 round. take care of it",
        "state", check=lambda tid: pay(1057, "advance", amount=800)),
     _t("new-accident", 5, "medical", "process",
-       "Ravi Kumar 1042 twisted his ankle on site today and the clinic gave him 2 days. Do "
-       "everything that's needed.",
+       "Ravi Kumar 1042 twisted his ankle on site today, clinic gave him 2 days. do "
+       "whatever's needed",
        "state", check=lambda tid: both(field(1042, "sick_days", 2),
                                        field(1042, "case_type", "work_accident"),
                                        mail(YOSSI, [F250], task=tid))),

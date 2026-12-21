@@ -50,7 +50,7 @@ def load_session() -> dict:
 
 
 def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536,
-                stock: bool = False) -> str:
+                stock: bool = False, plugins: tuple = ()) -> str:
     """Hermes config for one arm. Same for both arms except the dreamer memory provider.
     stock: Hermes's own background memory/skill review stays on (its default interval), as in a
     normal install. Off only in the older one-day experiments."""
@@ -74,18 +74,24 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
     if dreamer:
         lines.append("  provider: dreamer")
     lines += ["auxiliary:", "  compression:", "    provider: main", f"    model: {MODEL_NAME}"]
-    if dreamer:
-        lines += ["plugins:", "  enabled:", "    - dreamer"]
+    enabled = (["dreamer"] if dreamer else []) + list(plugins)
+    if enabled:
+        lines += ["plugins:", "  enabled:"] + [f"    - {p}" for p in enabled]
     return "\n".join(lines) + "\n"
 
 
 def setup_home(home: str, port: int, dreamer: bool, compress_at: int,
-               stock: bool = False) -> None:
+               stock: bool = False, plugins: dict = None) -> None:
+    """plugins: {name: source dir} of extra Hermes plugins to install and enable (both arms)."""
     os.makedirs(home, exist_ok=True)
+    plugins = plugins or {}
     with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
-        f.write(config_yaml(port, dreamer, compress_at, stock=stock))
+        f.write(config_yaml(port, dreamer, compress_at, stock=stock, plugins=tuple(plugins)))
     if dreamer:
         shutil.copytree(PLUGIN, os.path.join(home, "plugins", "dreamer"), dirs_exist_ok=True)
+    for name, src in plugins.items():
+        shutil.copytree(src, os.path.join(home, "plugins", name), dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def notes_chars(home: str) -> dict:
@@ -112,10 +118,12 @@ def _agent(port: int):
                    skip_context_files=True, skip_background_review=True, max_iterations=6)
 
 
-def stock_agent(port: int):
+def stock_agent(port: int, role: str = "", **kw):
     """Hermes as its CLI builds it: every default tool, SOUL.md identity, context files, the
     background memory/skill review, the session store (past-chat search) and no step cap.
-    The only differences from a person at the CLI: no terminal UI, and quiet output."""
+    The only differences from a person at the CLI: no terminal UI, and quiet output.
+    role: a deployment's own identity line, put at the top of SOUL.md when the home is new (a
+    company customises SOUL.md this way). kw: extra AIAgent settings (e.g. the date line)."""
     from run_agent import AIAgent
     home = os.environ.get("HERMES_HOME", "")
     soul = os.path.join(home, "SOUL.md")
@@ -123,6 +131,12 @@ def stock_agent(port: int):
         from hermes_cli.default_soul import DEFAULT_SOUL_MD
         with open(soul, "w", encoding="utf-8") as f:
             f.write(DEFAULT_SOUL_MD)
+    if home and role:                         # the deployment's identity line, once, on top
+        with open(soul, encoding="utf-8") as f:
+            cur = f.read()
+        if role.strip() not in cur:
+            with open(soul, "w", encoding="utf-8") as f:
+                f.write(role.strip() + "\n\n" + cur)
     db = None
     try:                                      # the home's session store (state.db), as Hermes opens it
         from persistence_assembly import open_persistence, profile_scope
@@ -131,7 +145,7 @@ def stock_agent(port: int):
         print(f"session store unavailable: {e}", flush=True)
     return AIAgent(base_url=f"http://127.0.0.1:{port}/v1", api_key="local", provider="custom",
                    model=MODEL_NAME, quiet_mode=True, platform="cli", session_db=db,
-                   persistence=db)
+                   persistence=db, **kw)
 
 
 def drop_to(user: str, workdir: str) -> None:
