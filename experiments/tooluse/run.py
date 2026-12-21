@@ -65,9 +65,29 @@ def _as_agent(work: str) -> None:
         ctx.drop_to(os.environ["AGENT_USER"], work)
 
 
+def _office_clock(day: int) -> str:
+    """The office world is dated (January 2027). Hermes writes the box's date into its prompt
+    ("Conversation started: ..."), taken from its session id stamp and hermes_time.now(). Set both
+    to the office day, time of day kept, as on a box whose clock reads that day; otherwise the
+    agent sees the real date beside the office's. Returns the session id to start with."""
+    import datetime as dt
+    import uuid
+    import hermes_time
+    real = getattr(hermes_time, "_real_now", hermes_time.now)
+    hermes_time._real_now = real
+    target = dt.date.fromisoformat(office.DATES[day])
+
+    def now():
+        n = real()
+        return n + dt.timedelta(days=(target - n.date()).days)
+    hermes_time.now = now
+    return f"{now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+
+
 def _agent(port: int, day: int):
-    return ctx.stock_agent(port, role=ROLE, ephemeral_system_prompt=DATE_LINE.format(
-        weekday=WEEKDAY[day], date=office.DATES[day]))
+    return ctx.stock_agent(port, role=ROLE, session_id=_office_clock(day),
+                           ephemeral_system_prompt=DATE_LINE.format(
+                               weekday=WEEKDAY[day], date=office.DATES[day]))
 
 
 def live_day(port: int, day: int, office_path: str, out_path: str, work: str) -> None:
