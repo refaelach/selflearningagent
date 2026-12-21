@@ -33,4 +33,44 @@ Known limits, before any result:
 python experiments/tooluse/run.py --out /opt/run/tooluse
 ```
 
-Not run yet on the GPU.
+## Results
+
+Four runs on one g6e.xlarge (L40S). The first three were stopped early; all are reported.
+
+| Run | What happened |
+|---|---|
+| v2 | Day 1: 0/7 for both. Office tools hidden behind Hermes's tool_search bridge; the agent guessed argument names and every write failed. Stopped. Fix: tool_search off for both arms. |
+| v2b | Tools worked (4 writes), but Hermes stamped the real date (Dec 2026) while the office lives in Jan 2027. Stopped. Fix: office clock for both arms. |
+| v2c | Day 1: hermes 1/7, dreamer 0/7. Night 1 kept an adapter (recall 0 -> 0.6). Day 2: dreamer 0/10 vs hermes 4/10; it called a tool that does not exist, handed work to background helpers, ran code. Night 2 ran out of GPU memory. Stopped. Fixes: behaviour gate, token budget per micro-batch. |
+| v2d | Full 5 days, below. |
+
+v2d, office tasks solved (graded on the office's state):
+
+| Day | hermes | dreamer | Night before (dreamer) |
+|---|---|---|---|
+| 1 | 1/7 | 0/7 | none yet |
+| 2 | 4/10 | 1/10 | night 1 kept nothing |
+| 3 | 1/6 | 1/6 | night 2 kept nothing |
+| Exam day 3 | 0/5 | 1/5 | night 3 kept an adapter, recall 0.1 -> 0.4 |
+| 4 | 0/11 | 0/11 | night 4 kept nothing |
+| 5 | 0/4 | 0/4 | |
+| Exam day 5 | 1/14 | 1/14 | night 5 kept an adapter, recall 0.08 -> 0.15 |
+
+Totals over the five workdays: hermes 6/38, dreamer 2/38. Exams: hermes 1/19, dreamer 2/19
+(paired test p = 1.0 on both exams). No measurable gain from sleep.
+
+What the run shows:
+- **Noise.** On days 1-2 the dreamer had no adapter, so both arms were the same agent; they
+  still scored 1 vs 0 and 4 vs 1. One day's score says little.
+- **Behaviour gate works.** It rejected 9 candidates over 5 nights (lowest 0.0); no made-up
+  tool appeared on any day. Two nights (3 and 5) kept an adapter.
+- **The agent model is the bottleneck.** In the day-5 exam the plain agent answered 6 of 14
+  tasks with "no worker with serial 12345": it made up an ID instead of searching by name.
+  Neither arm can learn the office through tools it cannot drive.
+- **Side effect of the kept adapters: the dreamer got passive.** Days 4-5: 0 tool calls.
+  Exam day 5: 10 calls vs 17, and answers like "You should add an 800 NIS advance" instead of
+  adding it. Likely cause: what the night trains on is mostly spoken answers (quiz, dreams),
+  and only 0-2 tool calls a day. The gate's 4-6 probes per night are too few to catch it (night
+  3 passed at 0.83; on day 4's requests the same adapter agreed with base on 2 of 4).
+- **Reliability.** One dreamer exam reply was empty after retries (slow server, client gave up).
+- **General knowledge** (570 MMLU questions): base 64.7%, after night 3 65.1%, after night 5 62.8%.
