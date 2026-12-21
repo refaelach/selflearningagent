@@ -80,6 +80,11 @@ class SleepConfig:
                                       # spread over the replayed facts in priority order
     rehearse: int = 40                # self-rehearsal: base answers to N general requests in
                                       # every task adapter's training set (rehearse.py; 0 = off)
+    # Tool practice (toolpractice.py): the day's tool calls that worked join the distillation
+    # set; a share is held out and the kept adapter must make those calls at least as often as
+    # the agent at bedtime. Only when the night is given tool examples (tool-use experiment).
+    tool_holdout_frac: float = 0.2
+    tool_replay_cap: int = 40         # old tool examples kept from night to night (newest first)
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per

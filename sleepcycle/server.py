@@ -33,6 +33,7 @@ class Brain:
         self.lock = threading.Lock()
         self.frozen = False
         self.resets = 0
+        self.last_system, self.last_tools = "", None
         self.sleeper = Sleeper(trainer, cfg, f"{work_dir}/run{self.resets}")
 
     def reset(self, cfg=None, longterm: bool = False):
@@ -57,6 +58,9 @@ class Brain:
         return self.trainer.generator_with(self.sleeper.adapter)
 
     def chat(self, body: dict) -> dict:
+        sys_msg = next((m for m in body.get("messages", []) if m.get("role") == "system"), None)
+        if sys_msg is not None:            # what the agent was shown: tool practice reuses it
+            self.last_system, self.last_tools = sys_msg.get("content"), body.get("tools")
         msgs = to_hermes(body.get("messages", []), body.get("tools"))
         max_new = min(int(body.get("max_tokens") or self.max_new_tokens), self.max_new_tokens)
         t0 = time.time()
@@ -80,17 +84,22 @@ class Brain:
         with open(os.path.join(self.work_dir, "requests.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
 
-    def nap(self, messages: list, episode_turns: int = 0) -> dict:
+    def nap(self, messages: list, episode_turns: int = 0, text=None,
+            tool_examples: list = None) -> dict:
         """episode_turns > 0: cut the messages into episodes of that many user turns. A long day
         as one episode is too much for the judge to read (a 96-turn day gave 0 real dreams)."""
-        text = transcript(messages)
-        if episode_turns > 0:
+        if text is not None:               # the caller built the night's text itself
+            pass
+        elif episode_turns <= 0:
+            text = transcript(messages)
+        else:
             text = [transcript(c) for c in episodes_of(messages, episode_turns)]
             text = [t for t in text if t] or ""
         if self.frozen or not text:
             return {"slept": False, "skipped": "frozen" if self.frozen else "empty"}
         with self.lock:
-            return self.sleeper.nap(text, n_turns=sum(m.get("role") == "user" for m in messages))
+            return self.sleeper.nap(text, n_turns=sum(m.get("role") == "user" for m in messages),
+                                    tool_examples=tool_examples)
 
     def state(self) -> dict:
         return {"adapter": self.sleeper.adapter, "naps": self.sleeper.naps, "frozen": self.frozen}

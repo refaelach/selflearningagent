@@ -429,11 +429,21 @@ def organizer_generator(cfg: ModelConfig, org):
                        quant8=org.load_8bit, thinks=org.think_tokens > 0)
 
 
+def example_messages(ex: dict, with_completion: bool = True) -> list:
+    """The chat for one training example: {"system","prompt","completion"}, or a tool-practice
+    example that carries its whole prefix in "messages" (toolpractice.py)."""
+    if ex.get("messages"):
+        msgs = [dict(m) for m in ex["messages"]]
+        if with_completion:
+            msgs.append({"role": "assistant", "content": ex["completion"]})
+        return msgs
+    return chat(ex["system"], ex["prompt"], ex["completion"] if with_completion else None)
+
+
 def encode_example(tok, ex: dict, max_len: int) -> dict:
-    prompt_text = tok.apply_chat_template(chat(ex["system"], ex["prompt"]),
+    prompt_text = tok.apply_chat_template(example_messages(ex, False),
                                           add_generation_prompt=True, tokenize=False)
-    full_text = tok.apply_chat_template(chat(ex["system"], ex["prompt"], ex["completion"]),
-                                        tokenize=False)
+    full_text = tok.apply_chat_template(example_messages(ex), tokenize=False)
     p_ids = tok(prompt_text, add_special_tokens=False)["input_ids"]
     ids = tok(full_text, add_special_tokens=False)["input_ids"][:max_len]
     return {"input_ids": ids, "attention_mask": [1] * len(ids),
@@ -442,8 +452,7 @@ def encode_example(tok, ex: dict, max_len: int) -> dict:
 
 def encode_full(tok, ex: dict, max_len: int) -> dict:
     """Training row with loss on the full sequence (orig): labels = input_ids."""
-    text = tok.apply_chat_template(chat(ex["system"], ex["prompt"], ex["completion"]),
-                                   tokenize=False)
+    text = tok.apply_chat_template(example_messages(ex), tokenize=False)
     ids = tok(text, add_special_tokens=False, truncation=True, max_length=max_len)["input_ids"]
     return {"input_ids": ids, "attention_mask": [1] * len(ids), "labels": list(ids),
             "length": len(ids)}

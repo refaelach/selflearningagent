@@ -24,7 +24,7 @@ import random
 import shutil
 from dataclasses import asdict
 
-from . import benchmark, gate, longterm, nrem, rehearse, rem
+from . import benchmark, gate, longterm, nrem, rehearse, rem, toolpractice
 from .backends import log
 from .config import DEFAULT, ModelConfig
 from .consolidate import (PREFERENCE_PROMPT, RECALL_PROMPT, change_probes, change_requests,
@@ -110,17 +110,29 @@ def cap_replay(replay: list, facts: list, cap: int, text_of) -> list:
 
 def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
               prior_memory: str = "", init_adapter=None, replay=None, expert_pool=None,
-              memory: list = None, day: int = 0) -> dict:
+              memory: list = None, day: int = 0, tool_examples: list = None) -> dict:
     """memory: long-term facts from earlier nights (longterm.Fact), or None for a single night.
     With it, the store is updated in out_dir/longterm.json, the old facts worth keeping are
     replayed as one more episode, and `replay` (old kept examples) keeps only the examples of
-    the facts replayed tonight."""
+    the facts replayed tonight.
+    tool_examples: today's tool calls that worked (toolpractice.examples), for the tool-use
+    experiment. They join the distillation set with the old ones (kind "tool" in `replay`), and
+    a held-out share gates it: the kept adapter must still make those calls."""
     s = cfg.sleep
     os.makedirs(out_dir, exist_ok=True)
     episodes = load_day(day_dir)
     if not episodes:
         raise SystemExit(f"no episodes in {day_dir}")
     log(f"WAKE: {len(episodes)} episode(s) from {day_dir}")
+    old_tools = [e for e in (replay or []) if e.get("kind") == "tool"]
+    replay = [e for e in (replay or []) if e.get("kind") != "tool"]
+    tool_train, tool_hold = toolpractice.split(tool_examples or [], s.tool_holdout_frac, s.seed)
+    if s.tool_replay_cap:
+        old_tools = old_tools[-s.tool_replay_cap:]
+    tool_set = old_tools + tool_train
+    if tool_examples is not None:
+        log(f"TOOL PRACTICE: {len(tool_train)} of today's tool calls to learn, {len(tool_hold)} "
+            f"held out, {len(old_tools)} from earlier nights")
 
     base_gen = trainer.generator_with(None)
     self_gen = trainer.generator_with(init_adapter)        # the agent at bedtime
@@ -232,6 +244,19 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
               "comprehension_adapter": comp_adapter, "rounds": [], "config": asdict(cfg),
               "longterm": lt_report}
     log(f"gate before sleep: recall {best_recall:.3f}")
+    tool_before = None
+    if tool_hold:
+        tool_before = toolpractice.score(self_gen, tool_hold)
+        report["tools"] = {"train": len(tool_train), "held": len(tool_hold),
+                           "old": len(old_tools), "before": tool_before}
+        log(f"gate before sleep: tool calls {tool_before:.3f}")
+
+    def tools_hold(adapter):
+        """True if the adapter makes the held-out calls at least as often as at bedtime."""
+        if not tool_hold:
+            return True, None
+        t = toolpractice.score(trainer.generator_with(adapter), tool_hold)
+        return t >= tool_before, t
     drift = drift_check(trainer, cfg)
     report["drift"] = {"items": len(drift[0]), "floor": s.drift_floor} if drift else None
 
@@ -402,13 +427,16 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 out = [d for d, k in zip(out, ok) if k]
             return out
         distilled = teach(items)
-        cons_examples = replay + distilled
+        cons_examples = replay + distilled + tool_set
         cons = train(cons_examples, "consolidated")
         entry = {"examples": len(cons_examples), "recall": None, "retention": None,
-                 "drift": None, "kept": False}
+                 "drift": None, "kept": False, "tool_examples": len(tool_set)}
         if cons is not None:
             entry["recall"], entry["retention"], entry["kept"], entry["drift"] = judge_(
                 cons, best_recall, strict=False)
+            if entry["kept"] and tool_hold:
+                ok_t, entry["tools"] = tools_hold(cons)
+                entry["kept"] = ok_t
         if entry["kept"]:
             best_recall, best_adapter, final_examples = entry["recall"], cons, cons_examples
             pool.add(cons)                                 # a learned expert for later dreams
@@ -425,8 +453,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             fin = train(full, "consolidated_all")
             if fin is not None:
                 # Recall is not judged (it has now trained on the held-out quiz); retention and
-                # drift are: this adapter is the one the agent wakes up with.
+                # drift are: this adapter is the one the agent wakes up with. (The held-out tool
+                # calls stay held out: they still gate it.)
                 _, ret, ok, agree = judge_(fin, 0.0, strict=False)
+                if ok and tool_hold:
+                    ok, report["consolidation"]["all_tools"] = tools_hold(fin)
                 report["consolidation"]["all"] = {"examples": len(full), "retention": ret,
                                                   "drift": agree, "kept": ok}
                 if ok:
@@ -445,10 +476,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             report["adapter"] = final
         else:                              # nothing on disk to copy: report what was trained
             report["adapter"] = best_adapter
-        _write_jsonl(os.path.join(out_dir, "kept.jsonl"), final_examples)
+        final_examples = [e for e in final_examples if e.get("kind") != "tool"]
+        _write_jsonl(os.path.join(out_dir, "kept.jsonl"),
+                     final_examples + tool_set + tool_hold)
     else:
         report["adapter"] = init_adapter
-        _write_jsonl(os.path.join(out_dir, "kept.jsonl"), replay)
+        # Tool examples carry over even on a night with no sleep (they are not about facts).
+        _write_jsonl(os.path.join(out_dir, "kept.jsonl"), replay + tool_set + tool_hold)
     with open(os.path.join(out_dir, "report.json"), "w") as f:
         json.dump(report, f, indent=2)
     log(f"night done: recall {report['recall_before']:.3f} -> {best_recall:.3f}, "
