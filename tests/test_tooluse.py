@@ -1358,6 +1358,20 @@ def test_a_night_teaches_and_checks_the_rules_in_the_real_setting(tmp_path):
         assert "THE WHOLE PROMPT" not in json.dumps(sl.replay)     # kept short for later nights
 
 
+def test_a_doubled_tool_marker_is_still_read_as_the_call_it_is():
+    from sleepcycle.hermes_format import parse_reply
+    one = '{"name": "email_send", "arguments": {"to": "fix@x.co.il", "body": "a [b] }"}, "id": "call00000"}'
+    for text in (f"[TOOL_CALLS][{one}]", f"[TOOL_CALLS][TOOL_CALLS]{one}]", f"[TOOL_CALLS]{one}",
+                 f"[TOOL_CALLS] [TOOL_CALLS][{one}]", f"[TOOL_CALLS][TOOL_CALLS]{one}"):
+        msg = parse_reply(text)
+        (c,) = msg["tool_calls"]
+        assert msg["content"] is None and c["function"]["name"] == "email_send"
+        assert json.loads(c["function"]["arguments"]) == {"to": "fix@x.co.il", "body": "a [b] }"}
+    two = parse_reply(f"[TOOL_CALLS][TOOL_CALLS]{one}, {one}]")
+    assert len(two["tool_calls"]) == 2
+    assert "tool_calls" not in parse_reply("[TOOL_CALLS][TOOL_CALLS]")
+
+
 def test_every_practised_email_follows_the_wishes_about_emails():
     from sleepcycle import rulepractice as rp
     from sleepcycle.hermes_format import call_text, parse_reply

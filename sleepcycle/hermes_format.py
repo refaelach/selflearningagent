@@ -125,13 +125,19 @@ def _native_calls(text: str) -> tuple:
     i = text.find("[TOOL_CALLS]")
     if i < 0:
         return [], text
-    rest = text[i + len("[TOOL_CALLS]"):].lstrip()
-    try:
-        obj, end = json.JSONDecoder().raw_decode(rest)
-    except ValueError:
+    # A slip seen after a night (v10): the marker twice and the list's "[" missing, around calls that
+    # are otherwise right. Read as the list it is, for every agent.
+    rest = re.sub(r"^(?:\s*\[TOOL_CALLS\])+", "", text[i:]).lstrip()
+    for whole in (["[" + rest] if rest.startswith("{") else []) + [rest]:
+        try:
+            obj, end = json.JSONDecoder().raw_decode(whole)
+            break
+        except ValueError:
+            continue
+    else:
         return [], text
     objs = obj if isinstance(obj, list) else [obj]
-    return [o for o in objs if isinstance(o, dict)], (text[:i] + rest[end:]).strip()
+    return [o for o in objs if isinstance(o, dict)], (text[:i] + whole[end:]).strip()
 
 
 def parse_reply(text: str) -> dict:
