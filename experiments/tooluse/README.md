@@ -459,6 +459,7 @@ Three ways of asking were tried on 28 emails labelled by hand in the Claude Code
 With the second one in the night, usable practice emails: office 9 of 12 (three wishes), clinic 4 of 8
 (two wishes), startup check 1 of 3 (it asks for one, so it passes with nothing to spare). Letting the
 agent make up a person of the kind the wish is about did not help (8 of 12, 5 of 8) and was left out.
+The second start (22 December, 22:09 Israel time) passed its startup check at 22:13 and went on to day 1.
 
 From the second start on, the box stays up when the pilot fails or ends (`supervise.py`): a fix put in
 the run's S3 folder is applied and tested there, and the pilot goes on from the last finished step. A
