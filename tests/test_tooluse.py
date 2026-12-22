@@ -988,11 +988,10 @@ def _rule_gen(memory=None, damaged=False):
 
     class Gen(FakeGenerator):
         def _one(self, system, p):
-            if "Answer HOWTO or NO" in p:
+            if "write KIND:" in p:
                 line = p.split("chat:\n")[1].split("\n")[0]
-                return "HOWTO" if line in (ELI_RULE, SHIRA_RULE, FLAT_RULE) else "NO"
-            if "Answer STYLE or NO" in p:
-                return "STYLE" if p.split("chat:\n")[1].split("\n")[0] == SIGN_PREF else "NO"
+                return "It wants D.\nKIND: " + ("C" if line in (ELI_RULE, SHIRA_RULE, FLAT_RULE) else
+                                               "D" if line == SIGN_PREF else "A")
             if "set this standing rule" in p and "Do not mention the rule" in p and SIGN_PREF in p:
                 return "write a note to Ravi\nwrite a note to the bank"
             if "Your user says:\nwrite a note to Ravi" in p:
@@ -1003,8 +1002,13 @@ def _rule_gen(memory=None, damaged=False):
                 return "YES" if "Signed, the team" in p else "NO"
             if "Write 1 short questions your user might ask" in p:
                 return "When does the clinic close?" if "clinic" in p else "Who owns the bank?"
-            if "Answer CHANGED or SAME" in p:
-                return "CHANGED" if ELI_RULE in p and SHIRA_RULE in p else "SAME"
+            if "Answer A or B only" in p:
+                return "B" if ELI_RULE in p and SHIRA_RULE in p else "A"
+            if "write SAME WAY" in p:           # one of the three ways of asking gets it wrong
+                return "I ask Eli.\nSAME WAY"
+            if "Third line: REPLACED" in p:
+                return "on call\non call\n" + (
+                    "**REPLACED**" if ELI_RULE in p and SHIRA_RULE in p else "KEEPS")
             if "Each is a new case" in p:
                 what = "flat leak" if FLAT_RULE in p else "on call"
                 return "\n".join(f"{i}. {what} case number {i}" for i in range(1, 5))
@@ -1101,12 +1105,19 @@ V8_DAY2 = ["emails to field managers about a worker - always start the subject w
 def test_a_rule_is_only_retired_by_a_line_that_says_something_changes():
     from sleepcycle import rulepractice as rp
 
-    class Yes:                                  # a judge that says CHANGED to everything
+    class Yes:                                  # a judge that calls everything changed
         def generate_many(self, system, prompts, **kw):
-            return ["**CHANGED**"] * len(prompts)
+            return ["B" if "Answer A or B" in p else "x\n**NEW WAY**" if "NEW WAY" in p
+                    else "a\nb\nREPLACED" for p in prompts]
+
+    class One:                                  # only one of the three ways of asking says so
+        def generate_many(self, system, prompts, **kw):
+            return ["A" if "Answer A or B" in p else "SAME WAY" if "NEW WAY" in p
+                    else "REPLACED" for p in prompts]
     assert rp.standing(Yes(), V8_RULES, V8_DAY2) == (V8_RULES, [])
     now = "Eli gave up the weekend list. from now on ask Ron whos on call for the weekend"
     assert rp.standing(Yes(), V8_RULES, V8_DAY2 + [now]) == (V8_RULES[1:], V8_RULES[:1])
+    assert rp.standing(One(), V8_RULES, V8_DAY2 + [now]) == (V8_RULES, [])
 
 
 def test_word_limits_are_counted_and_mail_wishes_are_practised_as_mails():
@@ -1122,11 +1133,11 @@ def test_word_limits_are_counted_and_mail_wishes_are_practised_as_mails():
         def generate_many(self, system, prompts, **kw):
             seen.extend(prompts)
             return ["tell Eli the printer works\ntell Eli the door is stuck" if "email someone" in p
-                    else "YES" if "the team" in p.split("The reply:")[1] else "NO" for p in prompts]
+                    else "YES" if "the team" in p.split("written for them:")[1] else "NO" for p in prompts]
 
         def complete(self, messages, **kw):
             last = messages[-1]["content"]
-            if "You do have tools" not in last:
+            if "Your tools work" not in last:
                 return "I'm sorry, I have no tools for that.", 1, 1
             return ('<tool_call>{"name": "email_send", "arguments": {"to": "eli@x.co.il", "subject": '
                     '"s", "body": "%s"}}</tool_call>' % ("hi. the team" if "printer" in last else "hi")), 1, 1
@@ -1136,7 +1147,7 @@ def test_word_limits_are_counted_and_mail_wishes_are_practised_as_mails():
     train, held, rows = rp.build(Gen(), [], probe, "Eli eli@x.co.il", "hermes", 2, wishes=[
         ("d", "sign every email 'the team'"), ("d", wish)], people={"eli@x.co.il": "Eli"})
     assert [r["fate"] for r in rows] == ["learned", "not what the rule says"]
-    assert "You do have tools" not in json.dumps(train[0]["messages"])   # the student sees the plain request
+    assert rows[0]["attempt"] == 2 and "Your tools work" not in json.dumps(train[0]["messages"])   # the student sees the plain request
     assert "Eli (eli@x.co.il)" in next(p for p in seen if "email someone" in p)
 
 
