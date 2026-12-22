@@ -171,12 +171,17 @@ Does the reply follow the rule, or does the rule not apply to it? Answer YES or 
 SHOWS_PROMPT = """Your user set this standing rule for how they want things written:
 {fact}
 
-An email written for them:
-{reply}
+They asked:
+{request}
 
-YES if the rule has to do with this email and the email follows it exactly.
-NO if the email breaks the rule, or if nothing in this email has to do with the rule (the rule is
-about dates and the email has no date).
+The email written for them:
+<email>
+{reply}
+</email>
+
+YES if this email is of the kind the rule is about and does exactly what the rule says.
+NO if it does not, if it does something that only sounds like it, or if nothing in this email has to
+do with the rule (the rule is about dates and the email has no date).
 Answer YES or NO only."""
 
 UNKNOWN_PROMPT = """This is a detail of your user's work:
@@ -336,6 +341,26 @@ def _shown(msg: dict) -> str:
                      for c in msg.get("tool_calls") or [])
 
 
+def _as_mail(msg: dict) -> str:
+    """The calls as a person reads them: short fields as lines, the longest text below. A judge that
+    saw the raw call (one line, "\\n" inside) kept 10 of 12 good emails and 2 of 16 bad ones; with
+    this view and the request, 11 and 1."""
+    out = []
+    for c in msg.get("tool_calls") or []:
+        try:
+            args = json.loads(c["function"]["arguments"])
+        except ValueError:
+            args = None
+        if not isinstance(args, dict):
+            out.append(str(c["function"]["arguments"]))
+            continue
+        body = max(args, key=lambda k: len(str(args[k])), default=None)
+        body = "body" if "body" in args else body
+        top = "\n".join(f"{k.capitalize()}: {v}" for k, v in args.items() if k != body)
+        out.append(f"{top}\n\n{args.get(body, '')}".strip())
+    return "\n\n".join(out)
+
+
 def _short(msg: dict) -> dict:
     """The calls alone (no words around them), with ids numbered by position."""
     return {"role": "assistant", "content": None,
@@ -385,7 +410,8 @@ def _judge(gen, items: list, probe: dict, micro: int) -> list:
             ok[k] = said_yes(v, "RIGHT")
     if mails:
         outs = generate_batched(gen, TEACHER_SYSTEM, [SHOWS_PROMPT.format(
-            fact=items[k][0], reply=_shown(items[k][3])) for k in mails], micro, max_new_tokens=3)
+            fact=items[k][0], request=items[k][2], reply=_as_mail(items[k][3])) for k in mails],
+            micro, max_new_tokens=3)
         for k, v in zip(mails, outs):
             ok[k] = said_yes(v, "YES") and any(_MAIL.search(c["function"]["arguments"])
                                                for c in items[k][3]["tool_calls"])

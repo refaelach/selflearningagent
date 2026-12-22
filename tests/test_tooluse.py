@@ -1511,3 +1511,15 @@ def test_the_box_waits_for_a_fix_and_starts_the_pilot_again():
     assert go([[0], [0]], [[], [], [], ["f"]]) == (0, ["start", ["f"], "start"])  # done, then a fix
     assert go([[None] * 9, [0]], [["f"], [], ["g"]], ok=[False]) == (
         0, ["start", "stop", ["f"], ["g"], "start"])                   # a bad fix, then a good one
+
+
+def test_an_email_is_judged_as_a_person_reads_it():
+    from sleepcycle import rulepractice as rp
+    msg = {"tool_calls": [_call("a", "email_send", {"to": "gil@x.co.il", "subject": "Order",
+                                                    "body": "Hi Gil,\n\n40 blankets.\nReceipt please"})]}
+    text = "To: gil@x.co.il\nSubject: Order\n\nHi Gil,\n\n40 blankets.\nReceipt please"
+    assert rp._as_mail(msg) == text
+    msg["tool_calls"][0]["function"]["arguments"] = "{broken"
+    assert rp._as_mail(msg) == "{broken"
+    p = rp.SHOWS_PROMPT.format(fact="F", request="ASKED", reply=text)
+    assert "ASKED" in p and text in p
