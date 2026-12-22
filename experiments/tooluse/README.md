@@ -260,11 +260,12 @@ samples show the check, not the agent, was wrong for the last try:
 - The last try did neither, and marked the right worker as the agent had done that day: 12 of 17.
   Counting what the agent itself did that day as right too, it is 16 of 17. The facts-only try,
   which says "the reminder is set" without setting it, stays out at 11 of 17.
-- The same check also rejected tries in v2d and v4.
+- The same check also rejected tries in v2d and v4; whether wrongly there too was not re-checked.
 
-Also found: 22 of the last try's 40 answers were dropped as "claims an action", though many only
-said what the rule is (recall fell from 8 of 8 in the round before to 2 of 8); and some taught
-replies said "I don't have the necessary tools".
+Also found: 22 of the last try's 40 answers were dropped as "claims an action", and
+recall fell from 8 of 8 in the round before to 2 of 8 (the dropped answers were not saved, so why
+each was dropped is a guess: the filter's wording also fits advice). The base model's plain replies
+to being told something can say "I don't have the necessary tools", and those were taught.
 
 ## v8: v7 with the night fixed (decided before the run)
 
