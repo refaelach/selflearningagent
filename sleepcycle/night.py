@@ -310,6 +310,20 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             f"earlier nights; {len(chat)} plain replies")
     else:
         old_rules = []
+    mail_wishes = [l for l in old_prefs + new_prefs if rulepractice.about_mail(l)]
+    if mail_wishes:                        # no lesson may teach an email the user does not want
+        sets, n_new, n_out = [], 0, 0
+        for xs in (tool_set, old_rules, rule_train):
+            xs, a, b = rulepractice.in_voice(base_gen, xs, mail_wishes, cfg.tool_format,
+                                             s.micro_batch)
+            sets.append(xs)
+            n_new, n_out = n_new + a, n_out + b
+        tool_set, old_rules, rule_train = sets
+        log(f"EMAIL WISHES: {len(mail_wishes)}; {n_new} practised email(s) rewritten to follow "
+            f"them, {n_out} lesson(s) dropped")
+
+    def wish_ok(item, reply):
+        return rulepractice.shows_wish(base_gen, item, reply, mail_wishes)
     rule_set = old_rules + rule_train
     # The held-out cases are asked the way the agent is asked at work: its whole prompt, every tool.
     at_work = bool(s.real_setting and at_day.get("tools"))
@@ -386,7 +400,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
     rules_before = None
     if howto or prefs:
-        rules_before = toolpractice.score(self_gen, rule_test) if rule_test else None
+        rules_before = toolpractice.score(self_gen, rule_test, also=wish_ok) if rule_test else None
         report["rule_practice"] = {"rules": [f for _, f in howto],
                                    "prefs": [f for _, f in prefs], "train": len(rule_train),
                                    "held": len(rule_hold), "old": len(old_rules),
@@ -398,7 +412,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         as often as the agent at bedtime."""
         g = trainer.generator_with(adapter)
         t = toolpractice.score(g, tool_hold) if tool_hold else None
-        r = toolpractice.score(g, rule_test) if rule_test else None
+        r = toolpractice.score(g, rule_test, also=wish_ok) if rule_test else None
         return ((t is None or t >= tool_before) and (r is None or r >= rules_before)), t, r
     if done_hold:
         report["finishing"] = {"train": len(done_train), "held": len(done_hold),
@@ -685,14 +699,20 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         if lost:
             log(f"UPWARD DISTILLATION: +{len(lost)} quiz answer(s) for facts whose answer was dropped")
             distilled += lost
+        here = []
         if howto or prefs:
-            chat += rulepractice.answers_here(distilled, behavior_probes[0], howto + prefs,
-                                              len(tool_set) + len(rule_set) - len(chat), s.seed)
+            # At least as many known answers as "I don't have that": never only the second kind.
+            here = rulepractice.answers_here(
+                distilled, behavior_probes[0], howto + prefs,
+                max(len(tool_set) + len(rule_set) - len(chat), len(unknown)), s.seed)
+            chat += here
         endings = [dict(e, kind="chat") for e in done_train]      # not kept: made fresh each night
         rules_in, chat_in = rule_set, chat
         if at_work:                        # what is kept for later nights stays short
-            some = unknown + rulepractice.keep_old(rule_set, [e["rule"] for e in rule_set],
-                                                   max(0, s.real_setting - len(unknown)))
+            third = s.real_setting // 3    # questions not told, questions told, rules
+            some = unknown[:third] + here[:third]
+            some += rulepractice.keep_old(rule_set, [e["rule"] for e in rule_set],
+                                          max(0, s.real_setting - len(some)))
             moved = {id(e): toolpractice.in_setting(e, at_day["system"], at_day["tools"],
                                                     s.real_setting_chars, s.seed + i,
                                                     cfg.tool_format) for i, e in enumerate(some)}

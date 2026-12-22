@@ -423,7 +423,7 @@ def main(argv=None):
     cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
         # One dream round for the 24B: its second one was thrown out on v10's night 1 (10 minutes).
         base.sleep, rounds=a.nap_rounds if a.agent == "hermes-3-8b" else 1, dreams_per_round=a.dreams, keep_per_round=a.keep,
-        holdout_reworded=True, howto_practice=4, unknown_practice=6, nrem_candidate=False,
+        holdout_reworded=True, howto_practice=4, unknown_practice=12, nrem_candidate=False,
         rehearse=50, real_setting=24))
     if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
         os.environ["AGENT_MODEL_NAME"] = a.agent

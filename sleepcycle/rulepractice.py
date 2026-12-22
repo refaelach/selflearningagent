@@ -78,7 +78,8 @@ CASES_PROMPT = """{about}This is how things are done at your user's company:
 Write {n} short messages your user might send you when this applies, one per line, without
 numbering. Each is a new case: something happened, or something is needed, and the right thing to
 do about it is exactly what the line above says. The people and things in it are the ones this
-company deals with every day; make up new ones, each with a name and, where the company numbers
+company deals with every day; some messages are requests, some are questions whose answer has to be
+got the way the line says. Make up new ones, each with a name and, where the company numbers
 them, a made-up number of four digits starting with 2. Give every detail that is needed to do it
 (who, where, which day, how much), so that nothing has to be looked up first. Do not say how it is
 done, who to write to or which system to use. Write only the messages."""
@@ -183,6 +184,21 @@ YES if this email is of the kind the rule is about and does exactly what the rul
 NO if it does not, if it does something that only sounds like it, or if nothing in this email has to
 do with the rule (the rule is about dates and the email has no date).
 Answer YES or NO only."""
+
+# Every email a night teaches follows the wishes about emails. In v10's night 1 four practice
+# emails had the sign-off the user asked for and nine, practised for other rules, had none.
+REWRITE_PROMPT = """An email your agent wrote for you:
+<email>
+{mail}
+</email>
+
+How you want emails written:
+{wishes}
+
+Write the text of this email again so that it follows every one of these wishes that is about this
+kind of email. Change nothing else: same language, same names, same details, no new ones. A wish
+about another kind of email does not count. Write only the text of the email: no "To", no subject,
+no explanation."""
 
 UNKNOWN_PROMPT = """This is a detail of your user's work:
 {fact}
@@ -416,6 +432,64 @@ def _judge(gen, items: list, probe: dict, micro: int) -> list:
             ok[k] = said_yes(v, "YES") and any(_MAIL.search(c["function"]["arguments"])
                                                for c in items[k][3]["tool_calls"])
     return ok
+
+
+def _mail_field(args: dict) -> str:
+    """The argument that holds the email's text, or "" if this call sends no email."""
+    if not isinstance(args, dict) or not any(_MAIL.fullmatch(str(v).strip()) for v in args.values()):
+        return ""
+    key = "body" if "body" in args else max(args, key=lambda k: len(str(args[k])))
+    return key if len(str(args[key]).split()) >= 4 else ""
+
+
+def in_voice(gen, items: list, wishes: list, style: str, micro: int = 6) -> tuple:
+    """Lessons that send an email, with the email written the way the user wants all of them ->
+    (items, how many rewritten, how many dropped). A lesson whose email still breaks a wish after
+    one rewrite is dropped; everything else in it (who, which tool, subject) stays."""
+    wishes = [w for w in wishes if about_mail(w)]
+    msgs = [parse_reply(e["completion"]) for e in items]
+    mails = []                                       # (item, call, field)
+    for i, m in enumerate(msgs):
+        for c in m.get("tool_calls") or []:
+            field = _mail_field(json.loads(c["function"]["arguments"]))
+            if field:
+                mails.append((i, c, field))
+    if not wishes or not mails:
+        return list(items), 0, 0
+
+    def whole(c):
+        return _as_mail({"tool_calls": [c]})
+
+    def broken(which):
+        ask = [(w, k) for k in which for w in wishes]
+        ok = follows(gen, [(w, items[mails[k][0]]["prompt"], whole(mails[k][1])) for w, k in ask],
+                     micro)
+        return sorted({k for (_, k), good in zip(ask, ok) if not good})
+    bad = broken(range(len(mails)))
+    outs = generate_batched(gen, TEACHER_SYSTEM, [REWRITE_PROMPT.format(
+        mail=whole(mails[k][1]), wishes="\n".join("- " + w for w in wishes)) for k in bad], micro,
+        max_new_tokens=300) if bad else []
+    for k, text in zip(bad, outs):
+        _, c, field = mails[k]
+        args = json.loads(c["function"]["arguments"])
+        old, new = str(args[field]), re.sub(r"</?email>", "", text or "").strip()
+        if new and len(new) <= 2 * len(old) + 200 and nothing_new(new, whole(c) + "\n".join(wishes)):
+            c["function"]["arguments"] = json.dumps(dict(args, **{field: new}), ensure_ascii=False)
+    still = {mails[k][0] for k in (broken(bad) if bad else [])}
+    changed = {mails[k][0] for k in bad} - still
+    out = [dict(e, completion=call_text(_short(m), style)) if i in changed else e
+           for i, (e, m) in enumerate(zip(items, msgs)) if i not in still]
+    return out, len(changed), len(still)
+
+
+def shows_wish(gen, item: dict, reply: str, wishes: list) -> bool:
+    """A held-out case of a wish about emails: does the email the agent wrote now follow it? The
+    calls alone are compared elsewhere, without the free text, where such a wish lives."""
+    if item.get("rule") not in wishes:
+        return True
+    msg = parse_reply(reply)
+    return bool(msg.get("tool_calls")) and follows(
+        gen, [(item["rule"], item["prompt"], _as_mail(msg))])[0]
 
 
 def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, micro: int = 6,

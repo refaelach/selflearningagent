@@ -129,8 +129,8 @@ class SleepConfig:
     # adapter must end held-out finished jobs with a plain reply, under the agent's real prompt, at
     # least stop_floor of the time.
     done_practice: int = 24
-    # At most this many of tonight's practice cases (every "I don't have that", then rules and
-    # preferences in turn) are studied under the agent's real system prompt with a draw of its
+    # At most this many of tonight's practice cases (a third questions nobody answered, a third
+    # questions with known answers, the rest rules and preferences in turn) are studied under the agent's real system prompt with a draw of its
     # other tools, up to this many characters, and the held-out ones are checked under the whole
     # real prompt (toolpractice.in_setting). 0 = off: all under the short prompt.
     real_setting: int = 0

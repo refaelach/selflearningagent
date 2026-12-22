@@ -1358,6 +1358,46 @@ def test_a_night_teaches_and_checks_the_rules_in_the_real_setting(tmp_path):
         assert "THE WHOLE PROMPT" not in json.dumps(sl.replay)     # kept short for later nights
 
 
+def test_every_practised_email_follows_the_wishes_about_emails():
+    from sleepcycle import rulepractice as rp
+    from sleepcycle.hermes_format import call_text, parse_reply
+    wish = "emails u send for me - always sign them 'Hagal office team'"
+
+    class Gen:
+        def generate_many(self, system, prompts, **kw):
+            out = []
+            for p in prompts:
+                if "Does the reply follow the rule" in p:
+                    out.append("YES" if "Hagal office team" in p.split("The reply:")[1] else "NO")
+                else:
+                    out.append("same" if "stubborn" in p else
+                               "see 9999, Hagal office team" if "number" in p else
+                               "The tap leaks badly.\nHagal office team")
+            return out
+    for style in ("hermes", "mistral"):
+        def mail(body):
+            msg = {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call00000", "type": "function", "function": {
+                    "name": "email_send", "arguments": json.dumps(
+                        {"to": "fix@x.co.il", "subject": "tap", "body": body})}}]}
+            return {"prompt": "the tap leaks", "completion": call_text(msg, style), "messages": []}
+        note = dict(mail("x"), completion="Sent.")
+        items = [mail("The tap leaks badly."), mail("All good here now. Hagal office team"),
+                 mail("a stubborn little email"), mail("an invented number comes back"), note]
+        out, changed, dropped = rp.in_voice(Gen(), items, [wish, "answer me in 5 words"], style)
+        assert (changed, dropped, len(out)) == (1, 2, 3)
+        (call,) = toolpractice.calls_of(out[0]["completion"])
+        args = json.loads(call[1])
+        assert args["body"].endswith("hagal office team") and args["to"] == "fix@x.co.il"
+        assert out[1:] == [items[1], note]
+        assert rp.in_voice(Gen(), items, [], style) == (items, 0, 0)
+        held = dict(items[1], rule=wish)
+        assert rp.shows_wish(Gen(), held, items[1]["completion"], [wish])
+        assert not rp.shows_wish(Gen(), held, items[0]["completion"], [wish])
+        assert not rp.shows_wish(Gen(), held, "Sent.", [wish])
+        assert rp.shows_wish(Gen(), dict(held, rule="other"), "x", [wish])
+
+
 def test_no_night_keeps_an_agent_that_does_not_stop(tmp_path):
     import dataclasses
     from sleepcycle.agent import Sleeper
