@@ -445,8 +445,20 @@ The first start (22 December, 21:26 Israel time) stopped after four minutes, bef
 startup check found 0 of 3 practice emails that follow a wish about how emails are written (v9: 2 of
 3). The emails left the wish's subject (a wish about suppliers was practised on work permits). The
 check above had already shown it for this wish (old prompts 0 of 4, new prompts 1 of 4) and it was
-missed; so it is a weak spot of both versions, not only of the new one. The prompt now asks for emails the wish applies to; this is checked on the
-GPU before the second start.
+missed; so it is a weak spot of both versions, not only of the new one. The prompt now asks for emails the wish applies to. On the GPU that alone still gave 0
+of 3: the judge was turning good emails away. It saw the raw tool call, and not what had been asked.
+Three ways of asking were tried on 28 emails labelled by hand in the Claude Code session (12 good,
+16 bad; no wish in them is in an exam):
+
+| the judge sees | good kept (12) | bad let in (16) |
+|---|---|---|
+| the raw call (before) | 10 | 2 |
+| the email as a person reads it, and the request | **11** | **1** |
+| the same, and gives its reason first | 2 | 0 |
+
+With the second one in the night, usable practice emails: office 9 of 12 (three wishes), clinic 4 of 8
+(two wishes), startup check 1 of 3 (it asks for one, so it passes with nothing to spare). Letting the
+agent make up a person of the kind the wish is about did not help (8 of 12, 5 of 8) and was left out.
 
 From the second start on, the box stays up when the pilot fails or ends (`supervise.py`): a fix put in
 the run's S3 folder is applied and tested there, and the pilot goes on from the last finished step. A
