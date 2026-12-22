@@ -1162,6 +1162,32 @@ def test_word_limits_are_counted_and_mail_wishes_are_practised_as_mails():
     assert "Eli (eli@x.co.il)" in next(p for p in seen if "email someone" in p)
 
 
+def test_new_cases_are_made_up_from_the_customers_own_description():
+    from sleepcycle import rulepractice as rp
+    clinic = "You are the assistant of Dr. Levin's dental clinic. Today is Sunday, 2027-01-24."
+    (probe, _) = toolpractice.probes(_probe_history(), clinic, [{"type": "function", "function": {
+        "name": "send_message", "description": "Write to someone", "parameters": {
+            "type": "object", "properties": {"address": {"type": "string"}, "text": {
+                "type": "string"}}, "required": ["address", "text"]}}}])
+    seen = []
+
+    class Gen:
+        def generate_many(self, system, prompts, **kw):
+            seen.extend(prompts)
+            return ["tell Maya the chair is fixed" if "Write only the" in p else "YES" for p in prompts]
+
+        def complete(self, messages, **kw):          # another office, another mail tool
+            return ('<tool_call>{"name": "send_message", "arguments": {"address": "maya@d.co.il", '
+                    '"text": "The chair is fixed."}}</tool_call>'), 1, 1
+    train, held, rows = rp.build(
+        Gen(), [("d", "broken equipment: tell Maya")], probe, "Maya maya@d.co.il", "hermes", 1,
+        wishes=[("d", "emails: keep them short")], people={"maya@d.co.il": "Maya"})
+    made = [p for p in seen if "Write only the messages" in p]
+    assert len(made) == 2 and all("Dr. Levin's dental clinic" in p for p in made)
+    assert not any("Today is" in p or "worker" in p or "serial" in p for p in made)
+    assert [r["fate"] for r in rows] == ["not what the rule says", "learned"]
+
+
 def test_a_second_try_gives_the_address_of_the_person_a_rule_names():
     from sleepcycle import rulepractice as rp
     people = {"galit@cpa.co.il": "Galit Mor", "eli@x.co.il": "Eli"}

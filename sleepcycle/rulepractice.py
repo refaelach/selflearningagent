@@ -5,7 +5,8 @@ on call, email Eli") left no call to repeat, so the night taught it as a sentenc
 how-to rule the user stated (kept in the user's own words, not as a fact-sheet line, which
 loses when the rule applies):
 
-  1. the base model makes up new cases where the rule decides what to do (invented workers);
+  1. the base model makes up new cases where the rule decides what to do, with invented people and
+     things that fit the customer's own description of the business;
   2. the base model, with the notes open and the tools on offer, acts on each case;
   3. only actions that pass every check are kept: a real tool, arguments its schema allows, every
      email address and record number taken from the notes or the case, and the base model agrees
@@ -63,29 +64,39 @@ First line: what the rule is about, in a few words.
 Second line: what the later message is about, in a few words.
 Third line: REPLACED if the later message gives a new way to do the very thing the rule is about (another person, address, system or step instead of the old one), or KEEPS if it is about anything else, even with the same people or words in it.""", 90, "REPLACED", "KEEPS")]
 
-CASES_PROMPT = """This is how things are done at your user's company:
+# {about} is the customer's own description of the business (the agent's role text). It is the only
+# place the kind of business comes from: until v10 these prompts spoke of workers and their serial
+# numbers, which fits a staffing company and not a clinic.
+ABOUT = """This is who you are and what the company does:
+{about}
+
+"""
+
+CASES_PROMPT = """{about}This is how things are done at your user's company:
 {fact}
 
 Write {n} short messages your user might send you when this applies, one per line, without
 numbering. Each is a new case: something happened, or something is needed, and the right thing to
-do about it is exactly what the line above says. If a worker is involved, make up a new name and
-give a made-up serial number from 2000 to 2999. Give every detail that is needed to do it (which
-site, which day, how much), so that nothing has to be looked up first. Do not say how it is done,
-who to write to or which system to use. Write only the messages."""
+do about it is exactly what the line above says. The people and things in it are the ones this
+company deals with every day; make up new ones, each with a name and, where the company numbers
+them, a made-up number of four digits starting with 2. Give every detail that is needed to do it
+(who, where, which day, how much), so that nothing has to be looked up first. Do not say how it is
+done, who to write to or which system to use. Write only the messages."""
 
 # A wish about how emails are written needs an email to write, to someone the agent can reach:
 # v8's cases ("tell Mr. Thompson the units shipped") had no address, and 0 of 16 were acted on.
-MAIL_CASES_PROMPT = """Your user wants things written this way:
+MAIL_CASES_PROMPT = """{about}Your user wants things written this way:
 {fact}
 
 Write {n} short messages in which your user asks you to email someone, one per line, without
 numbering. The wish must make a difference in each email: if it is about dates, the email has to
-give a date; if it is about workers, the email is about a worker; and so on. Each goes to one of
-these people:
+give a date; if it is about some kind of person or thing, the email has to name one; and so on.
+Each goes to one of these people:
 {people}
-Name the person and say what the email has to tell them: a small new office matter you make up. If
-it is about a worker, make up a name and a serial number from 2000 to 2999. Do not mention how it
-should be written. Write only the messages."""
+Name the person and say what the email has to tell them: a small new matter from this company's
+daily work that you make up, with made-up names and, where the company numbers people or things, a
+made-up number of four digits starting with 2. Do not mention how it should be written.
+Write only the messages."""
 
 TELL_PROMPT = """This is how things are done at your user's company:
 {fact}
@@ -376,7 +387,7 @@ def _judge(gen, items: list, probe: dict, micro: int) -> list:
         outs = generate_batched(gen, TEACHER_SYSTEM, [SHOWS_PROMPT.format(
             fact=items[k][0], reply=_shown(items[k][3])) for k in mails], micro, max_new_tokens=3)
         for k, v in zip(mails, outs):
-            ok[k] = said_yes(v, "YES") and any(c["function"]["name"] == "email_send"
+            ok[k] = said_yes(v, "YES") and any(_MAIL.search(c["function"]["arguments"])
                                                for c in items[k][3]["tool_calls"])
     return ok
 
@@ -386,7 +397,8 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, mic
     """rules: [(episode_id, line)] -> (train, held, log). The last good case of each rule with two
     or more is held out. probe: one of today's behaviour probes: its prompt offers the tools.
     wishes: [(episode_id, line)] about how things are written; the ones about emails are practised
-    here as emails to `people` ({address: name}), the rest only as text (night.py)."""
+    here as emails to `people` ({address: name}), the rest only as text (night.py). The probe's
+    "about" is the customer's description of the business: new cases are made up to fit it."""
     from .consolidate import _requests
     who = "\n".join(f"{name} ({mail})" for mail, name in (people or {}).items())
     wishes = [w for w in wishes if about_mail(w[1])] if who else []
@@ -394,9 +406,11 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, mic
     rules = list(rules) + wishes
     if not rules or n <= 0:
         return [], [], []
+    about = _TODAY.sub("", probe.get("about") or "").strip()
+    about = ABOUT.format(about=about) if about else ""
     outs = generate_batched(gen, TEACHER_SYSTEM, [
-        CASES_PROMPT.format(fact=f, n=n) if i < first_wish
-        else MAIL_CASES_PROMPT.format(fact=f, n=n, people=who)
+        CASES_PROMPT.format(about=about, fact=f, n=n) if i < first_wish
+        else MAIL_CASES_PROMPT.format(about=about, fact=f, n=n, people=who)
         for i, (_, f) in enumerate(rules)], micro, max_new_tokens=240)
     cases = [(i, req) for i, req in _requests(list(range(len(rules))), outs, n)]
     rows = [{"rule": rules[i][1], "case": req, "action": "", "fate": "no call"} for i, req in cases]
