@@ -24,7 +24,7 @@ import random
 import shutil
 from dataclasses import asdict
 
-from . import benchmark, gate, longterm, nrem, rehearse, rem, toolpractice
+from . import benchmark, gate, longterm, nrem, rehearse, rem, rulepractice, toolpractice
 from . import judge as J
 from .backends import log
 from .config import DEFAULT, ModelConfig
@@ -136,7 +136,7 @@ def cap_replay(replay: list, facts: list, cap: int, text_of) -> list:
 def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
               prior_memory: str = "", init_adapter=None, replay=None, expert_pool=None,
               memory: list = None, day: int = 0, tool_examples: list = None,
-              behavior_probes: list = None) -> dict:
+              behavior_probes: list = None, rules_known: dict = None) -> dict:
     """memory: long-term facts from earlier nights (longterm.Fact), or None for a single night.
     With it, the store is updated in out_dir/longterm.json, the old facts worth keeping are
     replayed as one more episode, and `replay` (old kept examples) keeps only the examples of
@@ -145,15 +145,20 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     experiment. They join the distillation set with the old ones (kind "tool" in `replay`), and
     a held-out share gates it: the kept adapter must still make those calls.
     behavior_probes: today's requests (toolpractice.probes). Every kept adapter must act on them
-    as the base model does (reply vs which tool) at least cfg.sleep.behavior_floor of the time."""
+    as the base model does (reply vs which tool) at least cfg.sleep.behavior_floor of the time.
+    rules_known: how-to rules and contacts from earlier nights (out_dir/rules.json of the last
+    one), for rule practice."""
     s = cfg.sleep
     os.makedirs(out_dir, exist_ok=True)
     episodes = load_day(day_dir)
+    said_today = [l.strip() for e in episodes for l in e.text.splitlines() if l.strip()]
     if not episodes:
         raise SystemExit(f"no episodes in {day_dir}")
     log(f"WAKE: {len(episodes)} episode(s) from {day_dir}")
     old_tools = [e for e in (replay or []) if e.get("kind") == "tool"]
     replay = [e for e in (replay or []) if e.get("kind") != "tool"]
+    old_rules = [e for e in old_tools if e.get("rule")]          # rulepractice.py
+    old_tools = [e for e in old_tools if not e.get("rule")]
     tool_train, tool_hold = toolpractice.split(tool_examples or [], s.tool_holdout_frac, s.seed)
     if s.tool_replay_cap:
         old_tools = old_tools[-s.tool_replay_cap:]
@@ -202,25 +207,45 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         for r in replaced:
             kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
         log("ORGANIZE: " + (", ".join(f"{v} {k}" for k, v in kinds.items()) or "nothing changed"))
+    # HOW-TO RULES, in the user's own words: the old ones that still stand, and today's.
+    first_id = episodes[-1].id
+    old_howto, new_howto, contacts = [], [], {}
+    if s.howto_practice and behavior_probes:
+        known = rules_known or {}
+        contacts = {**known.get("contacts", {}), **rulepractice.contacts("\n".join(said_today))}
+        old_howto, gone = rulepractice.standing(base_gen, known.get("rules", []), said_today,
+                                                s.micro_batch)
+        new_howto = [l for _, l in rulepractice.howto_rules(
+            base_gen, [(first_id, l) for l in dict.fromkeys(said_today)], s.micro_batch)
+            if l not in old_howto]
+        with open(os.path.join(out_dir, "rules.json"), "w", encoding="utf-8") as f:
+            json.dump({"rules": old_howto + new_howto, "contacts": contacts, "changed": gone}, f,
+                      indent=1, ensure_ascii=False)
+        log(f"HOW-TO RULES: {len(new_howto)} new today, {len(old_howto)} from earlier days still "
+            f"stand, {len(gone)} changed")
+
     lt_report = None
     picked, missed_old = None, []
     if memory is not None:            # LONG-TERM: update the store, replay what matters
         store = longterm.update(memory, sheet, day, today_text)
+        longterm.forget_context(store, [o.split(": ", 1)[-1]
+                                        for _, o, _ in changed_facts(replaced)])
         longterm.save(os.path.join(out_dir, "longterm.json"), store)
         old = [f for f in store if f.added < day]
         miss = longterm.missed(self_gen, old, s.micro_batch)
         miss = {store.index(f) for i, f in enumerate(old) if i in miss}
         picked, faded = longterm.pick(store, day, s.fade_days, s.memory_cap, miss)
         episodes = [e for e in episodes if e.id != longterm.MEMORY_ID]
-        if picked:
-            episodes = [longterm.episode(picked)] + episodes
+        if picked or old_howto:
+            episodes = [longterm.episode(picked, context=True, rules=old_howto)] + episodes
         missed_old = [(longterm.MEMORY_ID, f"{f.topic}: {f.value}")
                       for f in picked if store.index(f) in miss]
         before = len(replay or [])
         stale = [o.split(": ", 1)[-1] for _, o, _ in changed_facts(replaced)]
         text_of = lambda e: f"{e.get('prompt', '')} {e.get('completion', '')}"  # noqa: E731
         replay = [e for e in (replay or [])
-                  if any(from_line(f.value, text_of(e)) for f in picked)
+                  if (any(from_line(f.value, text_of(e)) for f in picked)
+                      or rulepractice.about_rule(e, [("", r) for r in old_howto]))
                   and not any(from_line(v, text_of(e)) for v in stale)]   # changed today
         matched = len(replay)
         if s.replay_cap and matched > s.replay_cap:
@@ -235,6 +260,28 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             f"old examples kept {before} -> {len(replay)}"
             + (f" (capped from {matched})" if matched > len(replay) else ""))
     notes = rem.with_later(episodes)       # each episode sees what changed later that day
+
+    # RULE PRACTICE: how-to rules used on new cases with the real tools, by the base model with
+    # the notes open. The student learns the action without the notes.
+    howto, rule_train, rule_hold, chat = [], [], [], []
+    if new_howto or old_howto:
+        howto = ([(first_id, l) for l in new_howto]                  # today's rules first
+                 + [(longterm.MEMORY_ID, l) for l in old_howto])[:s.howto_rules]
+        known_now = "\n".join([f"{n} <{a}>" for a, n in contacts.items()] + old_howto + said_today)
+        rule_train, rule_hold, rule_log = rulepractice.build(
+            base_gen, howto, behavior_probes[0], known_now, cfg.tool_format,
+            s.howto_practice, s.micro_batch)
+        _write_jsonl(os.path.join(out_dir, "rule_practice.jsonl"), rule_log)
+        chat = rulepractice.told(base_gen, howto, behavior_probes[0],
+                                 lambda rs: J.claims_action(base_gen, rs, s.micro_batch),
+                                 s.micro_batch)
+        old_rules = rulepractice.keep_old(old_rules, old_howto + new_howto, s.howto_replay_cap)
+        log(f"RULE PRACTICE: {len(howto)} how-to rule(s), {len(rule_log)} new "
+            f"cases -> {len(rule_train)} to learn, {len(rule_hold)} held out; {len(old_rules)} from "
+            f"earlier nights; {len(chat)} plain replies")
+    else:
+        old_rules = []
+    rule_set = old_rules + rule_train
 
     # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.
     probes = nrem.comprehend(base_gen, episodes, s)
@@ -288,12 +335,21 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                            "old": len(old_tools), "before": tool_before}
         log(f"gate before sleep: tool calls {tool_before:.3f}")
 
+    rules_before = None
+    if howto:
+        rules_before = toolpractice.score(self_gen, rule_hold) if rule_hold else None
+        report["rule_practice"] = {"rules": [f for _, f in howto], "train": len(rule_train),
+                                   "held": len(rule_hold), "old": len(old_rules),
+                                   "before": rules_before}
+        log(f"gate before sleep: how-to rules on new cases {rules_before}")
+
     def tools_hold(adapter):
-        """True if the adapter makes the held-out calls at least as often as at bedtime."""
-        if not tool_hold:
-            return True, None
-        t = toolpractice.score(trainer.generator_with(adapter), tool_hold)
-        return t >= tool_before, t
+        """(ok, today's held-out calls, held-out rule cases): ok if the adapter does both at least
+        as often as the agent at bedtime."""
+        g = trainer.generator_with(adapter)
+        t = toolpractice.score(g, tool_hold) if tool_hold else None
+        r = toolpractice.score(g, rule_hold) if rule_hold else None
+        return ((t is None or t >= tool_before) and (r is None or r >= rules_before)), t, r
     no_claims = bool(s.drop_action_claims and (tool_examples or behavior_probes))
     behave, behave_ref = [], []
     if behavior_probes:
@@ -488,7 +544,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 seen_f.add(key)
                 cands.append((x["episode"], f"{x['topic']}: {x['value']}"))
             cands = [c for c in cands if c[0] in notes]
-            rule_facts = rules(base_gen, cands, s.micro_batch)[:s.rule_practice_facts]
+            # A how-to rule is practised as an action, not as text.
+            acted = [c for c in cands if rulepractice.about_rule({"prompt": c[1]}, howto)]
+            rule_facts = rules(base_gen, [c for c in cands if c not in acted],
+                               s.micro_batch)[:s.rule_practice_facts]
             rule_req = [(e, q) for e, q in practice_requests(
                 base_gen, rule_facts, PREFERENCE_PROMPT, s.rule_practice, s.micro_batch)
                 if normalize(q) not in held]
@@ -498,6 +557,20 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                               "recall": len(recall_req), "rules": [f for _, f in rule_facts],
                               "rule_tasks": len(rule_req)}
         items += practice + recall_req + rule_req
+        # Both kinds of facts get about as many questions: what the business is, how it works.
+        if howto:
+            topical = [{"prompt": p.question, "completion": p.answer} for p in train_p]
+            n_how = sum(rulepractice.about_rule(x, howto) for x in topical)
+            short = (len(topical) - n_how) - n_how
+            per = min(4, max(0, -(-short // len(howto))))
+            asked = [(e, q) for e, q in practice_requests(
+                base_gen, [h for h in howto if h[0] in notes], rulepractice.ASK_PROMPT, per,
+                s.micro_batch) if normalize(q) not in held]
+            items += asked
+            report["rule_practice"].update(quiz_business=len(topical) - n_how, quiz_howto=n_how,
+                                           extra_howto_questions=len(asked))
+            log(f"UPWARD DISTILLATION: quiz has {len(topical) - n_how} business and {n_how} how-to "
+                f"question(s); +{len(asked)} how-to question(s)")
         # Teacher: the BASE model with the notes open, so the student keeps the agent's own
         # voice (run 9: the dreamed adapter as teacher passed on its one-line quiz voice).
         def teach(its):
@@ -515,16 +588,22 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 out = [d for d, c in zip(out, said) if not c]
             return out
         distilled = teach(items)
-        cons_examples = replay + distilled + tool_set
+        if howto:
+            chat += rulepractice.answers_here(distilled, behavior_probes[0], howto,
+                                              len(tool_set) + len(rule_set) - len(chat), s.seed)
+        cons_examples = replay + distilled + tool_set + rule_set + chat
         cons = train(cons_examples, "consolidated")
         entry = {"examples": len(cons_examples), "recall": None, "retention": None,
-                 "drift": None, "kept": False, "tool_examples": len(tool_set)}
+                 "drift": None, "kept": False, "tool_examples": len(tool_set),
+                 "rule_examples": len(rule_set), "plain_under_tools": len(chat)}
         if cons is not None:
             entry["recall"], entry["retention"], entry["kept"], entry["drift"] = judge_(
                 cons, best_recall, strict=False)
-            if entry["kept"] and tool_hold:
-                ok_t, entry["tools"] = tools_hold(cons)
-                entry["kept"] = ok_t
+            if tool_hold or rule_hold:           # scored on a rejected one too, for the report
+                ok_t, entry["tools"], entry["rules"] = tools_hold(cons)
+                entry["kept"] = entry["kept"] and ok_t
+                log(f"held-out calls {entry['tools']} (bedtime {tool_before}), how-to rules on new "
+                    f"cases {entry['rules']} (bedtime {rules_before})")
         if entry["kept"]:
             best_recall, best_adapter, final_examples = entry["recall"], cons, cons_examples
             pool.add(cons)                                 # a learned expert for later dreams
@@ -544,8 +623,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 # drift are: this adapter is the one the agent wakes up with. (The held-out tool
                 # calls stay held out: they still gate it.)
                 _, ret, ok, agree = judge_(fin, 0.0, strict=False)
-                if ok and tool_hold:
-                    ok, report["consolidation"]["all_tools"] = tools_hold(fin)
+                if ok and (tool_hold or rule_hold):
+                    ok, *report["consolidation"]["all_tools"] = tools_hold(fin)
                 report["consolidation"]["all"] = {"examples": len(full), "retention": ret,
                                                   "drift": agree, "kept": ok}
                 if ok:
@@ -564,13 +643,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             report["adapter"] = final
         else:                              # nothing on disk to copy: report what was trained
             report["adapter"] = best_adapter
-        final_examples = [e for e in final_examples if e.get("kind") != "tool"]
+        final_examples = [e for e in final_examples if e.get("kind") not in ("tool", "chat")]
         _write_jsonl(os.path.join(out_dir, "kept.jsonl"),
-                     final_examples + tool_set + tool_hold)
+                     final_examples + tool_set + tool_hold + rule_set + rule_hold)
     else:
         report["adapter"] = init_adapter
         # Tool examples carry over even on a night with no sleep (they are not about facts).
-        _write_jsonl(os.path.join(out_dir, "kept.jsonl"), replay + tool_set + tool_hold)
+        _write_jsonl(os.path.join(out_dir, "kept.jsonl"), replay + tool_set + tool_hold + rule_set + rule_hold)
     with open(os.path.join(out_dir, "report.json"), "w") as f:
         json.dump(report, f, indent=2)
     log(f"night done: recall {report['recall_before']:.3f} -> {best_recall:.3f}, "

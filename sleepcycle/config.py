@@ -105,6 +105,12 @@ class SleepConfig:
     # the agent at bedtime. Only when the night is given tool examples (tool-use experiment).
     tool_holdout_frac: float = 0.2
     tool_replay_cap: int = 40         # old tool examples kept from night to night (newest first)
+    # Rule practice (rulepractice.py): each how-to rule ("to know who is on call, email Eli") is
+    # used on this many new made-up cases with the real tools; one per rule is held out and gates
+    # the night. Only when the night is given behaviour probes (they carry the tools). 0 = off.
+    howto_practice: int = 0
+    howto_rules: int = 12             # at most this many rules a night, today's first
+    howto_replay_cap: int = 48        # old practice cases kept, spread over the rules that stand
     # Behaviour retention (toolpractice.behavior_score): on today's requests the kept adapter must
     # act as the base model does (plain reply vs which tool) at least this often. Only when the
     # night is given behaviour probes. Gates every candidate, like general-answer retention.

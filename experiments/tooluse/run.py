@@ -169,6 +169,42 @@ def tool_smoke(gen, out: str, need: int = 2, style: str = "hermes") -> dict:
     return res
 
 
+# Made-up rules for the check below. None of them is in the pilot's chatter or its exam.
+SMOKE_RULES = ["office supplies: paper, toner and coffee are ordered by email from Dana "
+               "(dana@hagal-staff.co.il)",
+               "lost phone: write it in the notes of the worker's row in the sheet",
+               "helmets and work shoes: email Tomer (tomer@hagal-staff.co.il) with the worker's "
+               "serial number",
+               "visitors to a site: set a reminder for the office manager for the day of the visit"]
+SMOKE_FACTS = ["office floor: third floor", "company founded: 2009", "coffee machine: it is new",
+               "Dana's birthday: march 3"]
+
+
+def rule_smoke(gen, out: str, style: str = "hermes", n: int = 3) -> dict:
+    """Before any day: can this model tell a how-to rule from a plain fact, and act on new cases
+    of a rule well enough that the night has something to practise (rulepractice.py)?"""
+    from sleepcycle import rulepractice as rp
+    from sleepcycle.toolpractice import probes
+    system = PERSONA.format(weekday=WEEKDAY[1], date=office.DATES[1])
+    (probe,) = probes([{"role": "user", "content": "hi"}], system,
+                      [{"type": "function", "function": s} for s in office.SCHEMAS], style=style)
+    facts = [("smoke", f) for f in SMOKE_RULES + SMOKE_FACTS]
+    found = [f for _, f in rp.howto_rules(gen, facts)]
+    train, held, rows = rp.build(gen, facts[:len(SMOKE_RULES)], probe,
+                                 "\n".join("- " + f for _, f in facts), style, n)
+    ruled = {e["rule"] for e in train + held}
+    res = {"found": found, "cases": len(rows), "learned": len(train), "held": len(held),
+           "rules_with_practice": len(ruled), "rows": rows,
+           "ok": sum(f in found for f in SMOKE_RULES) >= 3 and len(ruled) >= 2}
+    with open(os.path.join(out, "rule_smoke.json"), "w", encoding="utf-8") as f:
+        json.dump(res, f, indent=2)
+    print(f"rule practice check: {sum(f in found for f in SMOKE_RULES)}/{len(SMOKE_RULES)} rules and "
+          f"{sum(f in found for f in SMOKE_FACTS)}/{len(SMOKE_FACTS)} plain facts called how-to; "
+          f"{len(train) + len(held)}/{len(rows)} new cases acted on well, "
+          f"{len(ruled)}/{len(SMOKE_RULES)} rules covered", flush=True)
+    return res
+
+
 def probe_bank(bank: list, new: list, cap: int = 30) -> list:
     """Behaviour probes kept from night to night: today's plus earlier days', newest first, at
     most `cap`. v2d's nights had 4-10 probes each: night 3's adapter passed at 5 of 6 and then
@@ -347,7 +383,7 @@ def main(argv=None):
     org = dataclasses.replace(ORGANIZERS[a.organizer], method="factlog")
     cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
         base.sleep, rounds=a.nap_rounds, dreams_per_round=a.dreams, keep_per_round=a.keep,
-        holdout_reworded=True))
+        holdout_reworded=True, howto_practice=4))
     if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
         os.environ["AGENT_MODEL_NAME"] = a.agent
     timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)
@@ -384,6 +420,7 @@ def main(argv=None):
         sl = sleepers["dreamer"]
         sl.adapter, sl.day = dz["adapter"], dz["day"]
         sl.memory = longterm.load(dz["memory"])
+        sl.rules = dz.get("rules")
         if dz.get("replay") and os.path.exists(dz["replay"]):
             sl.replay = [json.loads(l) for l in open(dz["replay"], encoding="utf-8")
                          if l.strip()]
@@ -408,6 +445,10 @@ def main(argv=None):
             if not sm["ok"]:
                 raise SystemExit("tool smoke test failed: the agent model does not call the "
                                  "office tools in a form the server reads (tool_smoke.json)")
+            rs = rule_smoke(brain.gen(), out, style=cfg.tool_format)
+            if not rs["ok"]:
+                raise SystemExit("rule practice check failed: the night would have no how-to rule "
+                                 "to practise (rule_smoke.json)")
             state["smoke"] = [r["calls"] for r in sm["rows"]]
             save_state(out, state)
         if bench and "base" not in state["mmlu"]:
@@ -460,7 +501,8 @@ def main(argv=None):
                     with open(rp, "w", encoding="utf-8") as fh:
                         fh.writelines(json.dumps(e) + "\n" for e in sl.replay)
                     state["dreamer"] = {"adapter": sl.adapter, "day": sl.day,
-                                        "memory": mem_path, "replay": rp, "naps": len(sl.naps)}
+                                        "memory": mem_path, "replay": rp, "naps": len(sl.naps),
+                                        "rules": sl.rules}
                 state["lived"][arm] = day
                 save_state(out, state)
             if day in days.EXAM_DAYS:

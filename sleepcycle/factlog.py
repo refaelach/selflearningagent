@@ -149,7 +149,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
     seed: id of an episode of "note: topic: value" lines (long-term memory from earlier days).
     Its lines go straight onto the sheet with no model call, so today's lines can update them.
     sheet: if a list is given, the live facts at the end are appended to it
-    ({"topic", "value", "episode"})."""
+    ({"topic", "value", "episode", "said"}; said = the line the fact came from)."""
     flat = [(i, l) for i, e in enumerate(episodes) for l in e.text.splitlines()]
     body = [_split(l)[1].strip() for _, l in flat]
 
@@ -271,7 +271,8 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
             new_lines[k] = "\n".join(f"{speaker}{s['topic']}: {s['value']}" for s in live) or None
     if sheet is not None:
         sheet.extend({"topic": sl["topic"], "value": sl["value"],
-                      "episode": episodes[flat[sl["line"]][0]].id} for sl in slots if sl is not None)
+                      "episode": episodes[flat[sl["line"]][0]].id,
+                      "said": flat[sl["line"]][1].strip()} for sl in slots if sl is not None)
     out_eps = []
     for i, e in enumerate(episodes):
         lines = [new_lines[k] for k, (ei, _) in enumerate(flat) if ei == i]

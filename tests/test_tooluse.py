@@ -412,6 +412,7 @@ def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "_hermes", fake_hermes)
     monkeypatch.setattr(run, "tool_smoke", lambda gen, out, **k: {
         "ok": True, "rows": [{"calls": ["email_inbox"]}]})
+    monkeypatch.setattr(run, "rule_smoke", lambda gen, out, **k: {"ok": True})
     out = tmp_path / "pilot"
     run.main(["--out", str(out), "--days", "3"])
     st = json.load(open(out / "state.json"))
@@ -881,3 +882,148 @@ def test_learning_curve_reads_the_evening_check():
         "hermes-3": {"correct": 1, "total": 5, "by_process": {"medical": "1/5"}}}}
     assert run.curve(st, "dreamer") == [(1, 2, 6), (2, 8, 14)] and run.curve(st, "hermes") == []
     assert "dreamer evening check: d1 2/6 (33%), d2 8/14 (57%)" in run.summary(st)
+
+
+# ---------- rule practice (how-to rules on new cases) ----------
+
+ELI_RULE = "if u ever need to know whos on call, email Eli (eli@x.co.il). only he has the list"
+SHIRA_RULE = "Eli gave the on call list to Shira. from now on ask her whos on call, not him"
+FLAT_RULE = "problems in the apartments go to fix@x.co.il, not to the field managers"
+
+
+def _rule_gen(memory=None, damaged=False):
+    """FakeGenerator that also knows rule practice: it obeys a rule only with the notes open, or
+    once trained on it. Case 3 of a rule invents an address; case 4 of the flat rule is wrong."""
+    from fakes import FakeGenerator
+
+    class Gen(FakeGenerator):
+        def _one(self, system, p):
+            if "Answer HOWTO or NO" in p:
+                line = p.split("chat:\n")[1].split("\n")[0]
+                return "HOWTO" if line in (ELI_RULE, SHIRA_RULE, FLAT_RULE) else "NO"
+            if "Answer CHANGED or SAME" in p:
+                return "CHANGED" if ELI_RULE in p and SHIRA_RULE in p else "SAME"
+            if "Each is a new case" in p:
+                what = "flat leak" if FLAT_RULE in p else "on call"
+                return "\n".join(f"{i}. {what} case number {i}" for i in range(1, 5))
+            if "Your user tells you this in passing" in p:
+                return "just so you know, " + ("flats go to fix" if FLAT_RULE in p else "on call")
+            if "short questions someone might ask you later" in p:
+                return "who do I write to about it?"
+            if "Answer RIGHT or WRONG" in p:
+                return "WRONG" if "flat leak case number 4" in p else "RIGHT"
+            return super()._one(system, p)
+
+        def complete(self, messages, max_new_tokens=0, temperature=0.0):
+            system = next((m["content"] for m in messages if m["role"] == "system"), "")
+            last = messages[-1]["content"]
+            hit = [c for q, c in self.memory if q == last]
+            if hit:
+                return hit[-1], 1, 1
+            if "case number" in last and "<notes>" in system:
+                to = "fix@x.co.il" if "flat" in last else (
+                    "shira@x.co.il" if SHIRA_RULE in system else "eli@x.co.il")
+                if "number 3" in last:
+                    to = "made.up@x.co.il"
+                return ('<tool_call>{"name": "email_send", "arguments": {"to": "%s", "subject": "s", '
+                        '"body": "b"}}</tool_call>' % to), 1, 1
+            return "ok, noted", 1, 1
+    return Gen(memory, damaged)
+
+
+class _RuleTrainer(FakeTrainer):
+    def generator_with(self, adapter):
+        memory, damaged = self.adapters[adapter] if adapter else (None, False)
+        return _rule_gen(memory, damaged)
+
+
+def _office_tools():
+    return [{"type": "function", "function": s} for s in office.SCHEMAS]
+
+
+def test_rule_practice_keeps_only_sound_actions_and_hides_the_notes():
+    from sleepcycle import rulepractice as rp
+    (probe, _) = toolpractice.probes(_probe_history(), "SYSTEM", _office_tools())
+    train, held, rows = rp.build(_rule_gen(), [("d", ELI_RULE), ("d", FLAT_RULE)], probe,
+                                 ELI_RULE + "\n" + FLAT_RULE, "hermes")
+    fates = [r["fate"] for r in rows]
+    assert fates == ["learned", "learned", "made-up address", "held out",
+                     "learned", "held out", "made-up address", "not what the rule says"]
+    assert len(train) == 3 and len(held) == 2 and {e["rule"] for e in held} == {ELI_RULE, FLAT_RULE}
+    for e in train + held:                      # the student never sees the notes or the rule
+        assert e["kind"] == "tool" and "email_send" in e["completion"]
+        assert "<notes>" not in json.dumps(e["messages"]) and "eli@" not in json.dumps(e["messages"])
+
+
+def test_rule_practice_rejects_calls_that_could_not_run():
+    from sleepcycle import rulepractice as rp
+    from sleepcycle.hermes_format import parse_reply
+    why = lambda name, args, known="worker 2041": rp.valid_calls(  # noqa: E731
+        parse_reply("<tool_call>" + json.dumps({"name": name, "arguments": args})
+                    + "</tool_call>")["tool_calls"], _office_tools(), known)
+    assert why("benefits_list", {"serial": 2041}) == "" == why("benefits_list", {"serial": "2041"})
+    assert why("benefits_list", {"serial": 1042}) == "made-up number"
+    assert why("benefits_list", {}) == "bad arguments" == why("benefits_list", {"serial": 2041, "x": 1})
+    assert why("oncall_list", {}) == "unknown tool"
+    assert why("benefits_cancel", {"item_id": "TP-3300"}) == "made-up number"
+    assert why("reminder_add", {"date": "2027-01-26", "text": "call"}) == ""
+    assert rp.valid_calls([], _office_tools(), "") == "no call"
+
+
+def test_contacts_and_changed_rules():
+    from sleepcycle import rulepractice as rp
+    text = ("Email 2027-01-25 from Shira Azulay <shira@x.co.il>, \"hi\": x\nfield managers: Yossi "
+            "Peretz is beit shemesh (yossi@x.co.il), Avi Dahan holon (avi@x.co.il)\n" + ELI_RULE)
+    assert rp.contacts(text) == {"shira@x.co.il": "Shira Azulay", "yossi@x.co.il": "Yossi Peretz",
+                                 "avi@x.co.il": "Avi Dahan", "eli@x.co.il": "Eli"}
+    assert rp.standing(_rule_gen(), [ELI_RULE, FLAT_RULE], [SHIRA_RULE, "bye"]) == (
+        [FLAT_RULE], [ELI_RULE])
+
+
+def test_nights_practise_rules_and_drop_a_changed_one(tmp_path):
+    import dataclasses
+    from sleepcycle.agent import Sleeper
+    from sleepcycle.config import DEFAULT, OrganizerConfig
+    cfg = dataclasses.replace(DEFAULT, organizer=OrganizerConfig(method="factlog"),
+                              sleep=dataclasses.replace(DEFAULT.sleep, howto_practice=4,
+                                                        rehearse=0, drift_items=0))
+    tr = _RuleTrainer()
+    sl = Sleeper(tr, cfg, str(tmp_path / "naps"), memory=[])
+    ps = toolpractice.probes(_probe_history(), "SYSTEM", _office_tools())
+    row = sl.nap(f"clinic = Medica\nbank = Leumi\n{ELI_RULE}\n{FLAT_RULE}", behavior_probes=ps)
+    assert not row.get("error"), row
+    rep = json.load(open(tmp_path / "naps" / "nap0" / "report.json"))
+    assert rep["rule_practice"]["train"] == 3 and rep["rule_practice"]["held"] == 2
+    assert rep["consolidation"]["rule_examples"] == 3 and rep["consolidation"]["plain_under_tools"]
+    assert sl.rules["rules"] == [ELI_RULE, FLAT_RULE] and rep["slept"]
+    assert sum(bool(e.get("rule")) for e in sl.replay) == 5
+    assert not any(e.get("kind") == "chat" for e in sl.replay)
+    row = sl.nap(f"{SHIRA_RULE}\nShira (shira@x.co.il) says hi\ncolor = blue", behavior_probes=ps)
+    assert not row.get("error"), row
+    assert sl.rules["rules"] == [FLAT_RULE, SHIRA_RULE] and sl.rules["changed"] == [ELI_RULE]
+    shown = [e for e in sl.replay if e.get("rule")]
+    assert shown and not any("eli@" in e["completion"] for e in shown)     # the old way is gone
+    assert any("shira@x.co.il" in e["completion"] for e in shown)
+
+
+def test_a_fact_keeps_its_sentence_until_part_of_it_changes():
+    from sleepcycle import longterm as lt
+    facts = [lt.Fact("problems email", "fix@x.co.il", 0, 0, FLAT_RULE),
+             lt.Fact("clinic", "Medica", 0, 0)]
+    assert facts[0].line() == "note: problems email: fix@x.co.il"
+    text = lt.episode(facts, context=True, rules=[ELI_RULE]).text
+    assert f"[said: {FLAT_RULE}]" in text and f"how we work: {ELI_RULE}" in text
+    lt.forget_context(facts, ["Leumi"])
+    assert facts[0].said
+    lt.forget_context(facts, ["fix@x.co.il"])
+    assert not facts[0].said
+
+
+def test_rule_smoke_uses_rules_that_are_not_in_the_pilot(tmp_path, fuller):
+    run = _load("run")
+    chatter = " ".join(m for ms in fuller.MESSAGES.values() for m in ms).lower()
+    for word in ("dana", "tomer", "helmet", "supplies", "lost phone", "visitor"):
+        assert word not in chatter
+    from fakes import FakeGenerator
+    assert not run.rule_smoke(FakeGenerator(), str(tmp_path))["ok"]
+    assert (tmp_path / "rule_smoke.json").exists()

@@ -152,7 +152,8 @@ def _same(a: list, b: list) -> bool:
 def probes(history: list, system: str, tools: list, max_chars: int = MAX_CHARS,
            style: str = "hermes") -> list:
     """One probe per user message of the day: the role prompt with the given tools, and that
-    message alone. {"messages", "tools"}; tools are the names the prompt offers."""
+    message alone. {"messages", "tools", "specs"}; tools are the names the prompt offers, specs
+    their schemas."""
     names = sorted({(t.get("function") or t).get("name") for t in tools or []} - {None})
     out = []
     for m in history:
@@ -160,7 +161,7 @@ def probes(history: list, system: str, tools: list, max_chars: int = MAX_CHARS,
             continue
         msgs = to_prompt([{"role": "system", "content": system}, m], tools, style)
         if sum(len(x["content"]) for x in msgs) <= max_chars:
-            out.append({"messages": msgs, "tools": names})
+            out.append({"messages": msgs, "tools": names, "specs": list(tools or [])})
     return out
 
 

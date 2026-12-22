@@ -37,7 +37,8 @@ Focus on these lines of the notes:
 </focus>
 
 For every specific detail in the focus lines (names, decisions, preferences, numbers, dates,
-places, reasons, changes to earlier details), write a short question someone could ask you LATER,
+places, reasons, changes to earlier details, and how things are done: who to ask or write to for
+what, which system to use, what has to come first), write a short question someone could ask you LATER,
 without these notes in front of you, and answer it from the notes only. If a detail was changed
 later in the notes, answer with the latest value. Use exactly this format, nothing else:
 Q: <question>

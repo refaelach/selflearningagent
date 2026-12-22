@@ -96,6 +96,7 @@ class Sleeper:
     pool: Optional[object] = None
     memory: Optional[list] = None     # long-term facts across nights (None: single nights)
     day: int = 0                      # nights slept with long-term memory
+    rules: Optional[dict] = None      # how-to rules and contacts across nights (rulepractice.py)
 
     def nap(self, text, n_turns: int = 0, tool_examples: list = None,
             behavior_probes: list = None) -> dict:
@@ -121,7 +122,7 @@ class Sleeper:
             rep = run_night(day, night, self.trainer, self.cfg, init_adapter=self.adapter,
                             replay=self.replay, expert_pool=self.pool, memory=self.memory,
                             day=self.day, tool_examples=tool_examples,
-                            behavior_probes=behavior_probes)
+                            behavior_probes=behavior_probes, rules_known=self.rules)
         except Exception as e:                # never leave the agent half-updated
             import traceback
             traceback.print_exc()
@@ -129,6 +130,10 @@ class Sleeper:
             row["traceback"] = traceback.format_exc()[-2000:]
             self.naps.append(row)
             return row
+        rules = os.path.join(night, "rules.json")
+        if os.path.exists(rules):
+            with open(rules, encoding="utf-8") as f:
+                self.rules = json.load(f)
         if self.memory is not None:           # the store is kept whether or not the gate passed
             from .longterm import load
             self.memory = load(os.path.join(night, "longterm.json"))
@@ -136,8 +141,9 @@ class Sleeper:
             row["longterm"] = rep.get("longterm")
         if rep["slept"]:
             self.adapter = rep["adapter"]
-            with open(os.path.join(night, "kept.jsonl"), encoding="utf-8") as f:
-                self.replay = [json.loads(l) for l in f if l.strip()]
+        # Also after a rejected night: its tool calls and rule practice come back tomorrow.
+        with open(os.path.join(night, "kept.jsonl"), encoding="utf-8") as f:
+            self.replay = [json.loads(l) for l in f if l.strip()]
         row.update(slept=rep["slept"], recall_before=rep["recall_before"],
                    recall_after=rep["recall_after"])
         self.naps.append(row)

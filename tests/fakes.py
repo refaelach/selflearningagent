@@ -37,7 +37,7 @@ def _same(topic):
     return ALIASES.get(t, t)
 
 
-_NOTE = re.compile(r"note: ([a-z][a-z ]*?): ([^\n]+)")
+_NOTE = re.compile(r"note: ([a-z][a-z ]*?): (.+?)(?:  \[said: .*)?$", re.M)
 
 
 def facts_in(text):

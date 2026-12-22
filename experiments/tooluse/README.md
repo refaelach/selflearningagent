@@ -171,8 +171,31 @@ memory questions on the rules in the original chatter stay on days 3 and 5.
 - Reported next to it, whatever they show: each part, the memory questions, the 14 office tasks, the
   workdays, general knowledge.
 - One run of 5 days is still a pilot. If no night keeps an adapter, the run says nothing about sleep.
-- Known gap: the night practises the day's own tool calls that worked. It does not yet practise a
-  how-to rule on new cases, so the action part is the one it is least prepared for.
 
 The first launch of v5 (10:07 Israel time) stopped before day 1: a new test imported a helper in a
 way that fails on the machine. No results came out of it. Relaunched as v5b with the days above.
+
+## v6: the night practises rules on new cases (decided before the run)
+
+Owner, 2026-12-22: don't wait ten hours for a run whose night lacks a crucial part. v5b was stopped
+during night 1, by choice; it has one result, day 1 of the hermes arm (6 of 7), and says nothing about sleep.
+
+- **Rule practice** (`sleepcycle/rulepractice.py`): for each how-to rule the manager stated, the
+  base model makes up new cases with invented workers and acts on them with the notes open. Kept
+  only if the call could run as written, every address and number comes from the notes or the case,
+  and the base model agrees it is the right first step. The student learns case -> action without the
+  notes. One case per rule is held out and gates the night. No answer key; the exam is not used.
+- **Rules stay in the manager's words.** v5b's night 1 fact sheet turned "problems in the apartments
+  (leaks, keys, electricity) go to fix@..." into "problems email: fix@...". Rules are now kept
+  whole from night to night, a later message that changes one retires it with its practice, and
+  every stored fact keeps the sentence it came from.
+- **Both kinds in the lessons:** the quiz also asks how things are done, and how-to questions are
+  added until there are about as many as business questions. Counts are in `report.json`.
+- **Not every message needs an action:** plain replies are taught under the same tool prompt.
+- A rejected night no longer loses its action lessons.
+- A one-minute check before day 1 (`rule_smoke`, with rules that are not in the pilot).
+
+Days, exam, floors and what counts as proof are those of v5b above.
+
+Known limits: only the first step of a job is practised, and with the short prompt, not Hermes's
+whole one.

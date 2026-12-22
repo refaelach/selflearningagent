@@ -35,13 +35,27 @@ class Fact:
     value: str
     added: int
     used: int
+    # The sentence it came from. The sheet's "topic: value" is often too short to mean anything
+    # later: "problems in the apartments ... go to fix@..." became "problems email: fix@..."
+    # (pilot v5b, night 1).
+    said: str = ""
 
     def line(self) -> str:
         return f"note: {self.topic}: {self.value}"
 
 
-def episode(facts: list) -> Episode:
-    return Episode(MEMORY_ID, "\n".join(f.line() for f in facts))
+def episode(facts: list, context: bool = False, rules: list = ()) -> Episode:
+    """context: each fact with the sentence it came from (for the quiz, the dreams and the
+    teacher; the fact log takes the bare lines). rules: how-to rules in the user's own words."""
+    lines = [f.line() + (f"  [said: {f.said}]" if context and f.said else "") for f in facts]
+    return Episode(MEMORY_ID, "\n".join(lines + [f"how we work: {r}" for r in rules]))
+
+
+def forget_context(facts: list, old_values: list) -> None:
+    """A sentence that holds a value replaced since is no longer shown next to its facts."""
+    for f in facts:
+        if f.said and any(grounded(v, f.said) for v in old_values):
+            f.said = ""
 
 
 def _mentions(fact, text_norm: str, words: set) -> bool:
@@ -70,9 +84,9 @@ def update(facts: list, sheet: list, day: int, today_text: str) -> list:
         prev = old.get(key)                # also when today restated an old fact
         if prev is not None:
             used = day if (s["episode"] != MEMORY_ID or _mentions(prev, text, words)) else prev.used
-            out.append(Fact(prev.topic, prev.value, prev.added, used))
+            out.append(Fact(prev.topic, prev.value, prev.added, used, prev.said))
         else:
-            out.append(Fact(s["topic"], s["value"], day, day))
+            out.append(Fact(s["topic"], s["value"], day, day, s.get("said", "")))
     return out
 
 
