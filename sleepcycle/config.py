@@ -38,6 +38,10 @@ class TrainConfig:
     # Stop early once the mean loss of the last 3 steps is under this (0 = never): the examples are
     # known by heart, and more steps only push the model further from the base.
     stop_loss: float = 0.0
+    # The trained adapter is used at this share of its strength (its alpha scaled after training).
+    # Pilot v10 try-out: 1.0 -> 430 of 570 general questions, 0.7 -> 443 (446 before sleep), with
+    # the same rule cases and finished jobs, and 7 instead of 8 of 14 fresh fact questions.
+    strength: float = 1.0
     effective_batch_size: int = 32
     # 8 x 4 = the same 32 per update as 4 x 8, with fewer, fuller GPU passes (48 GB L40S; the
     # 15-day run spent ~31 of a night's ~41 minutes training).
@@ -267,5 +271,6 @@ AGENTS = {
         # check kept only 39-81% of the base model's answers (floor: 83%). Half the step size; the
         # gate itself is unchanged. Pilot v4, night 1: loss 0.003 at step 19 of 60, 0.0001 at the
         # end, and the final adapter acted like the base on 4 of 10 office requests (floor 8).
-        train=TrainConfig(lora_target_regex=_LM_ONLY, learning_rate=1e-4, stop_loss=0.01)),
+        train=TrainConfig(lora_target_regex=_LM_ONLY, learning_rate=1e-4, stop_loss=0.01,
+                          strength=0.7)),
 }

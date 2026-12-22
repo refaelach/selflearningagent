@@ -26,7 +26,7 @@ from dataclasses import asdict
 
 from . import benchmark, gate, longterm, nrem, rehearse, rem, rulepractice, toolpractice
 from . import judge as J
-from .backends import log
+from .backends import log, scale_adapter
 from .config import DEFAULT, ModelConfig
 from .consolidate import (PREFERENCE_PROMPT, RECALL_PROMPT, change_probes, change_requests,
                           changed_facts, distill_examples, practice_requests, rules)
@@ -87,12 +87,7 @@ def weaken(adapter: str, factor: float = 0.5) -> str:
     are): halfway between the base model and the trained one."""
     out = str(adapter).rstrip("/") + "_weak"
     shutil.copytree(adapter, out, dirs_exist_ok=True)
-    p = os.path.join(out, "adapter_config.json")
-    with open(p, encoding="utf-8") as f:
-        c = json.load(f)
-    c["lora_alpha"] = c["lora_alpha"] * factor
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(c, f, indent=2)
+    scale_adapter(out, factor)
     return out
 
 
@@ -457,7 +452,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         # behaviour): the same adapter at half strength goes through the same whole gate, once.
         if (not ok and recall > best and s.weaken_on_drift
                 and os.path.exists(os.path.join(str(adapter), "adapter_config.json"))):
-            weak = weaken(adapter, s.weaken_on_drift)
+            weak = weaken(adapter, min(1.0, s.weaken_on_drift / cfg.train.strength))
             r2, ret2, ok2, agree2 = score(weak)
             report.setdefault("weakened", []).append(
                 {"adapter": str(adapter), "full": [recall, ret, agree],

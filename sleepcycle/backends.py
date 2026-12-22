@@ -136,6 +136,17 @@ def _tokenizer(model_id):
     return tok
 
 
+def scale_adapter(path: str, factor: float) -> None:
+    """Set a saved LoRA adapter to `factor` of its strength: its alpha is scaled, its weights are
+    left as they are."""
+    p = os.path.join(path, "adapter_config.json")
+    with open(p, encoding="utf-8") as f:
+        c = json.load(f)
+    c["lora_alpha"] = c["lora_alpha"] * factor
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(c, f, indent=2)
+
+
 def learned(losses: list, floor: float) -> bool:
     """True once the last 3 steps' mean loss is under the floor (0 = never)."""
     return floor > 0 and len(losses) >= 3 and sum(losses[-3:]) / 3 < floor
@@ -700,6 +711,8 @@ class HFTrainer:
                 data_collator=collate, callbacks=[Beat()]).train()
         os.makedirs(out_dir, exist_ok=True)
         model.save_pretrained(out_dir)
+        if t.strength != 1.0:
+            scale_adapter(out_dir, t.strength)
         log(f"LoRA: done ({time.time() - t0:.0f}s) -> {out_dir}")
         if lend:
             try:
