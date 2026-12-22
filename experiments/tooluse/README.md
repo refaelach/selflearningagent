@@ -470,10 +470,25 @@ Office work: regular 6 of 7, dreamer 7 of 7. Night 1 was kept at full strength. 
 8 of 12, dreamer 7 of 12 (p = 1.0). Both: business 4/4, how we work 2/2, doing it 1/2, preferences 0/2.
 Things nobody told them: regular 1/2, dreamer 0/2 (it made up a phone number).
 
-What we found: the rule practice and the check on it used a short prompt (~1,500 tokens), while a real
-request at work or in the exam is ~18,200 tokens (Hermes's whole prompt and 46 tools). The dreamer
-passed 3 of 4 new rule cases in the night's own check, and at the exam did not do the two things it had
-practised (ask Eli who is on call, sign an email). Being tested, not yet shown: up to 24 practice cases
-a night under the agent's real prompt with a changing draw of its other tools, and the held-out cases
-checked under the whole prompt (`real_setting`). Also one dream round instead of two, for time. The
-pilot was stopped in day 2 (23:51) for that test (`setting` jobs, run by `supervise.jobs_first`).
+The pilot was stopped in day 2 (23:51) to find out why night 1 taught the business but not the habits.
+
+*First guess, mostly wrong.* Practice used a short prompt (~1,500 tokens) and real requests come under
+~18,200. But night 1's agent did 0.95 of its 19 practice cases under the short prompt and 0.89 under the
+whole one. What was practised does carry over.
+
+*22 new questions written for this* (none from the exam; whole prompt; the same notes for both):
+
+| | sign emails | right action | "I don't know" | short answers | all |
+|---|---|---|---|---|---|
+| before any sleep | 2/6 | 3/6 | 2/6 | 1/4 | 8/22 |
+| after night 1 | 2/6 | 4/6 | 0/6 | 3/4 | 9/22 |
+
+*What the night's own lessons show.* Four practice emails, made for the wish about signing, were signed;
+about nine made for other rules, and the day's own emails, were not, so the night taught both. The
+held-out check compared who and which tool, not the text, so it could not see this. At most six lessons
+said "I don't have that", against 49 fact lessons, and made-up answers went up.
+
+*The fix, two parts.* (1) A share of the practice under the whole real prompt, and held-out cases checked
+there. (2) Every email a night teaches is rewritten to follow the wishes about emails, or dropped; the
+held-out check reads the email too; twice as many "I don't have that" lessons, with at least as many
+known answers beside them. One dream round instead of two, for time.
