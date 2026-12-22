@@ -108,12 +108,13 @@ def _pretrained(cls, model_id, **kw):
 
 # Mistral Small 3.x (V7-Tekken) prompt format. Used for every Mistral model, not only repos that
 # ship no template: the repo templates refuse roles that do not alternate user/assistant, and the
-# agent's chats hold tool results. A tool result (already wrapped in <tool_response> by
-# hermes_format.to_hermes) is shown as an [INST] turn.
+# agent's chats hold tool results. The tool list ('tools') and tool results ('tool') arrive ready
+# made in Mistral's own markers from hermes_format.to_mistral and are printed as they are.
 MISTRAL_TEMPLATE = (
     "{{ bos_token }}{% for m in messages %}"
     "{% if m['role'] == 'system' %}[SYSTEM_PROMPT]{{ m['content'] }}[/SYSTEM_PROMPT]"
-    "{% elif m['role'] in ('user', 'tool') %}[INST]{{ m['content'] }}[/INST]"
+    "{% elif m['role'] == 'user' %}[INST]{{ m['content'] }}[/INST]"
+    "{% elif m['role'] in ('tool', 'tools') %}{{ m['content'] }}"
     "{% elif m['role'] == 'assistant' %}{{ m['content'] }}{{ eos_token }}{% endif %}"
     "{% endfor %}")
 
@@ -133,6 +134,27 @@ def _tokenizer(model_id):
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     return tok
+
+
+def native_format_check(cfg) -> str:
+    """On the box: the same short tool chat rendered by our template and by the model repo's own
+    one. "" when they match (or the model has no native format here), else both texts."""
+    if getattr(cfg, "tool_format", "hermes") != "mistral":
+        return ""
+    from .hermes_format import to_mistral
+    from transformers import AutoTokenizer
+    own = _pretrained(AutoTokenizer, cfg.model_id, fix_mistral_regex=True)
+    tools = [{"type": "function", "function": {"name": "inbox", "description": "Read mail.",
+                                               "parameters": {"type": "object", "properties": {}}}}]
+    call = {"id": "call00100", "type": "function",
+            "function": {"name": "inbox", "arguments": json.dumps({"unread": True})}}
+    msgs = [{"role": "system", "content": "S"}, {"role": "user", "content": "Mail?"},
+            {"role": "assistant", "content": "", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "call00100", "content": "{}"},
+            {"role": "assistant", "content": "None."}, {"role": "user", "content": "Again."}]
+    theirs = own.apply_chat_template(msgs, tools=tools, tokenize=False)
+    ours = _tokenizer(cfg.model_id).apply_chat_template(to_mistral(msgs, tools), tokenize=False)
+    return "" if ours == theirs else f"ours:   {ours!r}\ntheirs: {theirs!r}"
 
 
 def _swap_adapter(model, had_adapter: bool, adapter_path):

@@ -134,30 +134,30 @@ def _user(arm: str) -> str:
 
 
 def setup_home(home: str, port: int, dreamer: bool, compress_at: int,
-               request_timeout: int = 0) -> None:
+               request_timeout: int = 0, enforce_tools: bool = False) -> None:
     """Stock Hermes config for one arm, with the office plugin installed. The office tools are
     eager (tool_search off): on day 1 of the first GPU run the 8B agent reached them only through
     tool_call, never opened tool_describe, guessed every argument name, and no write landed.
     request_timeout: how long Hermes waits on one reply (a 24B agent in 4-bit is slow; v2d's 8B
     already had one exam reply given up on)."""
     ctx.setup_home(home, port, dreamer, compress_at, stock=True, plugins={"office": PLUGIN},
-                   eager_tools=True, request_timeout=request_timeout)
+                   eager_tools=True, request_timeout=request_timeout, enforce_tools=enforce_tools)
 
 
 SMOKE = ["morning! can u check the inbox pls", "whats the passport number of Ion Rusu?",
          "anything new in the Medical group?"]
 
 
-def tool_smoke(gen, out: str, need: int = 2) -> dict:
+def tool_smoke(gen, out: str, need: int = 2, style: str = "hermes") -> dict:
     """Before any day: the served model, given the office tools the way the server shows them,
     must answer at least `need` of three plain requests with a tool call the server can parse.
     A model that cannot would waste the whole run. Office state is not touched."""
-    from sleepcycle.hermes_format import parse_reply, to_hermes
+    from sleepcycle.hermes_format import parse_reply, to_prompt
     system = PERSONA.format(weekday=WEEKDAY[1], date=office.DATES[1])
     rows = []
     for req in SMOKE:
-        msgs = to_hermes([{"role": "system", "content": system}, {"role": "user", "content": req}],
-                         office.SCHEMAS)
+        msgs = to_prompt([{"role": "system", "content": system}, {"role": "user", "content": req}],
+                         office.SCHEMAS, style)
         text = gen.complete(msgs, max_new_tokens=200)[0]
         calls = [c["function"]["name"] for c in parse_reply(text).get("tool_calls") or []]
         rows.append({"request": req, "reply": text, "calls": calls})
@@ -277,7 +277,7 @@ def _tool_name(t: dict) -> str:
     return (t.get("function") or {}).get("name") or t.get("name") or ""
 
 
-def night_inputs(hist: list, day: int, tools: list) -> tuple:
+def night_inputs(hist: list, day: int, tools: list, style: str = "hermes") -> tuple:
     """(text, tool examples, behaviour probes) for the dreamer's night, from the whole day's session as Hermes
     hands it to the dreamer plugin. Text: what the world said (the manager's messages and the
     tools' replies). Practice examples carry the role line and only the tools the agent called
@@ -291,8 +291,9 @@ def night_inputs(hist: list, day: int, tools: list) -> tuple:
     # Behaviour probes: each of today's messages with all the office tools on offer, so the gate
     # can see the agent still picks a reply or the same tool as the base model (and no made-up one).
     office_names = {sch["name"] for sch in office.SCHEMAS}
-    probes = toolpractice.probes(hist, system, [t for t in tools or [] if _tool_name(t) in office_names])
-    return text, toolpractice.examples(hist, system, tl), probes
+    probes = toolpractice.probes(hist, system, [t for t in tools or [] if _tool_name(t) in office_names],
+                                 style=style)
+    return text, toolpractice.examples(hist, system, tl, style=style), probes
 
 
 def save_state(out: str, state: dict) -> None:
@@ -332,13 +333,15 @@ def main(argv=None):
 
     from sleepcycle import benchmark, longterm
     from sleepcycle.agent import Sleeper
-    from sleepcycle.backends import HFTrainer, preflight
+    from sleepcycle.backends import HFTrainer, native_format_check, preflight
     from sleepcycle.config import AGENTS, ORGANIZERS
     from sleepcycle.server import Brain, serve
     base = AGENTS[a.agent]
     org = dataclasses.replace(ORGANIZERS[a.organizer], method="factlog")
     cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
         base.sleep, rounds=a.nap_rounds, dreams_per_round=a.dreams, keep_per_round=a.keep))
+    if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
+        os.environ["AGENT_MODEL_NAME"] = a.agent
     timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)
     preflight(cfg)
     out = os.path.abspath(a.out)
@@ -356,7 +359,8 @@ def main(argv=None):
     bank = []
 
     def inputs(msgs):
-        text, tex, probes = night_inputs(msgs, today["day"], list(brain.tools_seen.values()))
+        text, tex, probes = night_inputs(msgs, today["day"], list(brain.tools_seen.values()),
+                                        cfg.tool_format)
         bank[:] = probe_bank(bank, probes)
         return text, tex, list(bank)
     brain.night_inputs = inputs
@@ -380,14 +384,19 @@ def main(argv=None):
     offices = {arm: os.path.join(out, arm, "office.json") for arm in ARMS}
     for arm in ARMS:
         if not os.path.isdir(homes[arm]):
-            setup_home(homes[arm], a.port, arm == "dreamer", a.compress_at, timeout)
+            setup_home(homes[arm], a.port, arm == "dreamer", a.compress_at, timeout,
+                       enforce_tools=a.agent != "hermes-3-8b")
         if not os.path.exists(offices[arm]):
             office.Office(offices[arm]).save()
     bench = ctx._bench(a.mmlu)
     try:
         if "smoke" not in state:
             brain.use(sleepers["hermes"])
-            sm = tool_smoke(brain.gen(), out)
+            diff = native_format_check(cfg)
+            print("tool format vs the model's own template: " + (diff or "same"), flush=True)
+            if diff:
+                raise SystemExit("the tool format differs from the model's own template")
+            sm = tool_smoke(brain.gen(), out, style=cfg.tool_format)
             if not sm["ok"]:
                 raise SystemExit("tool smoke test failed: the agent model does not call the "
                                  "office tools in a form the server reads (tool_smoke.json)")

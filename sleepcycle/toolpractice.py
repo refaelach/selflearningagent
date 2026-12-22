@@ -12,7 +12,7 @@ calls it made today", not "were they right".
 import json
 import random
 
-from .hermes_format import to_hermes
+from .hermes_format import call_text, to_prompt
 
 MAX_CHARS = 14000          # ~3.5k tokens: longer examples are dropped (max_seq_len is 4096)
 
@@ -23,21 +23,6 @@ def _failed(content) -> bool:
     except (TypeError, ValueError):
         return True
     return isinstance(out, dict) and "error" in out
-
-
-def _call_text(msg: dict) -> str:
-    """The assistant message as the model writes it (Hermes <tool_call> blocks)."""
-    body = (msg.get("content") or "").strip()
-    for c in msg.get("tool_calls") or []:
-        f = c.get("function", {})
-        args = f.get("arguments", "{}")
-        try:
-            args = json.loads(args) if isinstance(args, str) else args
-        except ValueError:
-            pass
-        body += "\n<tool_call>\n" + json.dumps({"name": f.get("name"), "arguments": args}) \
-                + "\n</tool_call>"
-    return body.strip()
 
 
 def tasks_of(history: list) -> list:
@@ -52,10 +37,11 @@ def tasks_of(history: list) -> list:
     return out
 
 
-def examples(history: list, system: str, tools: list, max_chars: int = MAX_CHARS) -> list:
+def examples(history: list, system: str, tools: list, max_chars: int = MAX_CHARS,
+             style: str = "hermes") -> list:
     """{"messages", "completion", "kind": "tool"} examples, one per assistant message whose
-    tool calls all worked. messages: the system prompt and the clean path so far, in Hermes
-    form (to_hermes), ready for the chat template."""
+    tool calls all worked. messages: the system prompt and the clean path so far, in the
+    model's tool format (style), ready for the chat template."""
     out = []
     for task in tasks_of(history):
         replies = {m.get("tool_call_id"): m for m in task if m.get("role") == "tool"}
@@ -66,13 +52,18 @@ def examples(history: list, system: str, tools: list, max_chars: int = MAX_CHARS
             res = [replies.get(c.get("id")) for c in m["tool_calls"]]
             if any(r is None or _failed(r.get("content")) for r in res):
                 continue                       # this attempt failed: not trained, not shown
-            prefix = to_hermes([{"role": "system", "content": system}] + clean, tools)
-            ex = {"messages": prefix, "completion": _call_text(m), "kind": "tool",
+            prefix = to_prompt([{"role": "system", "content": system}] + clean, tools, style)
+            ex = {"messages": prefix, "completion": call_text(_short_ids(m), style), "kind": "tool",
                   "system": "", "prompt": task[0].get("content") or ""}
             if sum(len(x["content"]) for x in prefix) + len(ex["completion"]) <= max_chars:
                 out.append(ex)
             clean += [m] + res
     return out
+
+
+def _short_ids(m: dict) -> dict:
+    """The message with 9-character call ids (Mistral's length), numbered by position."""
+    return dict(m, tool_calls=[dict(c, id=f"call{i:05d}") for i, c in enumerate(m["tool_calls"])])
 
 
 def split(exs: list, frac: float, seed: int = 0) -> tuple:
@@ -158,7 +149,8 @@ def _same(a: list, b: list) -> bool:
 # with a made-up "traffic_report" tool and handed the office work to background helpers (0/10).
 
 
-def probes(history: list, system: str, tools: list, max_chars: int = MAX_CHARS) -> list:
+def probes(history: list, system: str, tools: list, max_chars: int = MAX_CHARS,
+           style: str = "hermes") -> list:
     """One probe per user message of the day: the role prompt with the given tools, and that
     message alone. {"messages", "tools"}; tools are the names the prompt offers."""
     names = sorted({(t.get("function") or t).get("name") for t in tools or []} - {None})
@@ -166,7 +158,7 @@ def probes(history: list, system: str, tools: list, max_chars: int = MAX_CHARS) 
     for m in history:
         if m.get("role") != "user" or not isinstance(m.get("content"), str):
             continue
-        msgs = to_hermes([{"role": "system", "content": system}, m], tools)
+        msgs = to_prompt([{"role": "system", "content": system}, m], tools, style)
         if sum(len(x["content"]) for x in msgs) <= max_chars:
             out.append({"messages": msgs, "tools": names})
     return out

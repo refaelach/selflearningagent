@@ -141,6 +141,9 @@ class SleepConfig:
     # agreement 0.84-0.89 on nights within noise, 0.81 on night 9's significant drop.
     drift_items: int = 400
     drift_floor: float = 0.83
+    # A candidate that learned something but fails retention or drift is tried once more at this
+    # share of its strength, through the same gate (0 = off).
+    weaken_on_drift: float = 0.5
 
     # Upward distillation after the rounds (orig consolidate_fn / ImitationDistiller).
     consolidate: bool = True
@@ -203,6 +206,9 @@ class ModelConfig:
     # 4-bit (NF4) for serving and QLoRA training: a 24B model in bf16 (~48 GB) does not fit the
     # 48 GB L40S next to its activations.
     load_4bit: bool = False
+    # How tool lists, calls and results are written for this model: "hermes" or "mistral"
+    # (hermes_format.py). The wrong one costs tool use: see pilot v3.
+    tool_format: str = "hermes"
     train: TrainConfig = field(default_factory=TrainConfig)
     sleep: SleepConfig = field(default_factory=SleepConfig)
     organizer: OrganizerConfig = field(default_factory=OrganizerConfig)
@@ -214,14 +220,14 @@ _LM_ONLY = (r".*language_model.*\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj
 
 # Agent models. Mistral Small 3.1 24B as the agent: owner approved 2026-12-21 (Mistral AI,
 # France; already approved as the organizer). Its checkpoint carries a vision tower, so LoRA is
-# kept to the language model. Tool calls use the same text protocol as Hermes 3 (signatures in
-# the system prompt, <tool_call> JSON out), see hermes_format.py.
+# kept to the language model.
 AGENTS = {
     "hermes-3-8b": DEFAULT,
     "mistral-small-3.1-24b": ModelConfig(
         model_id="mistralai/Mistral-Small-3.1-24B-Instruct-2503",
         expected_architecture="Mistral3ForConditionalGeneration", load_4bit=True,
-        # Pilot v3 (2026-12-21): at lr 2e-4 every 24B candidate moved 20-46% of the drift
-        # check's answers (floor: keep 83%). Half the step size; the gate itself is unchanged.
+        tool_format="mistral",
+        # Pilot v3 (2026-12-21): at lr 2e-4 all 8 candidates that reached the drift
+        # check kept only 39-81% of the base model's answers (floor: 83%). Half the step size; the gate itself is unchanged.
         train=TrainConfig(lora_target_regex=_LM_ONLY, learning_rate=1e-4)),
 }

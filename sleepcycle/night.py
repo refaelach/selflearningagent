@@ -81,6 +81,20 @@ def _judge(trainer, adapter, hold_p, reference, best_recall, floor, judge, stric
     return recall, retention, ok, agree
 
 
+def weaken(adapter: str, factor: float = 0.5) -> str:
+    """A copy of a LoRA adapter at `factor` of its strength (its alpha scaled; weights as they
+    are): halfway between the base model and the trained one."""
+    out = str(adapter).rstrip("/") + "_weak"
+    shutil.copytree(adapter, out, dirs_exist_ok=True)
+    p = os.path.join(out, "adapter_config.json")
+    with open(p, encoding="utf-8") as f:
+        c = json.load(f)
+    c["lora_alpha"] = c["lora_alpha"] * factor
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(c, f, indent=2)
+    return out
+
+
 _DRIFT = {}
 
 
@@ -297,10 +311,26 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     report["drift"] = {"items": len(drift[0]), "floor": s.drift_floor} if drift else None
 
     def judge_(adapter, best, strict=True):
-        recall, ret, ok, agree = _judge(trainer, adapter, hold_p, reference, best,
-                                        s.retention_floor, base_gen, strict, drift,
-                                        s.drift_floor, s.accept_ties,
-                                        os.path.join(out_dir, "gate_samples.jsonl"))
+        def score(a):
+            return _judge(trainer, a, hold_p, reference, best, s.retention_floor, base_gen,
+                          strict, drift, s.drift_floor, s.accept_ties,
+                          os.path.join(out_dir, "gate_samples.jsonl"))
+        recall, ret, ok, agree = score(adapter)
+        # Learned some of the facts but moved too much of what the base model knew (retention or
+        # drift): the same adapter at half strength goes through the same whole gate, once.
+        if (not ok and recall > best and s.weaken_on_drift
+                and os.path.exists(os.path.join(str(adapter), "adapter_config.json"))):
+            weak = weaken(adapter, s.weaken_on_drift)
+            r2, ret2, ok2, agree2 = score(weak)
+            report.setdefault("weakened", []).append(
+                {"adapter": str(adapter), "full": [recall, ret, agree],
+                 "weak": [r2, ret2, agree2], "passed": ok2})
+            log(f"half strength: recall {recall} -> {r2}, retention {ret} -> {ret2}, "
+                f"drift {agree} -> {agree2} -> {'pass' if ok2 else 'FAIL'}")
+            if ok2:                 # the callers keep the original path: make it the weak one
+                shutil.copyfile(os.path.join(weak, "adapter_config.json"),
+                                os.path.join(str(adapter), "adapter_config.json"))
+                recall, ret, ok, agree = r2, ret2, ok2, agree2
         return recall, ret, ok and behaves(adapter), agree
 
     # Self-rehearsal: the base model's own general answers go into every task adapter's

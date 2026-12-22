@@ -410,7 +410,7 @@ def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
             json.dump({"reply": "Nimal Perera 1051"},
                       open(args[args.index("--out-path") + 1], "w"))
     monkeypatch.setattr(run, "_hermes", fake_hermes)
-    monkeypatch.setattr(run, "tool_smoke", lambda gen, out: {
+    monkeypatch.setattr(run, "tool_smoke", lambda gen, out, **k: {
         "ok": True, "rows": [{"calls": ["email_inbox"]}]})
     out = tmp_path / "pilot"
     run.main(["--out", str(out), "--days", "3"])
@@ -577,20 +577,67 @@ def test_mistral_agent_is_4bit_and_trains_the_language_model_only():
     assert AGENTS["hermes-3-8b"].load_4bit is False
 
 
-def test_mistral_template_shows_tool_results_and_any_role_order():
+def _render(msgs):
     jinja2 = pytest.importorskip("jinja2")
     from sleepcycle.backends import MISTRAL_TEMPLATE
-    from sleepcycle.hermes_format import to_hermes
-    msgs = to_hermes([{"role": "system", "content": "S"}, {"role": "user", "content": "U"},
-                      {"role": "assistant", "content": None, "tool_calls": [
-                          _call("c1", "email_inbox", {})]},
-                      {"role": "tool", "tool_call_id": "c1", "content": "{}"},
-                      {"role": "tool", "tool_call_id": "c2", "content": "{}"}],
-                     [office.SCHEMAS[0]])
-    text = jinja2.Template(MISTRAL_TEMPLATE).render(messages=msgs, bos_token="<s>",
+    return jinja2.Template(MISTRAL_TEMPLATE).render(messages=msgs, bos_token="<s>",
                                                     eos_token="</s>")
-    assert text.startswith("<s>[SYSTEM_PROMPT]S")
-    assert text.count("[INST]<tool_response>") == 2 and "<tool_call>" in text
+
+
+def test_mistral_tool_format_is_the_repo_templates():
+    """Expected text written by hand from the model repo's own template (v3 run's dump)."""
+    from sleepcycle.hermes_format import parse_reply, to_mistral
+    tool = {"type": "function", "function": {"name": "email_inbox", "description": "d",
+                                             "parameters": {"type": "object"}}}
+    msgs = [{"role": "system", "content": "S"}, {"role": "user", "content": "old"},
+            {"role": "assistant", "content": "fine"}, {"role": "user", "content": "inbox?"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                _call("call_x1", "email_inbox", {"a": "ש"}), _call("call_x2", "email_inbox", {})]},
+            {"role": "tool", "tool_call_id": "call_x2", "content": "{}"}]
+    text = _render(to_mistral(msgs, [tool]))
+    assert text == (
+        '<s>[SYSTEM_PROMPT]S[/SYSTEM_PROMPT][INST]old[/INST]fine</s>'
+        '[AVAILABLE_TOOLS][{"type": "function", "function": {"name": "email_inbox", '
+        '"description": "d", "parameters": {"type": "object"}}}][/AVAILABLE_TOOLS]'
+        '[INST]inbox?[/INST]'
+        '[TOOL_CALLS][{"name": "email_inbox", "arguments": {"a": "ש"}, "id": "call00300"}, '
+        '{"name": "email_inbox", "arguments": {}, "id": "call00301"}]</s>'
+        '[TOOL_RESULTS]call00301[TOOL_CONTENT]{}[/TOOL_RESULTS]')
+    assert "<tool_call>" not in text and "<tool_response>" not in text
+    back = parse_reply('ok[TOOL_CALLS][{"name": "email_inbox", "arguments": {}, "id": "abcdefghi"}]')
+    assert back["content"] == "ok" and back["tool_calls"][0]["function"]["name"] == "email_inbox"
+    assert parse_reply("Done.[TOOL_CALLS]")["content"] == "Done."
+
+
+def test_mistral_tool_practice_uses_the_native_format():
+    ex = toolpractice.examples(_history(), "SYSTEM", [office.SCHEMAS[0]], style="mistral")
+    assert ex and all("[TOOL_CALLS][" in e["completion"] and "<tool_call>" not in e["completion"]
+                      for e in ex)
+    assert all(toolpractice.calls_of(e["completion"]) for e in ex)
+    assert [m["role"] for m in ex[0]["messages"]][:3] == ["system", "tools", "user"]
+
+
+def test_hermes_guidance_is_on_and_the_agent_has_its_real_name(monkeypatch):
+    yaml = pytest.importorskip("yaml")
+    run = _load("run")
+    monkeypatch.setenv("AGENT_MODEL_NAME", "mistral-small-3.1-24b")
+    c = yaml.safe_load(run.ctx.config_yaml(1, False, 0, request_timeout=5, enforce_tools=True))
+    assert c["model"]["default"] == "mistral-small-3.1-24b"
+    assert c["agent"] == {"local_stream_stale_timeout": 5, "tool_use_enforcement": True,
+                          "execution_guidance": True}
+    monkeypatch.delenv("AGENT_MODEL_NAME")
+    c = yaml.safe_load(run.ctx.config_yaml(1, False, 0))
+    assert c["model"]["default"] == "local-agent" and "agent" not in c
+
+
+def test_weaken_halves_the_adapter_and_leaves_the_original(tmp_path):
+    from sleepcycle.night import weaken
+    a = tmp_path / "a"
+    a.mkdir()
+    (a / "adapter_config.json").write_text(json.dumps({"lora_alpha": 128, "r": 64}))
+    w = weaken(str(a))
+    assert json.load(open(os.path.join(w, "adapter_config.json"))) == {"lora_alpha": 64.0, "r": 64}
+    assert json.loads((a / "adapter_config.json").read_text())["lora_alpha"] == 128
 
 
 def test_judge_reads_bold_verdict(monkeypatch):
@@ -598,3 +645,34 @@ def test_judge_reads_bold_verdict(monkeypatch):
     monkeypatch.setattr(J, "generate_batched", lambda *a, **k: ["**SAME**", "DIFFERENT", " same."])
     assert J.same_details(None, ["a", "b", "c"], ["a", "x", "c"]) == [True, False, True]
     assert J.RAW == ["**SAME**", "DIFFERENT", " same."]
+
+
+@pytest.mark.parametrize("weak_passes", [True, False])
+def test_night_retries_a_candidate_at_half_strength(tmp_path, monkeypatch, weak_passes):
+    from sleepcycle import night
+
+    class Disk(FakeTrainer):
+        def train_lora(self, examples, out_dir):
+            a = super().train_lora(examples, out_dir)
+            if a:
+                os.makedirs(a, exist_ok=True)
+                with open(os.path.join(a, "adapter_config.json"), "w") as f:
+                    json.dump({"lora_alpha": 128, "r": 64}, f)
+            return a
+    seen = []
+
+    def judge(trainer, adapter, *a, **k):
+        seen.append(adapter)
+        if adapter.endswith("_weak"):
+            return 0.5, 1.0, weak_passes, 0.9 if weak_passes else 0.7
+        return 0.6, 1.0, False, 0.5
+    monkeypatch.setattr(night, "_judge", judge)
+    ep = tmp_path / "ep"
+    ep.mkdir()
+    (ep / "a.md").write_text("user: owner = Dana\nuser: city = Haifa\nuser: fee = 40\n")
+    rep = run_night(str(ep), str(tmp_path / "out"), Disk(), DEFAULT)
+    assert any(a.endswith("_weak") for a in seen) and rep["weakened"]
+    assert rep["slept"] is weak_passes
+    if weak_passes:                       # the adapter the agent wakes up with is the weak one
+        c = json.load(open(os.path.join(rep["adapter"], "adapter_config.json")))
+        assert c["lora_alpha"] == 64

@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .agent import Sleeper
-from .hermes_format import parse_reply, to_hermes, transcript
+from .hermes_format import parse_reply, to_prompt, transcript
 
 MODEL_NAME = "local-agent"
 
@@ -69,7 +69,8 @@ class Brain:
                 name = (t.get("function") or {}).get("name") or t.get("name")
                 if name:
                     self.tools_seen[name] = t
-        msgs = to_hermes(body.get("messages", []), body.get("tools"))
+        msgs = to_prompt(body.get("messages", []), body.get("tools"),
+                         getattr(self.cfg, "tool_format", "hermes"))
         max_new = min(int(body.get("max_tokens") or self.max_new_tokens), self.max_new_tokens)
         t0 = time.time()
         with self.lock:

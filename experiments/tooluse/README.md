@@ -75,12 +75,50 @@ What the run shows:
 - **Reliability.** One dreamer exam reply was empty after retries (slow server, client gave up).
 - **General knowledge** (570 MMLU questions): base 64.7%, after night 3 65.1%, after night 5 62.8%.
 
-## Next: v3, a stronger agent model
+## v3: Mistral Small 3.1 24B as the agent (2026-12-21)
 
-Same pilot, both arms on Mistral Small 3.1 24B (owner approved 2026-12-21) instead of Hermes 3 8B:
-`--agent mistral-small-3.1-24b`. Served and trained in 4-bit (QLoRA, language model only).
-Tool calls keep the text protocol the server already speaks (signatures in the system prompt,
-`<tool_call>` JSON out; a native `[TOOL_CALLS]` list is read too). Before day 1 the run checks
-that the model calls the office tools in that form (`tool_smoke.json`) and stops if not. Hermes
-waits up to an hour per reply (both arms). Behaviour probes now carry over from earlier days (up
-to 30), so the gate sees more than one day's 4-10 requests.
+Same pilot, both arms on Mistral Small 3.1 24B (owner approved) instead of Hermes 3 8B, served and
+trained in 4-bit. All 5 days ran.
+
+| Day | hermes | dreamer | Night after it (dreamer) |
+|---|---|---|---|
+| 1 | 4/7 | 5/7 | kept nothing |
+| 2 | 7/10 | 10/10 | kept nothing |
+| 3 | 0/6 | 2/6 | kept nothing |
+| Exam day 3 | 0/5 | 0/5 | |
+| 4 | 3/11 | 5/11 | kept nothing |
+| 5 | 1/4 | 0/4 | kept nothing |
+| Exam day 5 | 1/14 | 2/14 | |
+
+Workdays: hermes 15/38, dreamer 22/38. Exams: 1/19 vs 2/19 (day 5: p = 1.0). **No night kept an
+adapter, so both arms were the same base agent throughout. The gaps are run-to-run variation, and
+this run says nothing for or against sleep.** The 8B agent scored 6/38 and 2/38 on the same days.
+
+What the run shows:
+- **We drove the model in the wrong tool format.** It was shown the 8B agent's format
+  (`<tool_call>` tags, tool results posing as user turns) instead of its own (`[TOOL_CALLS]`,
+  `[TOOL_RESULTS]`). It wrote made-up tool results as text, reported work it had not done (day 3:
+  "Added a deposit hold", no call; day 5: 0 calls), and got stuck repeating itself (9 replies hit
+  the 4096-token cap). The format is the likely cause of part of this, not a proven one.
+- **Hermes's own "act, do not describe" guidance was off.** Hermes picks it by model name. We
+  served the model as "local-agent", which is on none of its lists. This holds for the 8B pilots too.
+- **Every night update was rejected: 15 of 15.** 8 learned something but kept only 39-81% of the
+  base model's answers on the drift check (floor 83%); 7 failed recall or retention before that.
+  Held-out recall did rise on nights 2-5 (up to 0.31), so there is something to keep.
+- **Hermes's own memory stayed empty.** MEMORY.md and USER.md had 0 characters on days 3-5 in both
+  arms: the plain agent did not use its memory either.
+
+## Next: v4
+
+Same model, same days, same exams. Both arms get:
+- tool lists, calls and results in the model's own format (`hermes_format.to_mistral`), checked on
+  the box against the template in the model's repo before day 1;
+- the model's real name, plus Hermes's documented `agent.tool_use_enforcement` and
+  `agent.execution_guidance` settings on.
+
+Only the night changes besides that: half the learning rate, and a candidate that learned something
+but fails retention or drift is tried once more at half strength through the same gate. The gate's
+floors are unchanged. Each night saves its gate answers (`gate_samples.jsonl`).
+
+Several things change at once, so v4 against v3 cannot say which fix helped. hermes against dreamer
+inside v4 stays a fair comparison.

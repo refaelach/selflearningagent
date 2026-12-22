@@ -44,6 +44,12 @@ ARMS = {"hermes": False, "dreamer": True}
 MODEL_NAME = "local-agent"
 
 
+def model_name() -> str:
+    """The name Hermes knows the served model by. Hermes picks some of its built-in guidance by
+    this name, so a pilot sets AGENT_MODEL_NAME to the model's real name; "local-agent" gets none."""
+    return os.environ.get("AGENT_MODEL_NAME") or MODEL_NAME
+
+
 def load_session() -> dict:
     with open(os.path.join(HERE, "session.json"), encoding="utf-8") as f:
         return json.load(f)
@@ -51,7 +57,7 @@ def load_session() -> dict:
 
 def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536,
                 stock: bool = False, plugins: tuple = (), eager_tools: bool = False,
-                request_timeout: int = 0) -> str:
+                request_timeout: int = 0, enforce_tools: bool = False) -> str:
     """Hermes config for one arm. Same for both arms except the dreamer memory provider.
     stock: Hermes's own background memory/skill review stays on (its default interval), as in a
     normal install. Off only in the older one-day experiments.
@@ -59,9 +65,11 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
     with their full schemas instead of behind the tool_search/tool_describe/tool_call bridge.
     request_timeout: seconds Hermes waits on one model call (its documented
     providers.<id>.request_timeout_seconds / stale_timeout_seconds and
-    agent.local_stream_stale_timeout); 0 = Hermes's defaults. For a slow local model."""
+    agent.local_stream_stale_timeout); 0 = Hermes's defaults. For a slow local model.
+    enforce_tools: Hermes's own agent.tool_use_enforcement and agent.execution_guidance ("act, do
+    not describe"; "read back what you wrote"), forced on instead of chosen by model name."""
     lines = [
-        "model:", f"  default: {MODEL_NAME}", "  provider: custom",
+        "model:", f"  default: {model_name()}", "  provider: custom",
         f"  base_url: http://127.0.0.1:{port}/v1", "  api_key: local",
         f"  context_length: {context}",
         "compression:", "  enabled: true",
@@ -79,13 +87,16 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
         lines.append("  nudge_interval: 0")
     if dreamer:
         lines.append("  provider: dreamer")
-    lines += ["auxiliary:", "  compression:", "    provider: main", f"    model: {MODEL_NAME}"]
+    lines += ["auxiliary:", "  compression:", "    provider: main", f"    model: {model_name()}"]
     if eager_tools:
         lines += ["tools:", "  tool_search:", "    enabled: \"off\""]
     if request_timeout > 0:
         lines += ["providers:", "  custom:", f"    request_timeout_seconds: {request_timeout}",
-                  f"    stale_timeout_seconds: {request_timeout}",
-                  "agent:", f"  local_stream_stale_timeout: {request_timeout}"]
+                  f"    stale_timeout_seconds: {request_timeout}"]
+    agent = ([f"  local_stream_stale_timeout: {request_timeout}"] if request_timeout > 0 else []) \
+        + (["  tool_use_enforcement: true", "  execution_guidance: true"] if enforce_tools else [])
+    if agent:
+        lines += ["agent:"] + agent
     enabled = (["dreamer"] if dreamer else []) + list(plugins)
     if enabled:
         lines += ["plugins:", "  enabled:"] + [f"    - {p}" for p in enabled]
@@ -94,13 +105,14 @@ def config_yaml(port: int, dreamer: bool, compress_at: int, context: int = 65536
 
 def setup_home(home: str, port: int, dreamer: bool, compress_at: int,
                stock: bool = False, plugins: dict = None, eager_tools: bool = False,
-               request_timeout: int = 0) -> None:
+               request_timeout: int = 0, enforce_tools: bool = False) -> None:
     """plugins: {name: source dir} of extra Hermes plugins to install and enable (both arms)."""
     os.makedirs(home, exist_ok=True)
     plugins = plugins or {}
     with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
         f.write(config_yaml(port, dreamer, compress_at, stock=stock, plugins=tuple(plugins),
-                            eager_tools=eager_tools, request_timeout=request_timeout))
+                            eager_tools=eager_tools, request_timeout=request_timeout,
+                            enforce_tools=enforce_tools))
     if dreamer:
         shutil.copytree(PLUGIN, os.path.join(home, "plugins", "dreamer"), dirs_exist_ok=True)
     for name, src in plugins.items():
@@ -128,7 +140,7 @@ def _post(port: int, path: str, body: dict) -> dict:
 def _agent(port: int):
     from run_agent import AIAgent
     return AIAgent(base_url=f"http://127.0.0.1:{port}/v1", api_key="local", provider="custom",
-                   model=MODEL_NAME, enabled_toolsets=["memory"], quiet_mode=True,
+                   model=model_name(), enabled_toolsets=["memory"], quiet_mode=True,
                    skip_context_files=True, skip_background_review=True, max_iterations=6)
 
 
@@ -158,7 +170,7 @@ def stock_agent(port: int, role: str = "", **kw):
     except Exception as e:                    # the CLI warns and goes on without it
         print(f"session store unavailable: {e}", flush=True)
     return AIAgent(base_url=f"http://127.0.0.1:{port}/v1", api_key="local", provider="custom",
-                   model=MODEL_NAME, quiet_mode=True, platform="cli", session_db=db,
+                   model=model_name(), quiet_mode=True, platform="cli", session_db=db,
                    persistence=db, **kw)
 
 
