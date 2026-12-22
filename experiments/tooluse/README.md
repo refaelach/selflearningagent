@@ -464,3 +464,16 @@ The second start (22 December, 22:09 Israel time) passed its startup check at 22
 From the second start on, the box stays up when the pilot fails or ends (`supervise.py`): a fix put in
 the run's S3 folder is applied and tested there, and the pilot goes on from the last finished step. A
 half-done day or exam is undone first, so it leaves nothing in either agent's memory.
+
+**Day 1 of v10 (second start).** General knowledge 446 of 570 before any sleep, 444 after night 1.
+Office work: regular 6 of 7, dreamer 7 of 7. Night 1 was kept at full strength. Evening exam: regular
+8 of 12, dreamer 7 of 12 (p = 1.0). Both: business 4/4, how we work 2/2, doing it 1/2, preferences 0/2.
+Things nobody told them: regular 1/2, dreamer 0/2 (it made up a phone number).
+
+What we found: the rule practice and the check on it used a short prompt (~1,500 tokens), while a real
+request at work or in the exam is ~18,200 tokens (Hermes's whole prompt and 46 tools). The dreamer
+passed 3 of 4 new rule cases in the night's own check, and at the exam did not do the two things it had
+practised (ask Eli who is on call, sign an email). Being tested, not yet shown: up to 24 practice cases
+a night under the agent's real prompt with a changing draw of its other tools, and the held-out cases
+checked under the whole prompt (`real_setting`). Also one dream round instead of two, for time. The
+pilot was stopped in day 2 (23:51) for that test (`setting` jobs, run by `supervise.jobs_first`).

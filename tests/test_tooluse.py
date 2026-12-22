@@ -1310,6 +1310,54 @@ def test_the_stop_check_uses_the_real_prompt():
         assert full["messages"][-1] == item["messages"][-1] and full["made"] == item["made"]
 
 
+def test_practice_in_the_real_setting():
+    tools = _office_tools()
+    big = [{"type": "function", "function": {"name": f"own_{i}", "description": "x" * 400,
+                                             "parameters": {}}} for i in range(30)]
+    for style in ("hermes", "mistral"):
+        item = toolpractice.finished(_mail_day(), "SHORT", tools, style=style)[0]
+        own = [t for t in big + tools]
+        a, b = (toolpractice.in_setting(item, "THE WHOLE PROMPT", own, 6000, seed, style)
+                for seed in (1, 2))
+        text = json.dumps(a["messages"])
+        assert "THE WHOLE PROMPT" in text and "SHORT" not in text
+        assert "email_send" in text and "own_" in text          # its own tools and some others
+        assert sum(len(m["content"]) for m in a["messages"]) < 6500
+        assert a["messages"] != b["messages"]                   # another draw for another lesson
+        assert a["messages"][-1] == item["messages"][-1] and a["made"] == item["made"]
+
+
+def test_a_night_teaches_and_checks_the_rules_in_the_real_setting(tmp_path):
+    import dataclasses
+    from sleepcycle.agent import Sleeper
+    from sleepcycle.config import DEFAULT, OrganizerConfig
+    tools, day = _office_tools(), _mail_day()
+    ps = toolpractice.probes(_probe_history(), "SYSTEM", tools)
+    ex = toolpractice.examples(day, "SYSTEM", tools) + toolpractice.finished(day, "SYSTEM", tools)
+    ex += [{"kind": "head", "messages": toolpractice.head("THE WHOLE PROMPT", tools),
+            "system": "THE WHOLE PROMPT", "tools": tools}]
+    text = f"clinic = Medica\nbank = Leumi\n{ELI_RULE}\n{FLAT_RULE}"
+    for n in (0, 4):
+        cfg = dataclasses.replace(DEFAULT, organizer=OrganizerConfig(method="factlog"),
+                                  sleep=dataclasses.replace(
+                                      DEFAULT.sleep, howto_practice=4, unknown_practice=2,
+                                      rehearse=0, drift_items=0, real_setting=n))
+        seen, tr = [], _RuleTrainer()
+        inner = tr.train_lora
+        tr.train_lora = lambda xs, d: (seen.append((os.path.basename(d), list(xs))), inner(xs, d))[1]
+        sl = Sleeper(tr, cfg, str(tmp_path / str(n)), memory=[])
+        row = sl.nap(text, tool_examples=ex, behavior_probes=ps)
+        assert not row.get("error"), row
+        sets = [xs for name, xs in seen if name.startswith("consolidated")]
+        assert sets
+        for xs in sets:
+            real = [e for e in xs if "THE WHOLE PROMPT" in json.dumps(e.get("messages") or [])]
+            assert len(real) == n
+            assert not n or (any(e.get("rule") for e in real)
+                             and any("don't have that" in e["completion"] for e in real))
+        assert "THE WHOLE PROMPT" not in json.dumps(sl.replay)     # kept short for later nights
+
+
 def test_no_night_keeps_an_agent_that_does_not_stop(tmp_path):
     import dataclasses
     from sleepcycle.agent import Sleeper

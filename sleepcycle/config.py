@@ -129,6 +129,12 @@ class SleepConfig:
     # adapter must end held-out finished jobs with a plain reply, under the agent's real prompt, at
     # least stop_floor of the time.
     done_practice: int = 24
+    # At most this many of tonight's practice cases (every "I don't have that", then rules and
+    # preferences in turn) are studied under the agent's real system prompt with a draw of its
+    # other tools, up to this many characters, and the held-out ones are checked under the whole
+    # real prompt (toolpractice.in_setting). 0 = off: all under the short prompt.
+    real_setting: int = 0
+    real_setting_chars: int = 21000
     stop_floor: float = 0.9
     # Behaviour retention (toolpractice.behavior_score): on today's requests the kept adapter must
     # act as the base model does (plain reply vs which tool) at least this often. Only when the
@@ -273,5 +279,7 @@ AGENTS = {
         # end, and the final adapter acted like the base on 4 of 10 office requests (floor 8).
         # Pilot v10 try-out: stopping at loss 0.05 instead of 0.01 = 20 steps instead of 42 (9 min
         # instead of 17), general questions 443 instead of 430 of 570, facts 9 instead of 8 of 14.
-        train=TrainConfig(lora_target_regex=_LM_ONLY, learning_rate=1e-4, stop_loss=0.05)),
+        # max_seq_len: practice in the real setting is ~6,000 tokens (SleepConfig.real_setting).
+        train=TrainConfig(lora_target_regex=_LM_ONLY, learning_rate=1e-4, stop_loss=0.05,
+                          max_seq_len=8192)),
 }

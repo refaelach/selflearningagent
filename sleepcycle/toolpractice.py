@@ -16,6 +16,7 @@ calls it made today", not "were they right".
 """
 import json
 import random
+import re
 
 from .hermes_format import call_text, parse_reply, to_prompt
 
@@ -152,6 +153,28 @@ def in_full(item: dict, top: list) -> dict:
     times in Hermes."""
     return dict(item, messages=list(top) + [m for m in item["messages"]
                                             if m["role"] not in ("system", "tools")])
+
+
+def in_setting(item: dict, system: str, tools: list, max_chars: int, seed: int = 0,
+               style: str = "hermes") -> dict:
+    """The same lesson in the setting the agent works in: its whole system prompt, the lesson's own
+    tools, and as many of the agent's other tools (a different draw for each lesson) as fit in
+    max_chars. Pilot v10, night 1: lessons were ~1,500 tokens, a real request ~18,000. The night's
+    check passed on the short ones, and the agent did not do in Hermes what it had practised."""
+    own = {n for m in item["messages"] if m["role"] in ("system", "tools")
+           for n in re.findall(r'"name": "([\w.-]+)"', m["content"])}
+    name = lambda t: (t.get("function") or t).get("name")  # noqa: E731
+    keep = [t for t in tools if name(t) in own]
+    rest = [t for t in tools if name(t) not in own]
+    random.Random(seed).shuffle(rest)
+    room = max_chars - len(system) - sum(len(json.dumps(t)) for t in keep) \
+        - sum(len(m["content"]) for m in item["messages"] if m["role"] not in ("system", "tools"))
+    for t in rest:
+        if len(json.dumps(t)) <= room:
+            keep.append(t)
+            room -= len(json.dumps(t))
+    order = {name(t): i for i, t in enumerate(tools)}
+    return in_full(item, head(system, sorted(keep, key=lambda t: order[name(t)]), style))
 
 
 def closings(gen, items: list, max_new_tokens: int = 120) -> list:

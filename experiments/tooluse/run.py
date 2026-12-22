@@ -421,9 +421,10 @@ def main(argv=None):
     base = AGENTS[a.agent]
     org = dataclasses.replace(ORGANIZERS[a.organizer], method="factlog")
     cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
-        base.sleep, rounds=a.nap_rounds, dreams_per_round=a.dreams, keep_per_round=a.keep,
+        # One dream round for the 24B: its second one was thrown out on v10's night 1 (10 minutes).
+        base.sleep, rounds=a.nap_rounds if a.agent == "hermes-3-8b" else 1, dreams_per_round=a.dreams, keep_per_round=a.keep,
         holdout_reworded=True, howto_practice=4, unknown_practice=6, nrem_candidate=False,
-        rehearse=50))
+        rehearse=50, real_setting=24))
     if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
         os.environ["AGENT_MODEL_NAME"] = a.agent
     timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)
@@ -447,7 +448,8 @@ def main(argv=None):
                                         cfg.tool_format)
         bank[:] = probe_bank(bank, probes)
         from sleepcycle.toolpractice import head
-        real = {"kind": "head", "messages": head(*brain.full, cfg.tool_format)}
+        real = {"kind": "head", "messages": head(*brain.full, cfg.tool_format),
+                "system": brain.full[0], "tools": brain.full[1]}
         return text, tex + [real], list(bank)       # the night's "does it stop" check needs it
     brain.night_inputs = inputs
     sp = os.path.join(out, "state.json")
@@ -626,4 +628,6 @@ if __name__ == "__main__":
     if (os.path.exists(supervise.MARK) and not os.environ.get("PILOT_SUPERVISED")
             and "--live-day" not in sys.argv and "--exam-day" not in sys.argv):
         sys.exit(supervise.run(sys.argv))
+    if os.environ.get("PILOT_SUPERVISED"):       # a fix can ask for GPU jobs before going on
+        supervise.jobs_first()
     main()

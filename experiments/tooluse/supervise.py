@@ -48,6 +48,22 @@ def loop(start, fetch, apply, stop, idle_s: float, poll_s: float = 20, clock=tim
         sleep(poll_s)
 
 
+def jobs_first(here: str = os.path.dirname(os.path.abspath(__file__))) -> None:
+    """If a patch brought a file TRYOUT (its text: "<name> <agent>"), run the small GPU jobs in the
+    run's S3 folder <name>/jobs/ (tryout.py) until GO is there, once, then go on with the pilot."""
+    ask = os.path.join(here, "TRYOUT")
+    if not os.path.exists(ask):
+        return
+    name, agent = open(ask, encoding="utf-8").read().split()
+    if os.path.exists(f"/opt/{name}.done"):
+        return
+    dest = open(MARK, encoding="utf-8").read().strip()
+    # its own process: the GPU is empty again when the pilot loads the agent
+    subprocess.run([sys.executable, "-u", os.path.join(here, "tryout.py"), "--s3", f"{dest}/{name}",
+                    "--agent", agent, "--work", f"/opt/run/{name}", "--idle", "300"], check=True)
+    open(f"/opt/{name}.done", "w").close()
+
+
 def run(argv: list, idle_min: float = 720) -> int:
     dest = open(MARK, encoding="utf-8").read().strip()
     repo = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
