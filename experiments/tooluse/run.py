@@ -325,7 +325,14 @@ def main(argv=None):
     ap.add_argument("--out-path", help=argparse.SUPPRESS)
     ap.add_argument("--exam-q", help=argparse.SUPPRESS)
     ap.add_argument("--work", help=argparse.SUPPRESS)
+    ap.add_argument("--knowledge", action="store_true",
+                    help="add the balanced business / how-to facts and check them every evening")
     a = ap.parse_args(argv)
+    if a.knowledge:
+        os.environ["PILOT_KNOWLEDGE"] = "1"      # the Hermes subprocesses read the same days
+    if os.environ.get("PILOT_KNOWLEDGE"):
+        import knowledge
+        knowledge.add(days)
     if a.live_day:
         return live_day(a.port, a.live_day, a.office, a.out_path, a.work)
     if a.exam_day:
@@ -456,7 +463,7 @@ def main(argv=None):
                                         "memory": mem_path, "replay": rp, "naps": len(sl.naps)}
                 state["lived"][arm] = day
                 save_state(out, state)
-            if day in days.CHECKPOINTS:
+            if day in days.EXAM_DAYS:
                 for arm in ARMS:
                     brain.use(sleepers[arm])
                     brain.frozen = True
@@ -469,10 +476,10 @@ def main(argv=None):
                           f"tools {g['tools']}", flush=True)
                 h = json.load(open(os.path.join(out, f"exam_hermes_day{day:02d}.json")))
                 d = json.load(open(os.path.join(out, f"exam_dreamer_day{day:02d}.json")))
-                for part in ("all", "memory", "tasks"):       # memory questions vs office tasks
-                    pick = lambda rows: [r for r in rows if part == "all"  # noqa: E731
-                                         or (r["process"] == "memory") == (part == "memory")]
-                    dr, hr = pick(d["rows"]), pick(h["rows"])
+                for part in PARTS:
+                    dr, hr = pick(d["rows"], part), pick(h["rows"], part)
+                    if not dr:
+                        continue
                     c = quiz.paired(dr, hr)
                     state.setdefault("compare", {})[f"{day}-{part}"] = c
                     print(f"exam day {day} {part}: dreamer {sum(r['correct'] for r in dr)}, "
@@ -486,6 +493,32 @@ def main(argv=None):
     print(summary(state), flush=True)
 
 
+ALONE = ("memory", "business", "howto", "action")
+PARTS = ("all", "tasks", "daily") + ALONE      # daily = the check asked every evening
+
+
+def pick(rows: list, part: str) -> list:
+    """The exam rows of one part; tasks = the office tasks."""
+    if part == "all":
+        return list(rows)
+    if part == "tasks":
+        return [r for r in rows if r["process"] not in ALONE]
+    if part == "daily":
+        return [r for r in rows if r["process"] in ALONE[1:]]
+    return [r for r in rows if r["process"] == part]
+
+
+def curve(state: dict, arm: str) -> list:
+    """[(day, right, asked)] on the evening check: does this agent get better day by day?"""
+    out = []
+    for k, v in state.get("exams", {}).items():
+        a, day = k.rsplit("-", 1)
+        got = [v["by_process"][p].split("/") for p in ALONE[1:] if p in v["by_process"]]
+        if a == arm and got:
+            out.append((int(day), sum(int(x) for x, _ in got), sum(int(y) for _, y in got)))
+    return sorted(out)
+
+
 def summary(state: dict) -> str:
     lines = [f"days done: {state['done']}"]
     for arm in ARMS:
@@ -493,6 +526,9 @@ def summary(state: dict) -> str:
         lines.append(f"{arm} daily: " + ", ".join(
             f"d{k} {v['correct']}/{v['total']} (failed calls {v['tools']['failed']})"
             for k, v in sorted(ds.items(), key=lambda x: int(x[0]))))
+        if curve(state, arm):
+            lines.append(f"{arm} evening check: " + ", ".join(
+                f"d{d} {r}/{n} ({r / n:.0%})" for d, r, n in curve(state, arm)))
     for k, v in sorted(state.get("exams", {}).items()):
         lines.append(f"exam {k}: {v['correct']}/{v['total']} {v['by_process']}")
     return "\n".join(lines)

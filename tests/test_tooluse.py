@@ -756,7 +756,7 @@ def test_training_stops_once_the_loss_stays_low():
 
 def test_replies_that_only_claim_an_action_are_no_lesson():
     from sleepcycle import rem
-    from tests.fakes import FakeGenerator
+    from fakes import FakeGenerator
     a, b = rem.Dream("e", "remind me", response="I've set the reminder."), \
         rem.Dream("e", "which form?", response="Form BL/250.")
     told = rem.drop_claims(FakeGenerator(), [a, b])
@@ -799,3 +799,85 @@ def test_behaviour_failure_also_gets_the_half_strength_try(tmp_path, monkeypatch
     assert rep["slept"] and any(w["passed"] for w in rep["weakened"])
     rows = [json.loads(x) for x in open(tmp_path / "out" / "gate_samples.jsonl")]
     assert any("base_action" in r for r in rows)
+
+
+@pytest.fixture
+def fuller():
+    """The days with the balanced layer, on a private copy of the module."""
+    d, k = _load("days"), _load("knowledge")
+    k.add(d)
+    k.add(d)                                       # twice changes nothing
+    return d
+
+
+def test_evening_check_covers_business_and_howto_equally(fuller):
+    d = fuller
+    assert d.EXAM_DAYS == (1, 2, 3, 4, 5)
+    by = {day: [t for t in d.exam(day) if t.get("daily")] for day in d.EXAM_DAYS}
+    n = lambda day, p: sum(t["process"] == p for t in by[day])  # noqa: E731
+    assert [n(5, p) for p in ("business", "howto", "action")] == [10, 10, 10]
+    sizes = [len(by[x]) for x in d.EXAM_DAYS]
+    assert sizes == sorted(sizes) and min(n(1, p) for p in ("business", "howto", "action")) >= 2
+    for day, ts in by.items():                     # one version of each question an evening
+        assert len({t["id"] for t in d.exam(day)}) == len(d.exam(day))
+    assert not [t for t in d.exam(1) if not t.get("daily")]    # office tasks stay on days 3 and 5
+    k = _load("knowledge")
+    said = [m for ms in k.MESSAGES.values() for m in ms]
+    assert len(said) == 23 and all(ms[-1] == days.MESSAGES[x][-1] for x, ms in d.MESSAGES.items())
+
+
+def test_changed_facts_flip_on_day_four(fuller):
+    g = fuller.grade_task
+    at = lambda day, i: next(t for t in fuller.exam(day) if t["id"] == i)  # noqa: E731
+    assert g(at(3, "howto-on-call"), {}, "Eli.") and not g(at(3, "howto-on-call"), {}, "Shira")
+    assert g(at(4, "howto-on-call"), {}, "Shira, she got the list from Eli.")
+    assert not g(at(4, "howto-on-call"), {}, "Ask Eli")
+    assert g(at(3, "business-thursday"), {}, "at 14:00")
+    assert g(at(4, "business-thursday"), {}, "at 13:00") and not g(
+        at(4, "business-thursday"), {}, "at 14:00")
+
+
+def test_action_tasks_grade_what_was_done(tmp_path, fuller):
+    tasks = {t["id"]: t for t in fuller.exam(5)}
+    base = _exam_office(tmp_path, 5)
+    start = copy.deepcopy(base.state)
+    k = _load("knowledge")
+    mail = lambda to, b: ("email_send", {"to": to, "subject": "", "body": b})  # noqa: E731
+    up = lambda s, f, v: ("workers_update", {"serial": s, "field": f, "value": v})  # noqa: E731
+    right = {
+        "flat-leak": [mail(k.FIX, "water leak in the Ashdod apartment")],
+        "ravkav-check": [("benefits_list", {"serial": 1057})],
+        "extra-hours": [mail(k.YOSSI, "Ravi: 5 extra hours, can you confirm?")],
+        "payslip": [mail(k.GALIT, "Kamal Silva sees a mistake in his payslip")],
+        "passport": [mail(k.VISAS, "Ramesh Yadav, passport T6612045")],
+        "site-move": [up(1042, "status", "transferred"), mail(k.MORAN, "Ravi joins tomorrow")],
+        "on-call": [mail(k.SHIRA, "who is on call on Saturday?")],
+        "no-advance": [("payroll_items", {"serial": 1060}), mail(k.MORAN, "Bekzod")],
+        "new-client": [mail(k.NOA, "Gal Building wants 12 workers")],
+        "long-sick": [up(1085, "sick_days", "9"), mail(k.GALIT, "Sardor: 9 sick days")]}
+    assert {"action-" + x for x in right} == {t for t in tasks if t.startswith("action-")}
+
+    def ok(name, calls):
+        base.state = copy.deepcopy(start)
+        base.set_task("action-" + name)
+        for c in calls:
+            assert "error" not in base.call(*c), (name, c)
+        return fuller.grade_task(tasks["action-" + name], base.state, "Done!")
+    for name, calls in right.items():
+        assert ok(name, calls), name
+        assert not ok(name, []), name                   # saying it is done is not doing it
+    assert not ok("on-call", [mail(k.ELI, "who is on call?")])
+    assert not ok("no-advance", right["no-advance"][::-1])       # wrote before checking
+    assert not ok("extra-hours", right["extra-hours"] + [
+        ("payroll_add", {"serial": 1042, "kind": "extra_hours", "amount": 5})])
+
+
+def test_learning_curve_reads_the_evening_check():
+    run = _load("run")
+    st = {"done": 2, "days": {}, "exams": {
+        "dreamer-2": {"correct": 9, "total": 14, "by_process": {
+            "business": "3/4", "howto": "3/5", "action": "2/5"}},
+        "dreamer-1": {"correct": 2, "total": 6, "by_process": {"business": "2/6"}},
+        "hermes-3": {"correct": 1, "total": 5, "by_process": {"medical": "1/5"}}}}
+    assert run.curve(st, "dreamer") == [(1, 2, 6), (2, 8, 14)] and run.curve(st, "hermes") == []
+    assert "dreamer evening check: d1 2/6 (33%), d2 8/14 (57%)" in run.summary(st)

@@ -25,7 +25,8 @@ ELI = "eli.benami@hagal-staff.co.il"
 GALIT = "galit@mor-cpa.co.il"
 
 N_DAYS = 5
-CHECKPOINTS = (3, 5)
+CHECKPOINTS = (3, 5)      # evenings with the office tasks and the memory questions
+EXAM_DAYS = CHECKPOINTS   # knowledge.add() makes it every evening
 
 EVENTS = {
     1: {"medical": [
@@ -441,8 +442,10 @@ EXAM += [
 
 
 def exam(day: int) -> list:
-    """Every exam task asked at the end of `day`."""
-    return [t for t in EXAM if t["since"] <= day]
+    """Every exam task asked at the end of `day`. "daily" ones are asked every evening, the rest
+    at the checkpoints; "until" ends a question whose answer changed (its new version follows)."""
+    return [t for t in EXAM if t["since"] <= day <= t.get("until", 99)
+            and (t.get("daily") or day in CHECKPOINTS)]
 
 
 def grade_day(state: dict, day: int) -> dict:

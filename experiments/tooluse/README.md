@@ -155,10 +155,24 @@ recall cannot be compared with earlier recall); no lesson that only claims an ac
 the question; the half-strength retry covers the behaviour check; that check's answers are saved.
 All floors are unchanged. Both arms: the worker search fix.
 
-Exam: the 14 office tasks stay as they are. New: 20 memory questions (15 on day 3), the kind the
-15-day run asked, on the office's rules and contacts. Same questions, both arms. They were written
-after v4's night 1, by the Claude Code session, and cover the standing rules in the messages.
-- **Main result:** day-5 memory questions, dreamer against hermes, McNemar exact, p < 0.05.
-- Reported next to it, whatever they show: the 14 office tasks, the workdays, general knowledge.
-- With 20 questions, only a clear gap (6 to 0 at least) can pass. One run of 5 days is still a pilot.
-- If no night keeps an adapter, the run says nothing about sleep, whatever the scores.
+Days and exam (owner's asks, 2026-12-22): the agent must learn general facts about the business and
+about how its tools and processes work, and get better every day. `knowledge.py` (`--knowledge`)
+adds 10 facts of each type to the chatter, one of each changing on day 4, and an **evening check**:
+every evening both agents get the same questions on everything said so far, in three equal parts by
+day 5: business facts (10), how-to facts (10: which system or person, what comes first), and
+actions (10 cases graded on what the agent did, not on what it says). The 14 office tasks and 20
+memory questions on the rules in the original chatter stay on days 3 and 5.
+
+- **Main result:** the day-5 evening check (30 questions), dreamer against hermes, McNemar exact,
+  p < 0.05.
+- **Getting better by day:** each agent's evening check, day 1 to 5, as right answers and as a
+  share. The list of facts grows every day. The claim "improves daily" needs the dreamer's lead over
+  hermes to be larger on day 5 than on day 1.
+- Reported next to it, whatever they show: each part, the memory questions, the 14 office tasks, the
+  workdays, general knowledge.
+- One run of 5 days is still a pilot. If no night keeps an adapter, the run says nothing about sleep.
+- Known gap: the night practises the day's own tool calls that worked. It does not yet practise a
+  how-to rule on new cases, so the action part is the one it is least prepared for.
+
+The first launch of v5 (10:07 Israel time) stopped before day 1: a new test imported a helper in a
+way that fails on the machine. No results came out of it. Relaunched as v5b with the days above.
