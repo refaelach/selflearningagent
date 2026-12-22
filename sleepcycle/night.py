@@ -155,10 +155,14 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     if not episodes:
         raise SystemExit(f"no episodes in {day_dir}")
     log(f"WAKE: {len(episodes)} episode(s) from {day_dir}")
+    ended = [e for e in tool_examples or [] if e.get("kind") == "done"]     # toolpractice.finished
+    if tool_examples is not None:
+        tool_examples = [e for e in tool_examples if e.get("kind") != "done"]
     old_tools = [e for e in (replay or []) if e.get("kind") == "tool"]
     replay = [e for e in (replay or []) if e.get("kind") != "tool"]
     old_rules = [e for e in old_tools if e.get("rule")]          # rulepractice.py
     old_tools = [e for e in old_tools if not e.get("rule")]
+    templates = toolpractice.reply_templates(old_tools + (tool_examples or []))
     tool_train, tool_hold = toolpractice.split(tool_examples or [], s.tool_holdout_frac, s.seed)
     if s.tool_replay_cap:
         old_tools = old_tools[-s.tool_replay_cap:]
@@ -311,6 +315,20 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         old_rules = []
     rule_set = old_rules + rule_train
 
+    # FINISHING: the tool has replied and the job is done. The lesson is one short closing reply.
+    done_train, done_hold = [], []
+    if s.done_practice and (ended or templates):
+        done_today, hold_today = toolpractice.split(ended, s.tool_holdout_frac, s.seed)
+        style = cfg.tool_format
+        step = lambda xs: [y for y in (toolpractice.after(x, templates, style)  # noqa: E731
+                                       for x in xs) if y]
+        cases = rulepractice.keep_old(rule_set, [e["rule"] for e in rule_set],
+                                      max(0, s.done_practice - len(done_today)))
+        done_train = toolpractice.closings(base_gen, done_today[:s.done_practice] + step(cases))
+        done_hold = toolpractice.closings(base_gen, hold_today + step(rule_hold))
+        log(f"FINISHING: {len(done_train)} finished job(s) to learn, {len(done_hold)} held out "
+            f"({len(ended)} from today's work, the rest from rule practice)")
+
     # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.
     probes = nrem.comprehend(base_gen, episodes, s)
     if s.organize and probes:         # every quiz answer must match the current notes
@@ -379,6 +397,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         t = toolpractice.score(g, tool_hold) if tool_hold else None
         r = toolpractice.score(g, rule_hold) if rule_hold else None
         return ((t is None or t >= tool_before) and (r is None or r >= rules_before)), t, r
+    if done_hold:
+        report["finishing"] = {"train": len(done_train), "held": len(done_hold),
+                               "floor": s.stop_floor, "candidates": []}
+        report["finishing"]["bedtime"] = toolpractice.stop_score(self_gen, done_hold)
+        log(f"gate before sleep: stops when done {report['finishing']['bedtime']:.3f}")
     no_claims = bool(s.drop_action_claims and (tool_examples or behavior_probes))
     behave, behave_ref = [], []
     if behavior_probes:
@@ -392,7 +415,19 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             f"(base model's own action = reference)")
 
     def behaves(adapter):
-        """True if the adapter acts on today's requests as the base model does, often enough."""
+        """True if the adapter acts on today's requests as the base model does, often enough, and
+        does not repeat a job that is done."""
+        if done_hold:
+            rows = []
+            b = toolpractice.stop_score(trainer.generator_with(adapter), done_hold, samples=rows)
+            _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
+                          [dict(r, adapter=str(adapter)) for r in rows])
+            ok = b >= s.stop_floor
+            report["finishing"]["candidates"].append(
+                {"adapter": str(adapter), "score": b, "kept": ok})
+            log(f"stops when done: {b:.3f} (floor {s.stop_floor}) -> {'pass' if ok else 'FAIL'}")
+            if not ok:
+                return False
         if not behave:
             return True
         rows = []
@@ -650,11 +685,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         if howto or prefs:
             chat += rulepractice.answers_here(distilled, behavior_probes[0], howto + prefs,
                                               len(tool_set) + len(rule_set) - len(chat), s.seed)
-        cons_examples = replay + distilled + tool_set + rule_set + chat
+        endings = [dict(e, kind="chat") for e in done_train]      # not kept: made fresh each night
+        cons_examples = replay + distilled + tool_set + rule_set + chat + endings
         cons = train(cons_examples, "consolidated")
         entry = {"examples": len(cons_examples), "recall": None, "retention": None,
                  "drift": None, "kept": False, "tool_examples": len(tool_set),
-                 "rule_examples": len(rule_set), "plain_under_tools": len(chat)}
+                 "rule_examples": len(rule_set), "plain_under_tools": len(chat),
+                 "finished_jobs": len(endings)}
         if cons is not None:
             entry["recall"], entry["retention"], entry["kept"], entry["drift"] = judge_(
                 cons, best_recall, strict=False)

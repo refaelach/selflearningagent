@@ -120,6 +120,11 @@ class SleepConfig:
     # "Not told" practice: up to this many questions a night, close to a known fact but not
     # answered by the notes; the lesson is the base model's own "I don't know that". 0 = off.
     unknown_practice: int = 0
+    # Finishing (toolpractice.closings): after a job's last tool reply the lesson is a short closing
+    # reply, for up to this many of today's jobs and rule-practice cases a night (0 = off). A kept
+    # adapter must not repeat a finished call at least stop_floor of the time.
+    done_practice: int = 24
+    stop_floor: float = 0.9
     # Behaviour retention (toolpractice.behavior_score): on today's requests the kept adapter must
     # act as the base model does (plain reply vs which tool) at least this often. Only when the
     # night is given behaviour probes. Gates every candidate, like general-answer retention.

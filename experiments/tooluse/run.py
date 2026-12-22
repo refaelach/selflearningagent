@@ -352,7 +352,8 @@ def night_inputs(hist: list, day: int, tools: list, style: str = "hermes") -> tu
     office_names = {sch["name"] for sch in office.SCHEMAS}
     probes = toolpractice.probes(hist, system, [t for t in tools or [] if _tool_name(t) in office_names],
                                  style=style)
-    return text, toolpractice.examples(hist, system, tl, style=style), probes
+    done = toolpractice.finished(hist, system, tl, style=style)     # and how each job ended
+    return text, toolpractice.examples(hist, system, tl, style=style) + done, probes
 
 
 def save_state(out: str, state: dict) -> None:

@@ -3,7 +3,12 @@
 Self-supervised, no answer key: a call "worked" when the tool did not return an error (the
 agent sees that reply during the day). Calls that failed are dropped, and so are their replies,
 so each example shows the clean path: the request, the calls before it that worked, and the
-next call. The agent's final words are not trained on (the night does not learn its claims).
+next call. The agent's own final words are not trained on (the night does not learn its claims).
+
+What comes after the last call is practised too (finished, closings): the tool's reply is in, and
+the lesson is the base model's own short closing reply. Pilot v9, night 1 had no such example:
+every tool reply it studied was followed by one more call, and the agent then sent the same email
+17 times in its exam, past Hermes's own notes that it was already sent.
 
 Known limit: a call can run without error and still be wrong (the right tool on the wrong
 worker). Practice repeats it. The held-out score below only asks "does the agent still make the
@@ -12,7 +17,7 @@ calls it made today", not "were they right".
 import json
 import random
 
-from .hermes_format import call_text, to_prompt
+from .hermes_format import call_text, parse_reply, to_prompt
 
 MAX_CHARS = 14000          # ~3.5k tokens: longer examples are dropped (max_seq_len is 4096)
 
@@ -54,11 +59,112 @@ def examples(history: list, system: str, tools: list, max_chars: int = MAX_CHARS
                 continue                       # this attempt failed: not trained, not shown
             prefix = to_prompt([{"role": "system", "content": system}] + clean, tools, style)
             ex = {"messages": prefix, "completion": call_text(_short_ids(m), style), "kind": "tool",
-                  "system": "", "prompt": task[0].get("content") or ""}
+                  "system": "", "prompt": task[0].get("content") or "",
+                  "replies": [r["content"] for r in res]}
             if sum(len(x["content"]) for x in prefix) + len(ex["completion"]) <= max_chars:
                 out.append(ex)
             clean += [m] + res
     return out
+
+
+def finished(history: list, system: str, tools: list, max_chars: int = MAX_CHARS,
+             style: str = "hermes") -> list:
+    """One "done" item per task of the day that used tools and ended in a plain reply: the clean
+    path up to the last tool reply, and the calls made. No completion yet: closings() adds it."""
+    out = []
+    for task in tasks_of(history):
+        last = task[-1]
+        if last.get("role") != "assistant" or last.get("tool_calls") or not last.get("content"):
+            continue
+        replies = {m.get("tool_call_id"): m for m in task if m.get("role") == "tool"}
+        clean, made = [task[0]], []
+        for m in task[1:]:
+            if m.get("role") != "assistant" or not m.get("tool_calls"):
+                continue
+            res = [replies.get(c.get("id")) for c in m["tool_calls"]]
+            if any(r is None or _failed(r.get("content")) for r in res):
+                continue
+            clean += [m] + res
+            made += calls_of(call_text(_short_ids(m), style))
+        msgs = to_prompt([{"role": "system", "content": system}] + clean, tools, style)
+        if made and sum(len(x["content"]) for x in msgs) <= max_chars:
+            out.append({"messages": msgs, "made": made, "kind": "done", "system": "",
+                        "prompt": task[0].get("content") or ""})
+    return out
+
+
+def reply_templates(exs: list) -> dict:
+    """{tool: (arguments, reply)} from calls that worked, the newest last: what a good reply of
+    each tool looks like."""
+    out = {}
+    for e in exs:
+        calls = parse_reply(e["completion"]).get("tool_calls") or []
+        for c, r in zip(calls, e.get("replies") or []):
+            try:
+                out[c["function"]["name"]] = (json.loads(c["function"]["arguments"]), json.loads(r))
+            except ValueError:
+                continue
+    return out
+
+
+def _swap(v, new: dict):
+    if isinstance(v, dict):
+        return {k: _swap(x, new) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_swap(x, new) for x in v]
+    return new.get(str(v), v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else v
+
+
+def after(ex: dict, templates: dict, style: str = "hermes"):
+    """A practice case (request -> call) one step later: the call is made and the tool said it
+    worked. The reply is a real one of that tool with the case's own values in it. None when a
+    tool was never seen working."""
+    calls = parse_reply(ex["completion"]).get("tool_calls") or []
+    tail = []
+    for c in calls:
+        seen = templates.get(c["function"]["name"])
+        if seen is None:
+            return None
+        old, reply = seen
+        args = json.loads(c["function"]["arguments"])
+        new = {str(v): args[k] for k, v in old.items() if k in args}
+        tail.append({"role": "tool", "tool_call_id": c["id"],
+                     "content": json.dumps(_swap(reply, new), ensure_ascii=False)})
+    if not calls:
+        return None
+    msg = {"role": "assistant", "content": None, "tool_calls": calls}
+    step = to_prompt([{"role": "user", "content": ""}, msg] + tail, None, style)[1:]
+    return {"messages": ex["messages"] + step, "made": calls_of(ex["completion"]), "kind": "done",
+            "system": "", "prompt": ex.get("prompt", ""),
+            **({"rule": ex["rule"]} if ex.get("rule") else {})}
+
+
+def closings(gen, items: list, max_new_tokens: int = 120) -> list:
+    """Each done item with the base model's own closing reply as its completion. Items where the
+    base model still has something to do (it calls a tool), or runs on, are dropped."""
+    out = []
+    for x in items:
+        text, _, n = gen.complete(x["messages"], max_new_tokens=max_new_tokens)
+        msg = parse_reply(text)
+        words = (msg.get("content") or "").strip()
+        if words and not msg.get("tool_calls") and n < max_new_tokens:
+            out.append(dict(x, completion=words))
+    return out
+
+
+def stop_score(gen, items: list, max_new_tokens: int = 200, samples: list = None) -> float:
+    """Share of finished jobs where the agent does not make a call again that it already made."""
+    if not items:
+        return 1.0
+    ok = 0
+    for x in items:
+        text = gen.complete(x["messages"], max_new_tokens=max_new_tokens)[0]
+        again = [c for c in calls_of(text) if any(_same([c], [m]) for m in x["made"])]
+        if samples is not None:
+            samples.append({"request": x["prompt"][:300], "again": bool(again), "check": "stops",
+                            "reply": text[:400]})
+        ok += not again
+    return ok / len(items)
 
 
 def _short_ids(m: dict) -> dict:
@@ -79,7 +185,6 @@ def split(exs: list, frac: float, seed: int = 0) -> tuple:
 
 
 def calls_of(text: str) -> list:
-    from .hermes_format import parse_reply
     msg = parse_reply(text)
     out = []
     for c in msg.get("tool_calls") or []:

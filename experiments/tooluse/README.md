@@ -332,3 +332,35 @@ The first version of point 1 was a single question with examples: the agent answ
 everything. The final wording was picked on the made-up cases, then checked on 12 new ones. Passing
 cases are not all good ones: about 5 of the 46 only look the worker up. The work-accident rule still
 gets no practice, because the site manager has to be looked up first.
+
+### v9 result: stopped during the dreamer's day-1 exam (it could not stop repeating a finished job)
+
+No comparison between the agents: the regular agent finished the day-1 exam, the dreamer did not.
+
+| Day 1 | regular (no sleep) | dreamer |
+|---|---|---|
+| Office work, before any sleep | 6 of 7 | 7 of 7 |
+| Evening exam | 8 of 12 | not finished: 6 of 12 answered, not graded |
+| Night 1 | - | kept, 65 minutes |
+| General knowledge, before and after the night | - | 446 -> 432 of 570 (-2.5 points; the limit is 2, so a miss) |
+
+On one exam job (a tenant reports a leak) the dreamer wrote the right email to the right address, and
+then sent it again, at least 27 times, although Hermes told it the job was done. The run was stopped
+by choice there.
+
+Cause: none of the 40 tool examples studied that night showed what comes after a finished job, a
+plain closing reply. Every tool reply was followed by another call. The night's own checks looked
+only at the first action, so they could not see it.
+
+## v10: v9 with the end of a job taught and checked (decided before the run)
+
+Same days, same exam, same three proof criteria as v7-v9. Two changes, both in the night:
+
+1. The agent also studies how a job ends: the day's finished jobs and the practice cases, up to the
+   last tool reply, then a short closing reply written by the agent itself before the night's training.
+2. New check, "stops when done": no version is kept if it repeats a call it has already made in more
+   than 1 of 10 finished jobs.
+
+First a try-out on v9's saved night, in three parts: does the new check catch v9's agent; does an
+agent retrained with the endings stop and keep what it learned; how does it do on the day-1 exam in
+full Hermes. That exam is a check of the fix, not a result: the pilot starts again from day 1.

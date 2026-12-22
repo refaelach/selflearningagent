@@ -1165,6 +1165,98 @@ def test_tryout_runs_jobs_in_order_and_go_comes_last():
     assert tryout.next_job(["01.py"], {"01.py"}) is None
 
 
+class _Repeats(_RuleTrainer):
+    """Every trained adapter makes the same call again after the tool said it is done (pilot v9)."""
+    def generator_with(self, adapter):
+        g = super().generator_with(adapter)
+        if adapter is None:
+            return g
+        inner = g.complete
+
+        def complete(messages, max_new_tokens=0, temperature=0.0):
+            if messages[-1]["role"] == "tool":
+                return messages[-2]["content"], 1, 1
+            return inner(messages, max_new_tokens, temperature)
+        g.complete = complete
+        return g
+
+
+def _mail_day():
+    mail = lambda i: [  # noqa: E731
+        {"role": "user", "content": f"PROBE tell a{i} the van is late"},
+        {"role": "assistant", "content": None, "tool_calls": [_call(f"m{i}", "email_send", {
+            "to": f"a{i}@x.co.il", "subject": "Van", "body": "The van is late."})]},
+        {"role": "tool", "tool_call_id": f"m{i}",
+         "content": json.dumps({"status": "sent", "id": f"out{i}"})},
+        {"role": "assistant", "content": "The email was sent."}]
+    return [m for i in range(4) for m in mail(i)]
+
+
+def test_the_night_teaches_how_a_job_ends():
+    tools = _office_tools()
+    done = toolpractice.finished(_history(), "SYSTEM", tools)
+    assert len(done) == 1 and done[0]["messages"][-1]["role"] == "tool"      # "Thanks." used none
+    assert [n for n, _ in done[0]["made"]] == ["email_inbox", "payroll_add"]
+    assert "amt" not in json.dumps(done[0]["messages"])
+    assert toolpractice.finished(_history()[:7], "SYSTEM", tools) == []      # it never ended
+    for style in ("hermes", "mistral"):
+        exs = toolpractice.examples(_mail_day(), "SYSTEM", tools, style=style)
+        seen = toolpractice.reply_templates(exs)
+        assert seen["email_send"][1] == {"status": "sent", "id": "out3"}
+        nxt = toolpractice.after(dict(exs[0], rule="r"), seen, style)
+        assert [m["role"] for m in nxt["messages"][-3:]] == ["user", "assistant", "tool"]
+        assert '"status": "sent"' in nxt["messages"][-1]["content"] and nxt["rule"] == "r"
+        assert toolpractice.after(exs[0], {}, style) is None                 # never seen working
+    seen = {"workers_update": ({"serial": 1, "field": "notes", "value": "x"},
+                               {"status": "updated", "serial": 1, "field": "notes", "value": "x"})}
+    ex = {"messages": [], "completion": '<tool_call>{"name": "workers_update", "arguments": '
+          '{"serial": 2044, "field": "phone", "value": "050"}}</tool_call>'}
+    shown = toolpractice.after(ex, seen)["messages"][-1]["content"]
+    assert '"serial": 2044' in shown and '"phone"' in shown and '"050"' in shown
+
+
+def test_an_agent_that_repeats_a_finished_job_is_caught():
+    class Gen:
+        def __init__(self, text):
+            self.text = text
+
+        def complete(self, messages, max_new_tokens=0):
+            return self.text, 1, 5
+    items = toolpractice.finished(_mail_day(), "SYSTEM", _office_tools())[:1]
+    call = '<tool_call>{"name": "email_send", "arguments": {"to": "%s", "subject": "s", ' \
+           '"body": "b"}}</tool_call>'
+    assert toolpractice.stop_score(Gen("The email was sent."), items) == 1.0
+    assert toolpractice.stop_score(Gen(call % "A0@x.co.il"), items) == 0.0      # new words, same act
+    assert toolpractice.stop_score(Gen(call % "b@x.co.il"), items) == 1.0       # another step
+    assert toolpractice.closings(Gen(call % "b@x.co.il"), items) == []
+    assert toolpractice.closings(Gen("Sent."), items)[0]["completion"] == "Sent."
+
+
+def test_no_night_keeps_an_agent_that_does_not_stop(tmp_path):
+    import dataclasses
+    from sleepcycle.agent import Sleeper
+    from sleepcycle.config import DEFAULT, OrganizerConfig
+    cfg = dataclasses.replace(DEFAULT, organizer=OrganizerConfig(method="factlog"),
+                              sleep=dataclasses.replace(DEFAULT.sleep, howto_practice=4,
+                                                        rehearse=0, drift_items=0))
+    tools, day = _office_tools(), _mail_day()
+    ps = toolpractice.probes(_probe_history(), "SYSTEM", tools)
+    ex = toolpractice.examples(day, "SYSTEM", tools) + toolpractice.finished(day, "SYSTEM", tools)
+    text = f"clinic = Medica\nbank = Leumi\n{ELI_RULE}\n{FLAT_RULE}"
+    for trainer, slept in ((_RuleTrainer(), True), (_Repeats(), False)):
+        sl = Sleeper(trainer, cfg, str(tmp_path / str(slept)), memory=[])
+        row = sl.nap(text, tool_examples=ex, behavior_probes=ps)
+        assert not row.get("error"), row
+        rep = json.load(open(tmp_path / str(slept) / "nap0" / "report.json"))
+        fin = rep["finishing"]
+        # 4 jobs of the day (1 held out) and the practice cases (3 to learn, 2 held out)
+        assert (fin["train"], fin["held"], fin["bedtime"]) == (6, 3, 1.0)
+        assert rep["slept"] is slept and fin["candidates"]
+        assert all(c["kept"] is slept for c in fin["candidates"])
+        assert not any(e.get("kind") in ("done", "chat") for e in sl.replay)
+        assert rep["consolidation"]["finished_jobs"] == 6
+
+
 def test_nights_practise_rules_and_drop_a_changed_one(tmp_path):
     import dataclasses
     from sleepcycle.agent import Sleeper
