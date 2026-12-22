@@ -492,3 +492,25 @@ said "I don't have that", against 49 fact lessons, and made-up answers went up.
 there. (2) Every email a night teaches is rewritten to follow the wishes about emails, or dropped; the
 held-out check reads the email too; twice as many "I don't have that" lessons, with at least as many
 known answers beside them. One dream round instead of two, for time.
+
+*Tried on the GPU* (night 1's own lessons, retrained; the same 22 questions):
+
+| | sign | action | "I don't know" | short | all | general (570) |
+|---|---|---|---|---|---|---|
+| before any sleep | 2/6 | 3/6 | 2/6 | 1/4 | 8/22 | 446 |
+| night 1 as it was | 2/6 | 4/6 | 0/6 | 3/4 | 9/22 | 444 |
+| part 1 alone | 3/6 | 2/6 | 5/6 | 1/4 | 11/22 | 436 |
+| both parts | 5/6 | 6/6 | 5/6 | 2/4 | 18/22 | 432 |
+
+One run of each, so small differences mean little; 8 or 9 to 18 is not small. In "part 1 alone" five
+calls had the tool marker doubled and could not be read; three of them were right (14 of 22 by hand).
+`hermes_format` now reads such a call, for both agents.
+
+*The cost.* General knowledge went down with the habits: on 400 other questions (the validation half the
+night's own check uses) 328 before sleep, 309 after both parts. *How strongly to keep a night* does not
+undo it: 312 at 0.8 of the strength and 312 at 0.65. Full strength was kept. The bar set before the run
+(435 of 570) stays, and may be missed.
+
+*Restart, 23 December 01:29 Israel time*, from the dreamer's day 1. The regular agent's day 1 was kept (the
+fixes are in the night) and its exam is taken again. The first try at day 1 is the paragraph above, not
+used in the result. The night's check on held-out calls and rules now allows one lost case in all.
