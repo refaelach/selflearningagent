@@ -392,5 +392,21 @@ What the retrained agent kept, next to v9's (small counts):
 | Same first action as before sleep | - | 0.882 | 0.941 |
 | General knowledge (of 570) | 446 | 432 | 430 |
 
-General knowledge still falls by more than the 2-point limit (-2.8). Weaker and shorter versions of
-the training are being compared for that. The day-1 exam in full Hermes (part 3) is not run yet.
+General knowledge still falls by more than the 2-point limit (-2.8), so weaker and shorter versions
+of the same training were compared. "Strength" scales the finished adapter; "earlier stop" ends the
+training at a loss of 0.05 instead of 0.01 (20 steps and 9 minutes instead of 42 and 17).
+
+| Version | General knowledge (570) | Fresh fact questions (14) | Held-out rule cases (6) | Held-out calls (3) | Ends a finished job (15) |
+|---|---|---|---|---|---|
+| Before sleep | 446 | 0 | 0.33 | 0 | 15 |
+| Full training | 430 | 8 | 1.0 | 0.33 | 15 |
+| Full training, 70% strength | 443 | 7 | 1.0 | 0.33 | 15 |
+| Full training, 50% strength | 441 | 6 | 0.83 | 0.33 | 15 |
+| **Earlier stop** | 443 | 9 | 1.0 | 0.67 | 15 |
+| Earlier stop, 70% strength | 446 | 8 | 1.0 | 0.67 | 15 |
+
+Chosen: the earlier stop at full strength. It is the fastest, stays within the limit and learned no
+less. The fact, rule and call counts are too small to separate the versions. The 14 fact questions
+were written in the Claude Code session for this comparison and are not in any exam. Even the best
+version gets only 9 of 14, and some misses are made up (a clinic name, a serial number given to the
+wrong worker). The day-1 exam in full Hermes (part 3) is not finished yet.

@@ -632,10 +632,11 @@ def test_hermes_guidance_is_on_and_the_agent_has_its_real_name(monkeypatch):
     assert c["model"]["default"] == "local-agent" and "agent" not in c
 
 
-def test_the_24b_agent_uses_its_training_at_part_strength(tmp_path):
+def test_the_24b_agent_stops_training_early_and_an_adapter_can_be_scaled(tmp_path):
     from sleepcycle.backends import scale_adapter
     from sleepcycle.config import AGENTS, DEFAULT
-    assert AGENTS["mistral-small-3.1-24b"].train.strength == 0.7 and DEFAULT.train.strength == 1.0
+    assert AGENTS["mistral-small-3.1-24b"].train.stop_loss == 0.05
+    assert AGENTS["mistral-small-3.1-24b"].train.strength == DEFAULT.train.strength == 1.0
     (tmp_path / "adapter_config.json").write_text(json.dumps({"lora_alpha": 128, "r": 64}))
     scale_adapter(str(tmp_path), 0.7)
     c = json.load(open(tmp_path / "adapter_config.json"))
