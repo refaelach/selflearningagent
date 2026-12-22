@@ -262,16 +262,31 @@ def _hermes(args: list, home: str, port: int, arm: str, extra_env: dict = None) 
                    env=env, check=True, cwd=work)
 
 
+def keep_home(home: str, copy: str) -> None:
+    """copy = the home as it is now; if copy is there already, a killed run left it: the home goes
+    back to it, so nothing of the half-done day or exam stays in the agent's memory."""
+    if os.path.isdir(copy):
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.copytree(copy, home, symlinks=True)
+        return
+    shutil.rmtree(copy + ".part", ignore_errors=True)
+    shutil.copytree(home, copy + ".part", symlinks=True)
+    os.rename(copy + ".part", copy)
+
+
 def run_exam(out: str, arm: str, day: int, home: str, office_path: str, port: int,
              ed: str) -> None:
     """Every exam task on a copy of the office and the whole home as the day ended."""
     adir = os.path.dirname(home)
     os.makedirs(ed, exist_ok=True)
     snap = os.path.join(out, f"snap_{arm}_day{day:02d}")
-    shutil.rmtree(snap, ignore_errors=True)
-    shutil.copytree(home, snap, symlinks=True)
     snap_off = os.path.join(out, f"snap_{arm}_day{day:02d}.office.json")
-    shutil.copyfile(office_path, snap_off)
+    if os.path.isdir(snap) and os.path.exists(snap_off):      # killed in the middle of this exam
+        shutil.copyfile(snap_off, office_path)
+    else:
+        shutil.rmtree(snap, ignore_errors=True)
+        shutil.copyfile(office_path, snap_off)
+    keep_home(home, snap)
     rows = []
     try:
         for t in days.exam(day):
@@ -493,6 +508,8 @@ def main(argv=None):
                     shutil.copyfile(start, offices[arm])
                 else:
                     shutil.copyfile(offices[arm], start)
+                before = os.path.join(out, f"before_{arm}_day{day:02d}")
+                keep_home(homes[arm], before)
                 office.Office(offices[arm]).start_day(day, days.EVENTS[day])
                 brain.use(sleepers[arm])
                 brain.frozen = arm != "dreamer"    # only the dreamer's plugin may nap
@@ -532,6 +549,7 @@ def main(argv=None):
                                         "rules": sl.rules}
                 state["lived"][arm] = day
                 save_state(out, state)
+                shutil.rmtree(before, ignore_errors=True)
             if day in days.EXAM_DAYS:
                 for arm in ARMS:
                     brain.use(sleepers[arm])
@@ -604,4 +622,8 @@ def summary(state: dict) -> str:
 
 
 if __name__ == "__main__":
+    import supervise
+    if (os.path.exists(supervise.MARK) and not os.environ.get("PILOT_SUPERVISED")
+            and "--live-day" not in sys.argv and "--exam-day" not in sys.argv):
+        sys.exit(supervise.run(sys.argv))
     main()

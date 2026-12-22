@@ -447,3 +447,7 @@ startup check found 0 of 3 practice emails that follow a wish about how emails a
 check above had already shown it for this wish (old prompts 0 of 4, new prompts 1 of 4) and it was
 missed; so it is a weak spot of both versions, not only of the new one. The prompt now asks for emails the wish applies to; this is checked on the
 GPU before the second start.
+
+From the second start on, the box stays up when the pilot fails or ends (`supervise.py`): a fix put in
+the run's S3 folder is applied and tested there, and the pilot goes on from the last finished step. A
+half-done day or exam is undone first, so it leaves nothing in either agent's memory.

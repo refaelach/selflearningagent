@@ -1,10 +1,11 @@
-import pytest
 import copy
 import dataclasses
 import importlib.util
 import json
 import os
 import sys
+
+import pytest
 
 from sleepcycle import toolpractice
 from sleepcycle.config import DEFAULT
@@ -410,16 +411,38 @@ def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
             open(os.path.join(home, "MEMORY.md"), "w").write("exam scribble")
             json.dump({"reply": "Nimal Perera 1051"},
                       open(args[args.index("--out-path") + 1], "w"))
-    monkeypatch.setattr(run, "_hermes", fake_hermes)
+    kill = [("dreamer", "--live-day"), ("hermes", "--exam-day")]
+
+    def killed_once(args, home, port, arm, extra_env=None):
+        """The box's supervisor kills the run in the dreamer's day 2, then in an exam."""
+        if kill and (arm, args[0]) == kill[0] and (args[0] == "--exam-day" or args[1] == "2"):
+            kill.pop(0)
+            open(os.path.join(home, "MEMORY.md"), "w").write("half-done")
+            raise KeyboardInterrupt
+        assert not os.path.exists(os.path.join(home, "MEMORY.md"))     # each start is clean
+        fake_hermes(args, home, port, arm, extra_env)
+    monkeypatch.setattr(run, "_hermes", killed_once)
     monkeypatch.setattr(run, "tool_smoke", lambda gen, out, **k: {
         "ok": True, "rows": [{"calls": ["email_inbox"]}]})
     monkeypatch.setattr(run, "rule_smoke", lambda gen, out, **k: {"ok": True})
     out = tmp_path / "pilot"
+    with pytest.raises(KeyboardInterrupt):
+        run.main(["--out", str(out), "--days", "3"])
+    with monkeypatch.context() as m:                  # SIGKILL: the exam cannot tidy up after itself
+        real = run.shutil.rmtree
+        m.setattr(run.shutil, "rmtree", lambda p, **k: None if kill == [] and "snap_" in str(p)
+                  else real(p, **k))
+        m.setattr(run.os, "remove", lambda p: None if "snap_" in str(p) else os.unlink(p))
+        with pytest.raises(KeyboardInterrupt):
+            run.main(["--out", str(out), "--days", "3"])
+    assert (out / "snap_hermes_day03").is_dir()
+    open(out / "hermes" / "hermes_home" / "MEMORY.md", "w").write("half-done exam")
     run.main(["--out", str(out), "--days", "3"])
+    assert not list(out.glob("before_*")) and not list(out.glob("snap_*"))
     st = json.load(open(out / "state.json"))
     assert st["smoke"] == [["email_inbox"]]
     assert st["done"] == 3 and len(st["nights"]) == 3
-    assert [d for d, _, _ in naps] == [1, 2, 3]
+    assert [d for d, _, _ in naps] == [1, 2, 3]            # the killed day was done over
     assert "Medical group" in naps[0][1] and naps[0][2] >= 1   # world text + tool practice
     assert set(st["compare"]) == {"3-all", "3-memory", "3-tasks"}
     for arm in ("hermes", "dreamer"):
@@ -1457,3 +1480,34 @@ def test_a_dropped_answer_leaves_the_quiz_answer_in_the_last_try(tmp_path, monke
     assert "nrem" not in names                         # the quiz-only try is off
     quiz = dict(seen)["comprehension0"]
     assert quiz and set(quiz) <= set(dict(seen)["consolidated"])
+
+
+def test_the_box_waits_for_a_fix_and_starts_the_pilot_again():
+    import supervise as sv
+    assert sv.new_fixes(["fix2.b64", "x.txt", "fix1.b64"], {"fix1.b64"}) == ["fix2.b64"]
+    assert sv.new_fixes(["fix1.b64", "STOP"], {"fix1.b64"}) == ["STOP"]
+
+    class P:
+        def __init__(self, codes):
+            self.codes, self.returncode = codes, None
+
+        def poll(self):
+            self.returncode = self.codes.pop(0) if self.codes else self.returncode
+            return self.returncode
+
+    def go(procs, fixes, ok=(), idle=3):
+        log, t, ok = [], [0], list(ok)
+        code = sv.loop(lambda: log.append("start") or P(procs.pop(0)),
+                       lambda: fixes.pop(0) if fixes else [],
+                       lambda names: log.append(names) or (ok.pop(0) if ok else True),
+                       lambda p: log.append("stop"), idle, 1, lambda: t[0],
+                       lambda s: t.__setitem__(0, t[0] + s))
+        return code, log
+    assert go([[None, 0]], []) == (0, ["start"])                       # it just ends
+    assert go([[1], [None, 0]], [[], [], ["f"]]) == (0, ["start", ["f"], "start"])   # fails, fixed
+    assert go([[None] * 9, [0]], [[], ["f"]]) == (0, ["start", "stop", ["f"], "start"])  # stopped
+    assert go([[3]], []) == (3, ["start"])                             # no fix comes
+    assert go([[None] * 9], [[], ["STOP"]]) == (1, ["start", "stop"])  # told to stop
+    assert go([[0], [0]], [[], [], [], ["f"]]) == (0, ["start", ["f"], "start"])  # done, then a fix
+    assert go([[None] * 9, [0]], [["f"], [], ["g"]], ok=[False]) == (
+        0, ["start", "stop", ["f"], ["g"], "start"])                   # a bad fix, then a good one
