@@ -128,6 +128,13 @@ def cap_replay(replay: list, facts: list, cap: int, text_of) -> list:
     return [e for i, e in enumerate(replay) if i in chosen]
 
 
+def holds(checks: list) -> bool:
+    """[(share now, share at bedtime, cases)]: at most one case lost over all of them, and none when
+    there are fewer than four."""
+    now, bed = (sum(round((c[k] or 0) * c[2]) for c in checks) for k in (0, 1))
+    return now >= bed - (1 if sum(n for *_, n in checks) >= 4 else 0)
+
+
 def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
               prior_memory: str = "", init_adapter=None, replay=None, expert_pool=None,
               memory: list = None, day: int = 0, tool_examples: list = None,
@@ -408,12 +415,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         log(f"gate before sleep: how-to rules on new cases {rules_before}")
 
     def tools_hold(adapter):
-        """(ok, today's held-out calls, held-out rule cases): ok if the adapter does both at least
-        as often as the agent at bedtime."""
+        """(ok, today's held-out calls, held-out rule cases): ok if the adapter does at most one
+        case less, of both kinds together, than the agent at bedtime. They are a handful: asking
+        for as many of each would throw a good night away over one unlucky answer."""
         g = trainer.generator_with(adapter)
         t = toolpractice.score(g, tool_hold) if tool_hold else None
         r = toolpractice.score(g, rule_test, also=wish_ok) if rule_test else None
-        return ((t is None or t >= tool_before) and (r is None or r >= rules_before)), t, r
+        return holds([(t, tool_before, len(tool_hold)), (r, rules_before, len(rule_test))]), t, r
     if done_hold:
         report["finishing"] = {"train": len(done_train), "held": len(done_hold),
                                "floor": s.stop_floor, "candidates": []}

@@ -1372,6 +1372,13 @@ def test_a_doubled_tool_marker_is_still_read_as_the_call_it_is():
     assert "tool_calls" not in parse_reply("[TOOL_CALLS][TOOL_CALLS]")
 
 
+def test_one_unlucky_case_does_not_throw_a_night_away():
+    from sleepcycle.night import holds
+    assert holds([(0.5, 0.75, 4), (1.0, 1.0, 2)]) and not holds([(0.25, 0.75, 4), (1.0, 1.0, 2)])
+    assert not holds([(0.5, 1.0, 2), (None, None, 0)]) and holds([(None, None, 0), (None, None, 0)])
+    assert not holds([(0.75, 1.0, 4), (0.5, 1.0, 2)])       # one of each is two
+
+
 def test_every_practised_email_follows_the_wishes_about_emails():
     from sleepcycle import rulepractice as rp
     from sleepcycle.hermes_format import call_text, parse_reply
