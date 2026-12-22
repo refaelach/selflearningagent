@@ -1174,7 +1174,8 @@ def test_new_cases_are_made_up_from_the_customers_own_description():
     class Gen:
         def generate_many(self, system, prompts, **kw):
             seen.extend(prompts)
-            return ["tell Maya the chair is fixed" if "Write only the" in p else "YES" for p in prompts]
+            return [("tell Maya the chair is fixed" if "email someone" in p else "the chair broke")
+                    if "Write only the messages" in p else "YES" for p in prompts]
 
         def complete(self, messages, **kw):          # another office, another mail tool
             return ('<tool_call>{"name": "send_message", "arguments": {"address": "maya@d.co.il", '

@@ -416,13 +416,13 @@ adapter was put in place of v9's):
 
 | | Correct | Business | How we work | Doing it | Preferences | Not known |
 |---|---|---|---|---|---|---|
-| Regular agent (v9's exam) | 8 | | | | | |
+| Regular agent (v9's exam) | 8 | 4/4 | 2/2 | 1/2 | 0/2 | 1/2 |
 | Full training | 8 | 4/4 | 2/2 | 2/2 | 0/2 | 0/2 |
 | Earlier stop | 9 | 4/4 | 2/2 | 2/2 | 1/2 | 0/2 |
 
 Both did every job once and ended it (v9's agent sent one email 27 times and never finished). 9
-against 8 of 12 is no evidence that sleep helps. **Weak spot: both invent an answer to what they were
-never told** (an address in Holon, a phone number for Eli). The try-out training left out the night's
+against 8 of 12 is no evidence that sleep helps. **Weak spot: both versions of the dreamer invent an answer to what they were
+never told** (an address in Holon, a phone number for Eli); the regular agent invented the first, not the second. The try-out training left out the night's
 "I don't have that" practice, which the pilot's nights include, so this may look better in the run.
 
 Before the run, the night's practice cases were also cut loose from this one office: the prompts that
