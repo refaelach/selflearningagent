@@ -1186,6 +1186,8 @@ def test_new_cases_are_made_up_from_the_customers_own_description():
     made = [p for p in seen if "Write only the messages" in p]
     assert len(made) == 2 and all("Dr. Levin's dental clinic" in p for p in made)
     assert not any("Today is" in p or "worker" in p or "serial" in p for p in made)
+    # v10's first start: without this the emails left the wish's subject and none could be kept
+    assert ["every email is of that kind" in p for p in made] == [False, True]
     assert [r["fate"] for r in rows] == ["not what the rule says", "learned"]
 
 

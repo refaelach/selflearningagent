@@ -89,9 +89,9 @@ MAIL_CASES_PROMPT = """{about}Your user wants things written this way:
 {fact}
 
 Write {n} short messages in which your user asks you to email someone, one per line, without
-numbering. The wish must make a difference in each email: if it is about dates, the email has to
-give a date; if it is about some kind of person or thing, the email has to name one; and so on.
-Each goes to one of these people:
+numbering. The wish must apply to every one of these emails and make a difference in it: if it is
+about dates, the email has to give a date; if it is about one kind of email (orders, reminders,
+letters to one kind of person), every email is of that kind. Each goes to one of these people:
 {people}
 Name the person and say what the email has to tell them: a small new matter from this company's
 daily work that you make up, with made-up names and, where the company numbers people or things, a
