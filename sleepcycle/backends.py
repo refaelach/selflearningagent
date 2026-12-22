@@ -178,6 +178,46 @@ def _swap_adapter(model, had_adapter: bool, adapter_path):
     return model
 
 
+def _fingerprint(model, tok):
+    """The base model's next-word scores on a fixed line: must be the same after a training."""
+    import torch
+    ids = tok("The office opens at eight and the meeting is on", return_tensors="pt")["input_ids"]
+    with torch.no_grad():
+        return model(input_ids=ids.to(next(model.parameters()).device)).logits[0, -1].float().cpu()
+
+
+def _take_live(cfg):
+    """(base model, tokenizer, its fingerprint) for a training, lent out of _LIVE. Loads it only
+    when it is not resident."""
+    model, tok = _load(cfg.model_id, None, quant4=True)
+    mark = _fingerprint(model, tok)
+    _LIVE.update(key=None, model=None, tok=None)
+    return model, tok, mark
+
+
+def _give_back(cfg, peft_model, tok, mark, use_cache) -> bool:
+    """Undo a training's changes to the lent base model (LoRA layers off WITHOUT merging, hooks and
+    checkpointing off) and make it resident again. If it no longer answers exactly as before, it is
+    not kept: the next use loads it afresh."""
+    import torch
+    base = peft_model.unload()
+    try:
+        del base.peft_config
+    except AttributeError:
+        pass
+    base.gradient_checkpointing_disable()
+    base.disable_input_require_grads()
+    base.config.use_cache = use_cache
+    base.eval()
+    now = _fingerprint(base, tok)
+    if not torch.allclose(now, mark, atol=1e-3, rtol=1e-3):
+        log(f"LoRA: base model changed by the training (max {(now - mark).abs().max():.4f}): reloading")
+        return False
+    _LIVE.update(key=(cfg.model_id, None, True), model=base, tok=tok)
+    log("LoRA: base model unchanged, kept loaded")
+    return True
+
+
 def split_thinking(text: str) -> str:
     """A reasoning model's answer: whatever follows its last </think>. Thinking that never
     closed (out of room) is no answer at all, so the caller falls back to 'no change'."""
@@ -578,7 +618,9 @@ class HFTrainer:
         if not examples:
             log("LoRA: 0 examples, nothing to train")
             return None
-        _free_live()
+        lend = bool(self.cfg.load_4bit and getattr(self.cfg, "train_on_live", True))
+        if not lend:
+            _free_live()
         import torch
         log("LoRA: importing training libraries")
         from datasets import Dataset
@@ -586,16 +628,21 @@ class HFTrainer:
         from transformers import (AutoModelForCausalLM, Trainer, TrainerCallback,
                                   TrainingArguments)
         t = self.cfg.train
-        tok = _tokenizer(self.cfg.model_id)
-        log("LoRA: loading base model" + (" (4-bit, QLoRA)" if self.cfg.load_4bit else ""))
-        kw_m = {"torch_dtype": torch.bfloat16, "device_map": "auto"}
-        if self.cfg.load_4bit:
-            from transformers import BitsAndBytesConfig
-            kw_m["quantization_config"] = BitsAndBytesConfig(
-                load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
-                bnb_4bit_compute_dtype=torch.bfloat16)
-        cls = AutoModelForCausalLM if not self.cfg.load_4bit else _model_class(self.cfg.model_id)
-        model = _pretrained(cls, self.cfg.model_id, **kw_m)
+        mark, use_cache = None, True
+        if lend:                             # the same 4-bit model the agent answers with
+            model, tok, mark = _take_live(self.cfg)
+            use_cache = getattr(model.config, "use_cache", True)
+        else:
+            tok = _tokenizer(self.cfg.model_id)
+            log("LoRA: loading base model" + (" (4-bit, QLoRA)" if self.cfg.load_4bit else ""))
+            kw_m = {"torch_dtype": torch.bfloat16, "device_map": "auto"}
+            if self.cfg.load_4bit:
+                from transformers import BitsAndBytesConfig
+                kw_m["quantization_config"] = BitsAndBytesConfig(
+                    load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
+                    bnb_4bit_compute_dtype=torch.bfloat16)
+            cls = AutoModelForCausalLM if not self.cfg.load_4bit else _model_class(self.cfg.model_id)
+            model = _pretrained(cls, self.cfg.model_id, **kw_m)
         log("LoRA: wrapping with a fresh adapter")
         targets = getattr(t, "lora_target_regex", "") or list(t.lora_targets)
         model = get_peft_model(model, LoraConfig(
@@ -654,6 +701,12 @@ class HFTrainer:
         os.makedirs(out_dir, exist_ok=True)
         model.save_pretrained(out_dir)
         log(f"LoRA: done ({time.time() - t0:.0f}s) -> {out_dir}")
+        if lend:
+            try:
+                _give_back(self.cfg, model, tok, mark, use_cache)
+            except Exception as e:           # never lose a finished training to the clean-up
+                log(f"LoRA: could not reuse the base model ({type(e).__name__}: {e}): reloading")
+                _LIVE.update(key=None, model=None, tok=None)
         del model
         import gc
         gc.collect()

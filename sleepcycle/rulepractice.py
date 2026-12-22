@@ -62,6 +62,12 @@ TELL_PROMPT = """This is how things are done at your user's company:
 Your user tells you this in passing, as something to know for later. Write that one short message.
 It asks for nothing. Write only the message."""
 
+TOLD_SYSTEM = """
+
+Your user is only telling you something to know for later; there is nothing to do now. Reply in one
+short sentence that repeats the point, so they see you understood it. Do not say what you did or
+will do, and do not say that you lack tools or cannot remember."""
+
 ASK_PROMPT = """This is how things are done at your user's company:
 {fact}
 
@@ -319,7 +325,8 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, mic
 
 def told(gen, rules: list, probe: dict, claims, micro: int = 6) -> list:
     """The rule told in passing -> the base model's own plain reply to it (no notes). Kept when the
-    base model just replies; claims(replies) marks replies that claim an action."""
+    base model just replies; claims(replies) marks replies that claim an action. The base model is
+    told that nothing is asked: without that it answered "I don't have the necessary tools"."""
     if not rules:
         return []
     outs = generate_batched(gen, TEACHER_SYSTEM, [TELL_PROMPT.format(fact=f) for _, f in rules],
@@ -330,7 +337,7 @@ def told(gen, rules: list, probe: dict, claims, micro: int = 6) -> list:
         if len(req) < 8:
             continue
         messages = with_message(probe, req)
-        text = gen.complete(messages, max_new_tokens=120)[0]
+        text = gen.complete(with_message(probe, req, TOLD_SYSTEM), max_new_tokens=120)[0]
         msg = parse_reply(text)
         if not msg.get("tool_calls") and (msg.get("content") or "").strip():
             rows.append(example(messages, msg["content"].strip(), req, kind="chat"))

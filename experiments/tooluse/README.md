@@ -244,3 +244,39 @@ verdict on one type.
 Known limits: one run, one made-up company. "Not known" and most preferences are graded by text
 rules (`knowledge.py`), tested on right and wrong examples; replies are also read by hand after the
 run. An agent that never answers would score 8/8 on "not known", so read that type next to the others.
+
+### v7 result: stopped after day 1 (the night's own check was wrong)
+
+| Day 1 | Regular agent | Dreamer |
+|---|---|---|
+| Office tasks (before any sleep) | 6 of 7 | 7 of 7 |
+| Evening exam | 8 of 12 | see the run folder: its night kept nothing, so it is the same agent |
+
+Night 1 kept nothing. All tries failed the check "does it still do its job" (floor 0.8). The gate
+samples show the check, not the agent, was wrong for the last try:
+
+- The reference was the base model alone with one message and a short prompt. There it opened the
+  inbox for "boker tov" and sent an email when it was only told where apartment problems go.
+- The last try did neither, and marked the right worker as the agent had done that day: 12 of 17.
+  Counting what the agent itself did that day as right too, it is 16 of 17. The facts-only try,
+  which says "the reminder is set" without setting it, stays out at 11 of 17.
+- The same check also rejected tries in v2d and v4.
+
+Also found: 22 of the last try's 40 answers were dropped as "claims an action", though many only
+said what the rule is (recall fell from 8 of 8 in the round before to 2 of 8); and some taught
+replies said "I don't have the necessary tools".
+
+## v8: v7 with the night fixed (decided before the run)
+
+Same days, same exam, same three proof criteria as v7. Changes, all in the night, none use the exam:
+
+1. Job check: an action is right if the base model does it or the agent itself did it that day.
+2. The "claims an action" filter no longer catches advice; a fact whose answer is dropped anyway is
+   taught with its checked quiz answer.
+3. Being told something is practised with a short reply that repeats the point.
+4. Practice cases: the tools are said to work; preferences must be about how things are written.
+5. Shorter nights: the loaded agent is reused for training (a check compares its scores before and
+   after, and reloads if they differ), and the quiz-only try is skipped.
+
+The check was changed after seeing it reject a try. That is why the proof is the exam, which the
+night never sees, and not how many nights are kept.

@@ -63,8 +63,13 @@ Answer SAME or DIFFERENT only."""
 CLAIM_PROMPT = """<reply>
 {reply}
 </reply>
-Does <reply> say that the writer did, is doing or will do something in a system (send an email, set a
-reminder, update a sheet, add to payroll, mark a row)? Answer YES or NO only."""
+Does the writer of <reply> say that they themselves did, are doing or will do something in a system
+(send an email, set a reminder, update a sheet)? Telling the reader what to do, who to write to or
+what the rule is, is NO.
+
+"I've added it to the calendar." is YES. "I'll let her know." is YES. "You should call the landlord."
+is NO. "Invoices go to the accountant, with the date on them." is NO.
+Answer YES or NO only."""
 
 
 def _verdicts(judge, prompts: list, word: str, micro: int) -> list:

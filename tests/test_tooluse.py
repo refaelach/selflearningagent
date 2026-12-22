@@ -1,5 +1,6 @@
 import pytest
 import copy
+import dataclasses
 import importlib.util
 import json
 import os
@@ -1169,3 +1170,62 @@ def test_rule_smoke_uses_rules_that_are_not_in_the_pilot(tmp_path, fuller):
     from fakes import FakeGenerator
     assert not run.rule_smoke(FakeGenerator(), str(tmp_path))["ok"]
     assert (tmp_path / "rule_smoke.json").exists()
+
+
+# Pilot v7, night 1, real answers: (request, base model alone, the agent that day, the tool-practice
+# try, the facts-only try). The first adapter was rejected at 12 of 17.
+_R = ("reply", "")
+_NIGHT1 = [
+    ("boker tov", "email_inbox", _R, _R, _R),
+    ("go over the group", "medical_group_read", "medical_group_read", "medical_group_read", _R),
+    ("no sick days", "workers_find", "workers_update", "workers_update", "medical_group_read"),
+    ("reminder", "reminder_add", "reminder_add", "reminder_add", _R),
+    ("form to sign", "email_inbox", "workers_find", _R, _R),
+    ("field managers", "email_inbox", "email_send", "email_send", _R),
+    ("inbox now", "email_inbox", "email_inbox", "email_inbox", _R),
+    ("flat problems", "email_send", _R, _R, _R)]
+
+
+def test_job_check_also_accepts_what_the_agent_itself_did_that_day():
+    as_action = lambda x: x if isinstance(x, tuple) else ("call", x)
+    rows = [[as_action(x) for x in r[1:]] for r in _NIGHT1]
+    same = 17 - len(rows)                              # the other nine: plain replies in all three
+    worked = same + sum(toolpractice.agrees(w, base, did) for base, did, w, _ in rows)
+    talked = same + sum(toolpractice.agrees(t, base, did) for base, did, _, t in rows)
+    old = same + sum(toolpractice.agrees(w, base) for base, _, w, _ in rows)
+    assert (old, worked, talked) == (12, 16, 11)
+    assert worked / 17 >= DEFAULT.sleep.behavior_floor > talked / 17   # saying, not doing: still out
+    assert not toolpractice.agrees(("unknown", "x"), ("unknown", "x"), ("unknown", "x"))
+
+
+def test_probes_know_what_the_agent_did_that_day():
+    call = lambda n, i: {"id": i, "type": "function", "function": {"name": n, "arguments": "{}"}}
+    hist = [{"role": "user", "content": "check the inbox"},
+            {"role": "assistant", "content": "", "tool_calls": [call("memory", "a"), call("email_inbox", "b")]},
+            {"role": "tool", "tool_call_id": "b", "content": "{}"},
+            {"role": "assistant", "content": "done"},
+            {"role": "user", "content": "the clinic is Medica"},
+            {"role": "assistant", "content": "", "tool_calls": [call("memory", "c")]},
+            {"role": "assistant", "content": "ok"}]
+    ps = toolpractice.probes(hist, "SYSTEM", _office_tools())
+    assert [p["did"] for p in ps] == [("call", "email_inbox"), ("reply", "")]
+
+
+def test_a_dropped_answer_leaves_the_quiz_answer_in_the_last_try(tmp_path, monkeypatch):
+    from sleepcycle import night
+    d = tmp_path / "day"
+    d.mkdir()
+    (d / "s1.md").write_text("codename = Bluefin\nlaunch = March 3\nstaging = kestrel-02\n")
+    seen = []
+
+    class Tr(FakeTrainer):
+        def train_lora(self, examples, out_dir):
+            seen.append((os.path.basename(str(out_dir)), [e["prompt"] for e in examples]))
+            return super().train_lora(examples, out_dir)
+    monkeypatch.setattr(night, "distill_examples", lambda *a, **k: [])
+    cfg = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep, nrem_candidate=False))
+    night.run_night(str(d), str(tmp_path / "out"), Tr(), cfg)
+    names = [n for n, _ in seen]
+    assert "nrem" not in names                         # the quiz-only try is off
+    quiz = dict(seen)["comprehension0"]
+    assert quiz and set(quiz) <= set(dict(seen)["consolidated"])

@@ -122,7 +122,7 @@ class FakeGenerator:
             return "NO" if "INVENTED" in p else "YES"
         if "Does the reply say that it does not know" in p:
             return "YES" if "don't" in p.split("Reply: ")[1].split("\n")[0] else "NO"
-        if "Does <reply> say that the writer did" in p:
+        if "Does the writer of <reply> say" in p:
             return "YES" if "I've set" in p else "NO"
         if "Answer YES or NO" in p:
             return "NO" if "INVENTED" in p.split("<text>")[1] else "YES"

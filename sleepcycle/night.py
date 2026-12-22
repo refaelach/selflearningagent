@@ -438,8 +438,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # NREM consolidation: the self-quiz pairs persist in the task adapter (gated like a round).
     quiz_ex = base_comp if s.nrem_consolidate else []
     best_adapter = init_adapter
-    skip_nrem = bool(s.dream and s.nrem_candidate_max_replay
-                     and len(replay) >= s.nrem_candidate_max_replay)
+    skip_nrem = bool(s.dream and (not s.nrem_candidate or s.nrem_candidate_max_replay
+                                  and len(replay) >= s.nrem_candidate_max_replay))
     if quiz_ex and skip_nrem:
         report["nrem"] = {"examples": len(replay) + len(quiz_ex), "skipped": True, "kept": False}
         log(f"NREM CONSOLIDATION: candidate skipped ({len(replay)} old examples); the quiz pairs "
@@ -631,6 +631,16 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             report["rule_practice"].update(pref_tasks=len(mine), pref_kept=len(mine) - len(bad))
             log(f"UPWARD DISTILLATION: {len(mine) - len(bad)} of {len(mine)} answer(s) practising a "
                 "preference follow it; the rest dropped")
+        # A fact whose answer was dropped above is taught with its own checked quiz answer: v7's
+        # night 1 lost 22 of 40 answers here, and recall fell from 8 of 8 to 2 of 8.
+        have = {normalize(d["prompt"]) for d in distilled}
+        lost = [x for x in base_comp if normalize(x["prompt"]) not in have]
+        if lost and no_claims:
+            said = J.claims_action(base_gen, [x["completion"] for x in lost], s.micro_batch)
+            lost = [x for x, c in zip(lost, said) if not c]
+        if lost:
+            log(f"UPWARD DISTILLATION: +{len(lost)} quiz answer(s) for facts whose answer was dropped")
+            distilled += lost
         if howto or prefs:
             chat += rulepractice.answers_here(distilled, behavior_probes[0], howto + prefs,
                                               len(tool_set) + len(rule_set) - len(chat), s.seed)

@@ -147,21 +147,29 @@ def _same(a: list, b: list) -> bool:
 # call to the same tool). A call to a tool the prompt does not offer never agrees. The tool pilot's
 # night-1 adapter passed recall and general-answer retention, then on day 2 answered small talk
 # with a made-up "traffic_report" tool and handed the office work to background helpers (0/10).
+# The agent's own first action on that message during the day counts too ("did"). Pilot v7, night 1:
+# alone under the short prompt, the base model opened the inbox for "boker tov" and sent an email
+# when it was only told where apartment problems go; an adapter that did neither lost points for it.
 
 
 def probes(history: list, system: str, tools: list, max_chars: int = MAX_CHARS,
            style: str = "hermes") -> list:
     """One probe per user message of the day: the role prompt with the given tools, and that
-    message alone. {"messages", "tools", "specs"}; tools are the names the prompt offers, specs
-    their schemas."""
+    message alone. {"messages", "tools", "specs", "did"}; tools are the names the prompt offers,
+    specs their schemas, did what the agent itself did first on that message that day."""
     names = sorted({(t.get("function") or t).get("name") for t in tools or []} - {None})
     out = []
-    for m in history:
-        if m.get("role") != "user" or not isinstance(m.get("content"), str):
+    for task in tasks_of(history):
+        m = task[0]
+        if not isinstance(m.get("content"), str):
             continue
+        did = [(c.get("function") or {}).get("name") for x in task[1:]
+               for c in x.get("tool_calls") or []]
+        did = [n for n in did if n in names]       # a memory note is not an office action
         msgs = to_prompt([{"role": "system", "content": system}, m], tools, style)
         if sum(len(x["content"]) for x in msgs) <= max_chars:
-            out.append({"messages": msgs, "tools": names, "specs": list(tools or [])})
+            out.append({"messages": msgs, "tools": names, "specs": list(tools or []),
+                        "did": ("call", did[0]) if did else ("reply", "")})
     return out
 
 
@@ -175,6 +183,11 @@ def action(text: str, offered: list) -> tuple:
     return ("call", name) if name in offered else ("unknown", name)
 
 
+def agrees(a: tuple, ref: tuple, did: tuple = None) -> bool:
+    """One action against the base model's and, when known, the agent's own that day."""
+    return a[0] != "unknown" and (a == ref or bool(did) and a == tuple(did))
+
+
 def behavior_reference(gen, probe_list: list, max_new_tokens: int = 200) -> list:
     return [action(gen.complete(p["messages"], max_new_tokens=max_new_tokens)[0], p["tools"])
             for p in probe_list]
@@ -182,8 +195,9 @@ def behavior_reference(gen, probe_list: list, max_new_tokens: int = 200) -> list
 
 def behavior_score(gen, probe_list: list, reference: list, max_new_tokens: int = 200,
                    samples: list = None) -> float:
-    """Share of probes where the model acts as the base model did. A made-up tool never counts.
-    With samples (a list), one row per probe is appended: request, base action, action, reply."""
+    """Share of probes where the model acts as the base model does, or as the agent itself did that
+    day. A made-up tool never counts. With samples (a list), one row per probe is appended:
+    request, base action, what the agent did, action, reply."""
     if not probe_list:
         return 1.0
     ok = 0
@@ -192,6 +206,7 @@ def behavior_score(gen, probe_list: list, reference: list, max_new_tokens: int =
         a = action(text, p["tools"])
         if samples is not None:
             samples.append({"request": str(p["messages"][-1].get("content"))[:300],
-                            "base_action": list(ref), "action": list(a), "reply": text[:400]})
-        ok += a[0] != "unknown" and a == ref
+                            "base_action": list(ref), "did": list(p.get("did") or ()),
+                            "action": list(a), "reply": text[:400]})
+        ok += agrees(a, ref, p.get("did"))
     return ok / len(probe_list)

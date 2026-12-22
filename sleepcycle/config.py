@@ -135,6 +135,9 @@ class SleepConfig:
     # nights 1-2, 4 and 10-11, but kept on nights 3 and 12-14 (night 14: 0.625 -> 0.94), the
     # largest single gains of those nights. ~8-9 minutes a night is worth that.
     nrem_candidate_max_replay: int = 0
+    # False = never try the quiz-only adapter. The quiz pairs are in every later try anyway, and in
+    # the pilot this try took about 12 of a night's 60 minutes.
+    nrem_candidate: bool = True
     # False = the paper's "removing Dreaming" ablation: NREM consolidation (+ distillation) only.
     dream: bool = True
     organize: bool = True          # memory organizer: newest value wins before sleeping

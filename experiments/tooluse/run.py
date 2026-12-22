@@ -391,7 +391,7 @@ def main(argv=None):
     org = dataclasses.replace(ORGANIZERS[a.organizer], method="factlog")
     cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
         base.sleep, rounds=a.nap_rounds, dreams_per_round=a.dreams, keep_per_round=a.keep,
-        holdout_reworded=True, howto_practice=4, unknown_practice=6))
+        holdout_reworded=True, howto_practice=4, unknown_practice=6, nrem_candidate=False))
     if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
         os.environ["AGENT_MODEL_NAME"] = a.agent
     timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)
