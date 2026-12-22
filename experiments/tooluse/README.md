@@ -428,3 +428,17 @@ never told** (an address in Holon, a phone number for Eli); the regular agent in
 Before the run, the night's practice cases were also cut loose from this one office: the prompts that
 make up new cases spoke of workers and serial numbers; now they take the kind of business from the
 agent's own role text.
+
+Checked on the GPU before the start, old prompts against new, with this office's description and with
+a dental clinic written for the check (6 rules, its own 5 tools; neither set is in an exam):
+
+| Practice cases usable | Old prompts | New prompts |
+|---|---|---|
+| Dental clinic | 16 of 24, 5 of 6 rules | 24 of 24, 6 of 6 rules |
+| This office (5 smoke rules) | 14 of 20, 4 of 5 rules | 15 of 20, 5 of 5 rules |
+
+The old prompts put "workers" with serial numbers into the clinic; the new ones wrote about patients,
+chairs and file numbers. One pass each, so the size of the gap is rough. This shows that lessons can be
+made for another business, not that an agent there gets better.
+
+The five-day run was started right after this check (22 December, 21:26 Israel time).
