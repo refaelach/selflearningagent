@@ -628,6 +628,8 @@ if __name__ == "__main__":
     if (os.path.exists(supervise.MARK) and not os.environ.get("PILOT_SUPERVISED")
             and "--live-day" not in sys.argv and "--exam-day" not in sys.argv):
         sys.exit(supervise.run(sys.argv))
-    if os.environ.get("PILOT_SUPERVISED"):       # a fix can ask for GPU jobs before going on
+    # A fix can ask for GPU jobs before going on; the agents' own processes run this file too.
+    if (os.environ.get("PILOT_SUPERVISED") and "--live-day" not in sys.argv
+            and "--exam-day" not in sys.argv):
         supervise.jobs_first()
     main()
