@@ -141,7 +141,7 @@ Answer RIGHT or WRONG only."""
 AGAIN = """{req}
 
 (Your tools work: {names}. Everything you need is in this message, so nothing has to be looked up
-first. What holds here: {fact}
+first. What holds here: {fact}{people}
 Do that step now.)"""
 
 # Preferences: how the user wants things written. Kept in the user's own words, like the rules.
@@ -351,6 +351,13 @@ def _tool_lines(calls: list, specs: list) -> str:
                      for n in names)
 
 
+def _named(rule: str, people: dict) -> str:
+    """The addresses of the people a rule names ("payslips go to Galit"), as a line to add."""
+    hit = [f"{name} is {mail}" for mail, name in people.items()
+           if re.search(rf"\b{re.escape(name.split()[0])}\b", rule) and mail not in rule.lower()]
+    return f"\n{'; '.join(hit)}" if hit else ""
+
+
 def _judge(gen, items: list, probe: dict, micro: int) -> list:
     """items: [(rule, is_wish, request, message)] -> [bool]. A way of working: is this the step it
     asks for? A wish: does this email show it?"""
@@ -400,7 +407,8 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, mic
         tried = []
         for k in left:
             i, req = cases[k]
-            asked = req if attempt == 1 else AGAIN.format(req=req, names=names, fact=rules[i][1])
+            asked = req if attempt == 1 else AGAIN.format(
+                req=req, names=names, fact=rules[i][1], people=_named(rules[i][1], people or {}))
             text = gen.complete(with_message(probe, asked, extra), max_new_tokens=300)[0]
             msg = parse_reply(text)
             why = valid_calls(msg.get("tool_calls") or [], probe.get("specs") or [],

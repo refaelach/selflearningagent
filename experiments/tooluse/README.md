@@ -306,13 +306,29 @@ were called wrong, and in 19 the agent said it had no tools. The dreamer was ahe
 
 Same days, same exam, same three proof criteria as v7 and v8. Changes, all in the night:
 
-1. A rule is retired only by a line that says something changes, and the question asked about it has
-   examples.
-2. What counts as a rule or a preference: clearer questions, with made-up examples.
-3. The check on a practice case sees what each tool does. "I have no tools" is asked once more.
-4. Preferences about emails are practised as emails to known people; word limits are counted.
+1. A rule is retired only by a line that says something changes, and only when two of three ways of
+   asking agree.
+2. What counts as a rule or a preference: one question with four kinds of line, reason first.
+3. The check on a practice case sees what each tool does. A failed case gets a second try with the
+   rule pointed at; the student still learns message -> action only.
+4. Preferences about emails are practised as emails to known people, and count only if the preference
+   shows in the email; word limits are counted.
 5. Rehearsal: 10 general questions that ask for a bare answer ("in one word only"). No multiple
    choice. This was added after seeing v8's general-knowledge miss.
 
 The questions in 1-3 are first tried on the agent with lines from days 1-2 and made-up ones
 (`tryout.py`), before the pilot starts. Lines from days 3-5 and the exam are not used for that.
+
+What the try-out showed (labels by hand, written in the Claude Code session):
+
+| | first version | final version |
+|---|---|---|
+| Unchanged rules wrongly called changed | 8 of 8 made-up | 1 of 6 new ones; 0 of day 1's rules on day 2 |
+| Real changes found | 8 of 8 | 6 of 6 new ones |
+| Lines of days 1-2 called a rule or a preference by mistake | 12 times on 39 lines (two questions each) | once on 34 lines with a clear label |
+| Practice cases that passed the checks | 39 of 88 | 46 of 68 |
+
+The first version of point 1 was a single question with examples: the agent answered "changed" to
+everything. The final wording was picked on the made-up cases, then checked on 12 new ones. Passing
+cases are not all good ones: about 5 of the 46 only look the worker up. The work-accident rule still
+gets no practice, because the site manager has to be looked up first.

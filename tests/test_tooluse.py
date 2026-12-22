@@ -1151,6 +1151,13 @@ def test_word_limits_are_counted_and_mail_wishes_are_practised_as_mails():
     assert "Eli (eli@x.co.il)" in next(p for p in seen if "email someone" in p)
 
 
+def test_a_second_try_gives_the_address_of_the_person_a_rule_names():
+    from sleepcycle import rulepractice as rp
+    people = {"galit@cpa.co.il": "Galit Mor", "eli@x.co.il": "Eli"}
+    assert rp._named("payslips go to Galit, not to us", people) == "\nGalit Mor is galit@cpa.co.il"
+    assert rp._named(ELI_RULE, people) == "" == rp._named("believe it", people)
+
+
 def test_tryout_runs_jobs_in_order_and_go_comes_last():
     from experiments.tooluse import tryout
     assert tryout.next_job(["GO", "02.py", "01.py", "x.json"], set()) == "01.py"
