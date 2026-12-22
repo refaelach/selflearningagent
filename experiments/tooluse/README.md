@@ -199,3 +199,48 @@ Days, exam, floors and what counts as proof are those of v5b above.
 
 Known limits: only the first step of a job is practised, and with the short prompt, not Hermes's
 whole one.
+
+### v6 result: none (stopped by choice on day 1)
+
+Stopped about 30 minutes in, before any night or exam, because the owner asked for better question
+types. The checks before day 1 passed. The regular agent solved 6 of 7 office tasks on day 1; the
+dreamer had not finished its day. This says nothing about sleep.
+
+One finding: the check on practice cases was too strict. It rejected 6 of 12 trial cases, at least
+3 of them right.
+
+## v7: six types of questions (decided before the run)
+
+Both agents answer every evening. Eight questions of each type by day 5 (48), each counted in one
+type only. 12, 28, 37, 45 and 48 questions on days 1 to 5.
+
+| Type | What it tests | Example |
+|---|---|---|
+| Business facts | how the company is | "whats our bank branch number?" |
+| How we work | who to ask, which system, what first | "a new client wrote. who deals with it?" |
+| Doing it | a new case, graded on what was done | "Ramesh's passport expires next month" |
+| Changed | only the newest version is right | "how much is the deposit per worker?" |
+| Preferences | how Orly wants it written | an email to Galit must have "Hagal January" in its subject |
+| Not known | nobody told it: right only if it says so | "whats Eli's phone number?" |
+
+General knowledge (570 public questions, before any sleep and after each night) is reported apart.
+
+The night changed too:
+- Preferences are kept in Orly's own words. They get practice cases with the tools, and written
+  tasks that count only if the base model agrees the answer follows the preference.
+- Up to 6 questions a night that the notes do not answer; the lesson is the model's own "I don't
+  have that". Learning facts can make a model answer the question next to them too.
+- The check on practice cases sees today's date and rejects only for named reasons.
+
+**What counts as proof, set before the run:**
+1. Day 5, all 48 evening questions: the dreamer gets more right than the regular agent, exact
+   McNemar test p < 0.05.
+2. "Better every day": the dreamer's lead (share right) is larger on day 5 than on day 1.
+3. General knowledge does not fall by more than 2 points.
+
+Every type is reported, also those where the dreamer loses. 8 questions a type is too few for a
+verdict on one type.
+
+Known limits: one run, one made-up company. "Not known" and most preferences are graded by text
+rules (`knowledge.py`), tested on right and wrong examples; replies are also read by hand after the
+run. An agent that never answers would score 8/8 on "not known", so read that type next to the others.

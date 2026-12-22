@@ -210,6 +210,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # HOW-TO RULES, in the user's own words: the old ones that still stand, and today's.
     first_id = episodes[-1].id
     old_howto, new_howto, contacts = [], [], {}
+    old_prefs, new_prefs = [], []          # how the user wants things written, in their words
     if s.howto_practice and behavior_probes:
         known = rules_known or {}
         contacts = {**known.get("contacts", {}), **rulepractice.contacts("\n".join(said_today))}
@@ -218,11 +219,19 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         new_howto = [l for _, l in rulepractice.howto_rules(
             base_gen, [(first_id, l) for l in dict.fromkeys(said_today)], s.micro_batch)
             if l not in old_howto]
+        if s.preference_rules:
+            old_prefs, gone_p = rulepractice.standing(base_gen, known.get("prefs", []), said_today,
+                                                      s.micro_batch)
+            new_prefs = [l for _, l in rulepractice.style_rules(base_gen, [
+                (first_id, l) for l in dict.fromkeys(said_today)], s.micro_batch)
+                if l not in old_prefs]
+            gone = gone + gone_p
         with open(os.path.join(out_dir, "rules.json"), "w", encoding="utf-8") as f:
-            json.dump({"rules": old_howto + new_howto, "contacts": contacts, "changed": gone}, f,
-                      indent=1, ensure_ascii=False)
+            json.dump({"rules": old_howto + new_howto, "prefs": old_prefs + new_prefs,
+                       "contacts": contacts, "changed": gone}, f, indent=1, ensure_ascii=False)
         log(f"HOW-TO RULES: {len(new_howto)} new today, {len(old_howto)} from earlier days still "
-            f"stand, {len(gone)} changed")
+            f"stand; PREFERENCES: {len(new_prefs)} new, {len(old_prefs)} still stand; "
+            f"{len(gone)} changed")
 
     lt_report = None
     picked, missed_old = None, []
@@ -236,8 +245,9 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         miss = {store.index(f) for i, f in enumerate(old) if i in miss}
         picked, faded = longterm.pick(store, day, s.fade_days, s.memory_cap, miss)
         episodes = [e for e in episodes if e.id != longterm.MEMORY_ID]
-        if picked or old_howto:
-            episodes = [longterm.episode(picked, context=True, rules=old_howto)] + episodes
+        standing_now = list(dict.fromkeys(old_howto + old_prefs))
+        if picked or standing_now:
+            episodes = [longterm.episode(picked, context=True, rules=standing_now)] + episodes
         missed_old = [(longterm.MEMORY_ID, f"{f.topic}: {f.value}")
                       for f in picked if store.index(f) in miss]
         before = len(replay or [])
@@ -245,7 +255,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         text_of = lambda e: f"{e.get('prompt', '')} {e.get('completion', '')}"  # noqa: E731
         replay = [e for e in (replay or [])
                   if (any(from_line(f.value, text_of(e)) for f in picked)
-                      or rulepractice.about_rule(e, [("", r) for r in old_howto]))
+                      or rulepractice.about_rule(e, [("", r) for r in standing_now]))
                   and not any(from_line(v, text_of(e)) for v in stale)]   # changed today
         matched = len(replay)
         if s.replay_cap and matched > s.replay_cap:
@@ -264,19 +274,31 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # RULE PRACTICE: how-to rules used on new cases with the real tools, by the base model with
     # the notes open. The student learns the action without the notes.
     howto, rule_train, rule_hold, chat = [], [], [], []
-    if new_howto or old_howto:
+    prefs = ([(first_id, l) for l in new_prefs]
+             + [(longterm.MEMORY_ID, l) for l in old_prefs])[:s.preference_rules]
+    if new_howto or old_howto or prefs:
         howto = ([(first_id, l) for l in new_howto]                  # today's rules first
                  + [(longterm.MEMORY_ID, l) for l in old_howto])[:s.howto_rules]
-        known_now = "\n".join([f"{n} <{a}>" for a, n in contacts.items()] + old_howto + said_today)
+        known_now = "\n".join([f"{n} <{a}>" for a, n in contacts.items()] + list(
+            dict.fromkeys(old_howto + old_prefs)) + said_today)
+        acted_on = {l for _, l in howto}         # a line can be both: practised once with the tools
         rule_train, rule_hold, rule_log = rulepractice.build(
-            base_gen, howto, behavior_probes[0], known_now, cfg.tool_format,
+            base_gen, howto + [p for p in prefs if p[1] not in acted_on], behavior_probes[0],
+            known_now, cfg.tool_format,
             s.howto_practice, s.micro_batch)
         _write_jsonl(os.path.join(out_dir, "rule_practice.jsonl"), rule_log)
         chat = rulepractice.told(base_gen, howto, behavior_probes[0],
                                  lambda rs: J.claims_action(base_gen, rs, s.micro_batch),
                                  s.micro_batch)
-        old_rules = rulepractice.keep_old(old_rules, old_howto + new_howto, s.howto_replay_cap)
-        log(f"RULE PRACTICE: {len(howto)} how-to rule(s), {len(rule_log)} new "
+        if s.unknown_practice:
+            near = [f"{x['topic']}: {x['value']}" for x in reversed(sheet)]
+            unknown = rulepractice.not_told(base_gen, near, behavior_probes[0], "\n".join(
+                f"{e.id}:\n{e.text}" for e in episodes), s.unknown_practice, s.micro_batch)
+            chat += unknown
+            log(f"NOT TOLD: {len(unknown)} question(s) whose right answer is \"I don't have that\"")
+        old_rules = rulepractice.keep_old(old_rules, old_howto + new_howto + old_prefs + new_prefs,
+                                          s.howto_replay_cap)
+        log(f"RULE PRACTICE: {len(howto)} how-to rule(s), {len(prefs)} preference(s), {len(rule_log)} new "
             f"cases -> {len(rule_train)} to learn, {len(rule_hold)} held out; {len(old_rules)} from "
             f"earlier nights; {len(chat)} plain replies")
     else:
@@ -336,9 +358,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         log(f"gate before sleep: tool calls {tool_before:.3f}")
 
     rules_before = None
-    if howto:
+    if howto or prefs:
         rules_before = toolpractice.score(self_gen, rule_hold) if rule_hold else None
-        report["rule_practice"] = {"rules": [f for _, f in howto], "train": len(rule_train),
+        report["rule_practice"] = {"rules": [f for _, f in howto],
+                                   "prefs": [f for _, f in prefs], "train": len(rule_train),
                                    "held": len(rule_hold), "old": len(old_rules),
                                    "before": rules_before}
         log(f"gate before sleep: how-to rules on new cases {rules_before}")
@@ -545,7 +568,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 cands.append((x["episode"], f"{x['topic']}: {x['value']}"))
             cands = [c for c in cands if c[0] in notes]
             # A how-to rule is practised as an action, not as text.
-            acted = [c for c in cands if rulepractice.about_rule({"prompt": c[1]}, howto)]
+            acted = [c for c in cands if rulepractice.about_rule({"prompt": c[1]}, howto + prefs)]
             rule_facts = rules(base_gen, [c for c in cands if c not in acted],
                                s.micro_batch)[:s.rule_practice_facts]
             rule_req = [(e, q) for e, q in practice_requests(
@@ -557,6 +580,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                               "recall": len(recall_req), "rules": [f for _, f in rule_facts],
                               "rule_tasks": len(rule_req)}
         items += practice + recall_req + rule_req
+        pref_req = {}                      # request -> the preference it practises
+        for f in prefs:
+            if f[0] in notes:
+                pref_req.update({normalize(q): (f[1], e, q) for e, q in practice_requests(
+                    base_gen, [f], PREFERENCE_PROMPT, max(2, s.rule_practice), s.micro_batch)
+                    if normalize(q) not in held})
+        items += [(e, q) for _, e, q in pref_req.values()]
         # Both kinds of facts get about as many questions: what the business is, how it works.
         if howto:
             topical = [{"prompt": p.question, "completion": p.answer} for p in train_p]
@@ -579,6 +609,9 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             if s.organize and out:   # the teacher can still write an old value: check it
                 ok = rem.supported(base_gen, [(d["episode"], f"{d['prompt']} {d['completion']}")
                                               for d in out], episodes, s.micro_batch)
+                # A message written on request holds the request's details, which no note states:
+                # those answers are checked below, against the request too.
+                ok = [k or normalize(d["prompt"]) in pref_req for d, k in zip(out, ok)]
                 log(f"UPWARD DISTILLATION: {len(out) - sum(ok)} answer(s) dropped as "
                     "unsupported or out of date")
                 out = [d for d, k in zip(out, ok) if k]
@@ -588,8 +621,18 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 out = [d for d, c in zip(out, said) if not c]
             return out
         distilled = teach(items)
-        if howto:
-            chat += rulepractice.answers_here(distilled, behavior_probes[0], howto,
+        if pref_req:
+            mine = [d for d in distilled if normalize(d["prompt"]) in pref_req]
+            ok = rulepractice.follows(base_gen, [(pref_req[normalize(d["prompt"])][0], d["prompt"],
+                                                  d["completion"]) for d in mine], s.micro_batch)
+            bad = {normalize(d["prompt"]) for d, k in zip(mine, ok) if not k
+                   or not rulepractice.nothing_new(d["completion"], d["prompt"] + notes[d["episode"]])}
+            distilled = [d for d in distilled if normalize(d["prompt"]) not in bad]
+            report["rule_practice"].update(pref_tasks=len(mine), pref_kept=len(mine) - len(bad))
+            log(f"UPWARD DISTILLATION: {len(mine) - len(bad)} of {len(mine)} answer(s) practising a "
+                "preference follow it; the rest dropped")
+        if howto or prefs:
+            chat += rulepractice.answers_here(distilled, behavior_probes[0], howto + prefs,
                                               len(tool_set) + len(rule_set) - len(chat), s.seed)
         cons_examples = replay + distilled + tool_set + rule_set + chat
         cons = train(cons_examples, "consolidated")

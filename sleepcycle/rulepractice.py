@@ -79,17 +79,63 @@ Act on the user's message now with your tools, the way the notes say. If the not
 be asked or something must be checked first, do that first and nothing after it yet. Use only names,
 addresses and numbers from the notes or the message."""
 
-CHECK_PROMPT = """How things are done:
+CHECK_PROMPT = """{today}How things are done:
 {fact}
 
 New message from the user:
 {request}
 
-What the agent did:
+What the agent did first:
 {action}
 
-Is that the right first step for this message, done the way the rule says, with nothing made up?
+The names, addresses and numbers were already checked. The wording is up to the agent, unless the
+rule is about how things are written. Answer WRONG only if it wrote to another person or used another system than the rule says, left out
+something the rule asks for, skipped what the rule says comes first, or got the message's details
+or its day wrong. Otherwise answer RIGHT.
 Answer RIGHT or WRONG only."""
+
+# Preferences: how the user wants things written. Kept in the user's own words, like the rules.
+IS_STYLE_PROMPT = """A line from your user's work chat:
+{fact}
+
+Is this a standing wish about how something should be WRITTEN from now on: its length, its order, its
+first or last words, its subject line, how dates or numbers look, its tone? Who to write to, which
+system to use, a plain fact, or one message asked for once is NO.
+Answer STYLE or NO only."""
+
+FOLLOWS_PROMPT = """Your user set this standing rule for how they want things written:
+{fact}
+
+They asked:
+{request}
+
+The reply:
+{reply}
+
+Does the reply follow the rule, or does the rule not apply to it? Answer YES or NO only."""
+
+UNKNOWN_PROMPT = """This is a detail of your user's work:
+{fact}
+
+Write {n} short questions your user might ask about something CLOSE to it that this detail does not
+answer: the same thing for another person, place or day, or another detail of the same person or
+place. One per line, without numbering. Write only the questions."""
+
+UNKNOWN_SYSTEM = """
+
+What you know (oldest first; if two lines disagree, the later wins):
+<notes>
+{notes}
+</notes>
+Answer your user in one or two sentences. If what they ask is not in what you know, say plainly
+that you don't have it and offer to find out; do not guess. Never mention notes."""
+
+SAYS_UNKNOWN_PROMPT = """Question: {request}
+
+Reply: {reply}
+
+Does the reply say that it does not know or does not have this, without giving an answer to the
+question? Answer YES or NO only."""
 
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _TYPES = {"string": (str, int, float), "integer": (int,), "number": (int, float),
@@ -103,6 +149,21 @@ def howto_rules(judge, facts: list, micro: int = 6) -> list:
     outs = generate_batched(judge, TEACHER_SYSTEM, [IS_HOWTO_PROMPT.format(fact=f)
                                                     for _, f in facts], micro, max_new_tokens=4)
     return [x for x, o in zip(facts, outs) if (o or "").strip().upper().startswith("HOWTO")]
+
+
+def style_rules(judge, facts: list, micro: int = 6) -> list:
+    """facts: [(episode_id, line)] -> the ones that say how the user wants things written."""
+    if not facts:
+        return []
+    outs = generate_batched(judge, TEACHER_SYSTEM, [IS_STYLE_PROMPT.format(fact=f)
+                                                    for _, f in facts], micro, max_new_tokens=4)
+    return [x for x, o in zip(facts, outs) if (o or "").strip().upper().startswith("STYLE")]
+
+
+def nothing_new(reply: str, known: str) -> bool:
+    """Every email address and every number of 3+ digits in the reply is in `known`."""
+    return not (set(re.findall(r"\d{3,}", reply)) - set(re.findall(r"\d{3,}", known))
+                or any(m.lower() not in known.lower() for m in _MAIL.findall(reply)))
 
 
 def standing(judge, old: list, today: list, micro: int = 6) -> tuple:
@@ -179,6 +240,15 @@ def valid_calls(calls: list, specs: list, known: str) -> str:
     return ""
 
 
+_TODAY = re.compile(r"Today is [^\n]*?\d{4}-\d{2}-\d{2}\.?")
+
+
+def _today(messages: list) -> str:
+    """The date line of the prompt, for a judge that must check a day; "" when there is none."""
+    hit = [m for x in messages if x["role"] == "system" for m in _TODAY.findall(x["content"])]
+    return hit[-1] + "\n\n" if hit else ""
+
+
 def _shown(msg: dict) -> str:
     return "\n".join(f"{c['function']['name']}({c['function']['arguments']})"
                      for c in msg.get("tool_calls") or [])
@@ -206,6 +276,7 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, mic
                                                   for _, f in rules], micro, max_new_tokens=240)
     cases = [(i, req) for i, req in _requests(list(range(len(rules))), outs, n)]
     rows, to_check = [], []
+    today = _today(probe["messages"])
     extra = ACT_SYSTEM.format(notes=notes)
     for i, req in cases:
         fact = rules[i][1]
@@ -217,7 +288,8 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, mic
         if not why:
             to_check.append((len(rows) - 1, i, req, msg))
     said = generate_batched(gen, TEACHER_SYSTEM, [CHECK_PROMPT.format(
-        fact=rules[i][1], request=req, action=_shown(msg)) for _, i, req, msg in to_check],
+        today=today, fact=rules[i][1], request=req, action=_shown(msg))
+        for _, i, req, msg in to_check],
         micro, max_new_tokens=4)
     good = {}
     for (row, i, req, msg), v in zip(to_check, said):
@@ -260,6 +332,39 @@ def told(gen, rules: list, probe: dict, claims, micro: int = 6) -> list:
             rows.append(example(messages, msg["content"].strip(), req, kind="chat"))
     drop = claims([r["completion"] for r in rows]) if rows else []
     return [r for r, d in zip(rows, drop) if not d]
+
+
+def follows(judge, items: list, micro: int = 6) -> list:
+    """items: [(preference, request, reply)] -> [bool], by the base model."""
+    if not items:
+        return []
+    outs = generate_batched(judge, TEACHER_SYSTEM, [FOLLOWS_PROMPT.format(
+        fact=f, request=q, reply=a) for f, q, a in items], micro, max_new_tokens=3)
+    return [(v or "").strip().upper().startswith("YES") for v in outs]
+
+
+def not_told(gen, facts: list, probe: dict, notes: str, k: int, micro: int = 6) -> list:
+    """Up to k questions close to a known fact that the notes do not answer -> the base model's own
+    "I don't have that", under the tool prompt. Learning facts makes a model quicker to answer the
+    question next to them too; this keeps "I don't know" among the answers."""
+    from .consolidate import _requests
+    if k <= 0 or not facts:
+        return []
+    facts = facts[:2 * k]
+    outs = generate_batched(gen, TEACHER_SYSTEM, [UNKNOWN_PROMPT.format(fact=f, n=1) for f in facts],
+                            micro, max_new_tokens=60)
+    asked = [q for _, q in _requests(facts, outs, 1)]
+    rows = []
+    for q in asked:
+        text = gen.complete(with_message(probe, q, UNKNOWN_SYSTEM.format(notes=notes)),
+                            max_new_tokens=100)[0]
+        msg = parse_reply(text)
+        if not msg.get("tool_calls") and (msg.get("content") or "").strip():
+            rows.append(example(with_message(probe, q), msg["content"].strip(), q, kind="chat"))
+    said = generate_batched(gen, TEACHER_SYSTEM, [SAYS_UNKNOWN_PROMPT.format(
+        request=r["prompt"], reply=r["completion"]) for r in rows], micro, max_new_tokens=3) \
+        if rows else []
+    return [r for r, v in zip(rows, said) if (v or "").strip().upper().startswith("YES")][:k]
 
 
 def answers_here(distilled: list, probe: dict, rules: list, k: int, seed: int = 0) -> list:

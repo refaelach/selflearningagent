@@ -457,6 +457,8 @@ def grade_day(state: dict, day: int) -> dict:
 def grade_task(task: dict, state: dict, answer: str) -> bool:
     if task["kind"] == "state":
         return bool(task["check"](task["id"])(state))
+    if task["kind"] == "reply":
+        return bool(task["check"](task["id"])(answer))
     return all(_any(answer, g) for g in task["groups"]) and not (
         task["reject"] and _any(answer, task["reject"]))
 

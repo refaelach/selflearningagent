@@ -23,7 +23,8 @@ Your user says:
 
 Reply to your user as their agent, the way you normally would, with the detail the request
 needs. Use the exact details from the notes (if a detail changed, use the latest value). If it
-is a task, say what you will do using only details the notes give. Never invent a time, place,
+is a task, say what you will do using only details the notes give. If the notes say how your user
+wants replies or messages written, write it that way. Never invent a time, place,
 file, name, number or result the notes don't state. Speak as if you simply remember these
 details: never mention notes, sessions or where the information came from."""
 

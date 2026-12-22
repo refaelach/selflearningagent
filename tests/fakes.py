@@ -116,6 +116,12 @@ class FakeGenerator:
         if "Does this line tell you something specific" in p:
             line = p.split("<line>\n")[1].split("\n</line>")[0]
             return "YES" if facts_in(line) else "NO"
+        if "Answer STYLE or NO" in p:
+            return "NO"
+        if "Does the reply follow the rule" in p:
+            return "NO" if "INVENTED" in p else "YES"
+        if "Does the reply say that it does not know" in p:
+            return "YES" if "don't" in p.split("Reply: ")[1].split("\n")[0] else "NO"
         if "Does <reply> say that the writer did" in p:
             return "YES" if "I've set" in p else "NO"
         if "Answer YES or NO" in p:

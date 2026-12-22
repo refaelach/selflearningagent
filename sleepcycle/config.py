@@ -111,6 +111,14 @@ class SleepConfig:
     howto_practice: int = 0
     howto_rules: int = 12             # at most this many rules a night, today's first
     howto_replay_cap: int = 48        # old practice cases kept, spread over the rules that stand
+    # Preferences ("answer me in under 30 words", "sign emails so") in the user's own words: each
+    # gets rule_practice text tasks, answered with the notes open and kept only if the base model
+    # agrees the answer follows the preference, and howto_practice cases for the ones about tool
+    # calls (emails). At most this many a night, today's first. Only with howto_practice on.
+    preference_rules: int = 10
+    # "Not told" practice: up to this many questions a night, close to a known fact but not
+    # answered by the notes; the lesson is the base model's own "I don't know that". 0 = off.
+    unknown_practice: int = 0
     # Behaviour retention (toolpractice.behavior_score): on today's requests the kept adapter must
     # act as the base model does (plain reply vs which tool) at least this often. Only when the
     # night is given behaviour probes. Gates every candidate, like general-answer retention.

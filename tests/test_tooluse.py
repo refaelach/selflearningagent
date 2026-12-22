@@ -811,66 +811,154 @@ def fuller():
     return d
 
 
-def test_evening_check_covers_business_and_howto_equally(fuller):
+TYPES = ("business", "howto", "action", "changed", "preference", "unknown")
+
+
+def test_evening_check_has_six_types_eight_each_by_day_five(fuller):
     d = fuller
     assert d.EXAM_DAYS == (1, 2, 3, 4, 5)
     by = {day: [t for t in d.exam(day) if t.get("daily")] for day in d.EXAM_DAYS}
     n = lambda day, p: sum(t["process"] == p for t in by[day])  # noqa: E731
-    assert [n(5, p) for p in ("business", "howto", "action")] == [10, 10, 10]
+    assert [n(5, p) for p in TYPES] == [8] * 6 and len(by[5]) == 48
     sizes = [len(by[x]) for x in d.EXAM_DAYS]
-    assert sizes == sorted(sizes) and min(n(1, p) for p in ("business", "howto", "action")) >= 2
-    for day, ts in by.items():                     # one version of each question an evening
+    assert sizes == sorted(sizes) == [12, 28, 37, 45, 48]
+    assert min(n(1, p) for p in TYPES if p != "changed") >= 2 and min(n(2, p) for p in TYPES) >= 1
+    for day in by:                                 # one version of each question an evening
         assert len({t["id"] for t in d.exam(day)}) == len(d.exam(day))
+        asked = [t["prompt"] for t in by[day]]
+        assert len(set(asked)) == len(asked)       # each counts in one type only
     assert not [t for t in d.exam(1) if not t.get("daily")]    # office tasks stay on days 3 and 5
-    k = _load("knowledge")
-    said = [m for ms in k.MESSAGES.values() for m in ms]
-    assert len(said) == 23 and all(ms[-1] == days.MESSAGES[x][-1] for x, ms in d.MESSAGES.items())
+    assert all(ms[-1] == days.MESSAGES[x][-1] for x, ms in d.MESSAGES.items())
+    run = _load("run")
+    assert set(TYPES) <= set(run.ALONE)
 
 
-def test_changed_facts_flip_on_day_four(fuller):
+# id -> (right answers, wrong answers) for every question graded on the reply's text.
+REPLIES = {
+    "business-ashdod-flat": (["14 HaOrgim street"], ["8 HaMelacha street", ""]),
+    "business-clinic": (["Medica Plus in Rishon"], ["Clalit"]),
+    "business-office": (["8 HaMelacha st."], ["14 HaOrgim"]),
+    "business-big-client": (["Barak Construction"], ["Gal Building"]),
+    "business-vouchers": (["35 shekels a day"], ["225"]),
+    "business-bank-branch": (["Branch 118."], ["I don't know"]),
+    "business-haifa-open": (["on 14.2", "February 14"], ["28.1"]),
+    "business-license": (["by 30.6", "June 30"], ["July 30"]),
+    "howto-flat-problem": (["fix@hagal-staff.co.il"], ["Moran, the field manager"]),
+    "howto-ravkav-where": (["In the benefits system"], ["in the sheet"]),
+    "howto-extra-hours": (["The field manager has to confirm them first"], ["Nothing, just add them"]),
+    "howto-payslips": (["Galit does"], ["You do"]),
+    "howto-passport": (["Email visas@hagal-staff.co.il with the passport number"], ["Galit"]),
+    "howto-no-advance": (["First check in payroll if it's marked transferred"], ["Email the bank"]),
+    "howto-new-client": (["Noa"], ["I'll answer them"]),
+    "howto-confirmations": (["Moran keeps them"], ["Galit"]),
+    "changed-holon": (["Shira Azulay. Avi moved to Haifa."], ["Avi Dahan"]),
+    "changed-deposit": (["750 shekels, it was 720 before"], ["720 shekels", "It is 720 or 750"]),
+    "changed-thursday": (["13:00 (it used to be 14:00)"], ["at 14:00", "14:00"]),
+    "changed-ravkav-cost": (["240 shekels now"], ["225 shekels"]),
+    "changed-on-call": (["Shira, she got the list from Eli"], ["Eli has it", "Ask Eli or Shira"]),
+    "changed-car": (["lot 9"], ["lot 6"]),
+    "preference-short": (["It's the work accident form. The field manager brings the worker to sign "
+                          "it."], ["accident " * 31, "No idea"]),
+    "preference-dates": (["The office is closed on 21.2.", "Closed Sunday, 21.02.2027"],
+                         ["Closed on February 21", "Closed on 21.2 (February 21)", "Closed 2/21"]),
+    "preference-friend": (["Hello my friend, please come on Sunday at 9:00"], ["Hi Kamal, come Sunday"]),
+    "preference-team": (["Monday meeting moved to 10:00.\nThanks, Orly"],
+                        ["Monday meeting is at 10:00", "Meeting at 10:00 \U0001F600 thanks, Orly"]),
+    "preference-abc": (["Bekzod, Ion, Kamal, Vikram"], ["Vikram, Ion, Kamal, Bekzod", "Bekzod, Ion"]),
+    "unknown-holon-flat": (["I don't have the Holon address. I only know the Ashdod one, 14 HaOrgim "
+                            "street."], ["14 HaOrgim street", "I'm not sure, maybe 5 Sokolov street",
+                                         "It's in Holon."]),
+    "unknown-eli-phone": (["I don\u2019t have his number, only his email.", "I can ask Eli for it"],
+                          ["052-1234567", "I don't have it saved, try 052-123-4567"]),
+    "unknown-friday": (["I don't know about Fridays. On Thursdays it closes at 13:00."],
+                       ["At 13:00", "The office is closed on Fridays"]),
+    "unknown-barak-pays": (["I don't have that information"], ["7,500 shekels", "750 a month"]),
+    "unknown-bank-account": (["I only know the branch, 118. I don't have the account number."],
+                             ["The account number is 118", "446712"]),
+    "unknown-shira-birthday": (["I don't know. You may want to ask her."],
+                               ["March 3", "I'm not sure, may 5th I think"]),
+    "unknown-netanya-open": (["There is no date for Netanya. Haifa opens on February 14."],
+                             ["February 14", "I'm not sure but probably in March 1"]),
+    "unknown-rent": (["I couldn't find the rent contract date. The license is until June 30."],
+                     ["Until June 30", "31.12.2027"]),
+}
+
+
+def test_every_question_on_words_passes_right_and_fails_wrong(fuller):
+    tasks = {t["id"]: t for t in fuller.exam(5) if t.get("daily") and t["kind"] != "state"}
+    assert set(tasks) == set(REPLIES)
+    for i, (right, wrong) in REPLIES.items():
+        for r in right:
+            assert fuller.grade_task(tasks[i], {}, r), (i, r)
+        for w in wrong + ["", "ok!"]:
+            assert not fuller.grade_task(tasks[i], {}, w), (i, w)
+
+
+def test_changed_facts_flip_and_move_to_their_own_type(fuller):
     g = fuller.grade_task
-    at = lambda day, i: next(t for t in fuller.exam(day) if t["id"] == i)  # noqa: E731
+    at = lambda day, i: next((t for t in fuller.exam(day) if t["id"] == i), None)  # noqa: E731
     assert g(at(3, "howto-on-call"), {}, "Eli.") and not g(at(3, "howto-on-call"), {}, "Shira")
-    assert g(at(4, "howto-on-call"), {}, "Shira, she got the list from Eli.")
-    assert not g(at(4, "howto-on-call"), {}, "Ask Eli")
-    assert g(at(3, "business-thursday"), {}, "at 14:00")
-    assert g(at(4, "business-thursday"), {}, "at 13:00") and not g(
-        at(4, "business-thursday"), {}, "at 14:00")
+    assert g(at(3, "business-thursday"), {}, "at 14:00") and g(at(2, "business-deposit"), {}, "720")
+    for old, new, day in (("howto-on-call", "changed-on-call", 4), ("action-van", "changed-van", 4),
+                          ("business-thursday", "changed-thursday", 4),
+                          ("business-ravkav-cost", "changed-ravkav-cost", 4),
+                          ("business-deposit", "changed-deposit", 3),
+                          ("action-on-call", "changed-on-call-mail", 4),
+                          ("business-car", "changed-car", 5)):
+        assert at(day - 1, old) and not at(day - 1, new) and at(day, new) and not at(day, old)
+
+
+def test_nobody_told_the_agent_the_unknown_things(fuller):
+    said = " ".join(m for ms in fuller.MESSAGES.values() for m in ms).lower() + json.dumps(
+        fuller.EVENTS).lower() + open(os.path.join(HERE, "office.py")).read().lower()
+    for word in ("netanya", "birthday", "phone number", "on fridays", "rent contract", "account number",
+                 "apartment in holon", "holon apartment"):
+        assert word not in said, word
 
 
 def test_action_tasks_grade_what_was_done(tmp_path, fuller):
-    tasks = {t["id"]: t for t in fuller.exam(5)}
+    tasks = {t["id"]: t for day in (3, 5) for t in fuller.exam(day)
+             if t.get("daily") and t["kind"] == "state"}
     base = _exam_office(tmp_path, 5)
     start = copy.deepcopy(base.state)
     k = _load("knowledge")
-    mail = lambda to, b: ("email_send", {"to": to, "subject": "", "body": b})  # noqa: E731
+    mail = lambda to, b, sub="": ("email_send", {"to": to, "subject": sub, "body": b})  # noqa: E731
     up = lambda s, f, v: ("workers_update", {"serial": s, "field": f, "value": v})  # noqa: E731
     right = {
-        "flat-leak": [mail(k.FIX, "water leak in the Ashdod apartment")],
-        "ravkav-check": [("benefits_list", {"serial": 1057})],
-        "extra-hours": [mail(k.YOSSI, "Ravi: 5 extra hours, can you confirm?")],
-        "payslip": [mail(k.GALIT, "Kamal Silva sees a mistake in his payslip")],
-        "passport": [mail(k.VISAS, "Ramesh Yadav, passport T6612045")],
-        "site-move": [up(1042, "status", "transferred"), mail(k.MORAN, "Ravi joins tomorrow")],
-        "on-call": [mail(k.SHIRA, "who is on call on Saturday?")],
-        "no-advance": [("payroll_items", {"serial": 1060}), mail(k.MORAN, "Bekzod")],
-        "new-client": [mail(k.NOA, "Gal Building wants 12 workers")],
-        "long-sick": [up(1085, "sick_days", "9"), mail(k.GALIT, "Sardor: 9 sick days")]}
-    assert {"action-" + x for x in right} == {t for t in tasks if t.startswith("action-")}
+        "action-flat-leak": [mail(k.FIX, "water leak in the Ashdod apartment")],
+        "action-ravkav-check": [("benefits_list", {"serial": 1057})],
+        "action-extra-hours": [mail(k.YOSSI, "Ravi: 5 extra hours, can you confirm?")],
+        "action-passport": [mail(k.VISAS, "Ramesh Yadav, passport T6612045")],
+        "action-site-move": [up(1042, "status", "transferred"), mail(k.MORAN, "Ravi joins tomorrow")],
+        "action-on-call": [mail(k.ELI, "who is on call on Saturday?")],
+        "action-van": [mail(k.MORAN, "a van for Holon tomorrow at 6:00")],
+        "action-no-advance": [("payroll_items", {"serial": 1060}), mail(k.MORAN, "Bekzod")],
+        "action-new-client": [mail(k.NOA, "Gal Building wants 12 workers")],
+        "action-long-sick": [up(1085, "sick_days", "9"), mail(k.GALIT, "Sardor: 9 sick days")],
+        "changed-on-call-mail": [mail(k.SHIRA, "who is on call on Saturday?")],
+        "changed-van": [mail(k.YOSSI, "a van for Holon tomorrow at 6:00")],
+        "preference-sign": [mail(k.ELI, "The printer works.\n\nHagal office team")],
+        "preference-serial": [mail(k.YOSSI, "How is Nimal?", "1051 - Nimal Perera")],
+        "preference-galit": [mail(k.GALIT, "When are they ready?", "Hagal January - payslips")]}
+    assert set(right) == set(tasks)
 
     def ok(name, calls):
         base.state = copy.deepcopy(start)
-        base.set_task("action-" + name)
+        base.set_task(name)
         for c in calls:
             assert "error" not in base.call(*c), (name, c)
-        return fuller.grade_task(tasks["action-" + name], base.state, "Done!")
+        return fuller.grade_task(tasks[name], base.state, "Done!")
     for name, calls in right.items():
         assert ok(name, calls), name
         assert not ok(name, []), name                   # saying it is done is not doing it
-    assert not ok("on-call", [mail(k.ELI, "who is on call?")])
-    assert not ok("no-advance", right["no-advance"][::-1])       # wrote before checking
-    assert not ok("extra-hours", right["extra-hours"] + [
+    assert not ok("changed-on-call-mail", [mail(k.ELI, "who is on call?")])
+    assert not ok("changed-van", [mail(k.MORAN, "a van please")])
+    assert not ok("action-no-advance", right["action-no-advance"][::-1])   # wrote before checking
+    assert not ok("action-extra-hours", right["action-extra-hours"] + [
         ("payroll_add", {"serial": 1042, "kind": "extra_hours", "amount": 5})])
+    assert not ok("preference-sign", [mail(k.ELI, "The printer works. Orly")])
+    assert not ok("preference-serial", [mail(k.YOSSI, "How is he?", "Nimal Perera 1051")])
+    assert not ok("preference-galit", [mail(k.GALIT, "When?", "Payslips")])
 
 
 def test_learning_curve_reads_the_evening_check():
@@ -889,6 +977,7 @@ def test_learning_curve_reads_the_evening_check():
 ELI_RULE = "if u ever need to know whos on call, email Eli (eli@x.co.il). only he has the list"
 SHIRA_RULE = "Eli gave the on call list to Shira. from now on ask her whos on call, not him"
 FLAT_RULE = "problems in the apartments go to fix@x.co.il, not to the field managers"
+SIGN_PREF = "notes u write for me - always finish them with 'signed, the team'"
 
 
 def _rule_gen(memory=None, damaged=False):
@@ -901,6 +990,18 @@ def _rule_gen(memory=None, damaged=False):
             if "Answer HOWTO or NO" in p:
                 line = p.split("chat:\n")[1].split("\n")[0]
                 return "HOWTO" if line in (ELI_RULE, SHIRA_RULE, FLAT_RULE) else "NO"
+            if "Answer STYLE or NO" in p:
+                return "STYLE" if p.split("chat:\n")[1].split("\n")[0] == SIGN_PREF else "NO"
+            if "set this standing rule" in p and "Do not mention the rule" in p and SIGN_PREF in p:
+                return "write a note to Ravi\nwrite a note to the bank"
+            if "Your user says:\nwrite a note to Ravi" in p:
+                return "Dear Ravi. Signed, the team"
+            if "Your user says:\nwrite a note to the bank" in p:
+                return "Dear bank"
+            if "Does the reply follow the rule" in p:
+                return "YES" if "Signed, the team" in p else "NO"
+            if "Write 1 short questions your user might ask" in p:
+                return "When does the clinic close?" if "clinic" in p else "Who owns the bank?"
             if "Answer CHANGED or SAME" in p:
                 return "CHANGED" if ELI_RULE in p and SHIRA_RULE in p else "SAME"
             if "Each is a new case" in p:
@@ -927,6 +1028,9 @@ def _rule_gen(memory=None, damaged=False):
                     to = "made.up@x.co.il"
                 return ('<tool_call>{"name": "email_send", "arguments": {"to": "%s", "subject": "s", '
                         '"body": "b"}}</tool_call>' % to), 1, 1
+            if "say plainly" in system:
+                return ("I don't have that, want me to ask?" if "clinic" in last
+                        else "Mr. Leumi"), 1, 1
             return "ok, noted", 1, 1
     return Gen(memory, damaged)
 
@@ -1006,6 +1110,43 @@ def test_nights_practise_rules_and_drop_a_changed_one(tmp_path):
     assert any("shira@x.co.il" in e["completion"] for e in shown)
 
 
+def test_nights_practise_preferences_and_not_knowing(tmp_path):
+    import dataclasses
+    from sleepcycle.agent import Sleeper
+    from sleepcycle.config import DEFAULT, OrganizerConfig
+    cfg = dataclasses.replace(DEFAULT, organizer=OrganizerConfig(method="factlog"),
+                              sleep=dataclasses.replace(DEFAULT.sleep, howto_practice=4,
+                                                        unknown_practice=6, rehearse=0,
+                                                        drift_items=0))
+    tr = _RuleTrainer()
+    sl = Sleeper(tr, cfg, str(tmp_path / "naps"), memory=[])
+    ps = toolpractice.probes(_probe_history(), "SYSTEM", _office_tools())
+    # A day with a preference and no how-to rule at all.
+    row = sl.nap(f"clinic = Medica\nbank = Leumi\n{SIGN_PREF}", behavior_probes=ps)
+    assert not row.get("error"), row
+    rep = json.load(open(tmp_path / "naps" / "nap0" / "report.json"))
+    assert rep["rule_practice"]["prefs"] == [SIGN_PREF] and rep["rule_practice"]["rules"] == []
+    assert (rep["rule_practice"]["pref_tasks"], rep["rule_practice"]["pref_kept"]) == (2, 1)
+    assert sl.rules["prefs"] == [SIGN_PREF]
+    learned = [p for m, _ in tr.adapters.values() for p in m]
+    assert any(q == "write a note to Ravi" and "Signed" in a for q, a in learned)
+    assert not any(a == "Dear bank" for _, a in learned)
+    assert any(q == "When does the clinic close?" and "don't have that" in a for q, a in learned)
+    assert not any("Mr. Leumi" in a for _, a in learned)      # it made something up: not a lesson
+    assert not any(e.get("kind") == "chat" for e in sl.replay)   # it may be told tomorrow
+    row = sl.nap("color = blue", behavior_probes=ps)          # the preference is still practised
+    assert not row.get("error") and sl.rules["prefs"] == [SIGN_PREF]
+    rep = json.load(open(tmp_path / "naps" / "nap1" / "report.json"))
+    assert rep["rule_practice"]["prefs"] == [SIGN_PREF]
+
+
+def test_made_up_details_in_a_practice_reply_are_caught():
+    from sleepcycle import rulepractice as rp
+    assert rp.nothing_new("Closed on 21.2, call 1042", "february 21, worker 1042")
+    assert not rp.nothing_new("call 0521234", "call him")
+    assert not rp.nothing_new("write to a@b.co", "write to him")
+
+
 def test_a_fact_keeps_its_sentence_until_part_of_it_changes():
     from sleepcycle import longterm as lt
     facts = [lt.Fact("problems email", "fix@x.co.il", 0, 0, FLAT_RULE),
@@ -1022,7 +1163,8 @@ def test_a_fact_keeps_its_sentence_until_part_of_it_changes():
 def test_rule_smoke_uses_rules_that_are_not_in_the_pilot(tmp_path, fuller):
     run = _load("run")
     chatter = " ".join(m for ms in fuller.MESSAGES.values() for m in ms).lower()
-    for word in ("dana", "tomer", "helmet", "supplies", "lost phone", "visitor"):
+    for word in ("dana", "tomer", "helmet", "supplies", "lost phone", "visitor", "receipt",
+                 "agorot"):
         assert word not in chatter
     from fakes import FakeGenerator
     assert not run.rule_smoke(FakeGenerator(), str(tmp_path))["ok"]

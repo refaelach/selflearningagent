@@ -176,6 +176,8 @@ SMOKE_RULES = ["office supplies: paper, toner and coffee are ordered by email fr
                "helmets and work shoes: email Tomer (tomer@hagal-staff.co.il) with the worker's "
                "serial number",
                "visitors to a site: set a reminder for the office manager for the day of the visit"]
+SMOKE_PREFS = ["emails to suppliers - always ask for a receipt in the last line",
+               "when u send me prices, round them, no agorot"]
 SMOKE_FACTS = ["office floor: third floor", "company founded: 2009", "coffee machine: it is new",
                "Dana's birthday: march 3"]
 
@@ -193,15 +195,21 @@ def rule_smoke(gen, out: str, style: str = "hermes", n: int = 3) -> dict:
     train, held, rows = rp.build(gen, facts[:len(SMOKE_RULES)], probe,
                                  "\n".join("- " + f for _, f in facts), style, n)
     ruled = {e["rule"] for e in train + held}
+    liked = [f for _, f in rp.style_rules(gen, [("smoke", f) for f in SMOKE_PREFS + SMOKE_RULES
+                                                + SMOKE_FACTS])]
+    unknown = rp.not_told(gen, SMOKE_FACTS, probe, "\n".join(SMOKE_FACTS), 4)
     res = {"found": found, "cases": len(rows), "learned": len(train), "held": len(held),
-           "rules_with_practice": len(ruled), "rows": rows,
+           "rules_with_practice": len(ruled), "rows": rows, "preferences": liked,
+           "not_told": [[e["prompt"], e["completion"]] for e in unknown],
            "ok": sum(f in found for f in SMOKE_RULES) >= 3 and len(ruled) >= 2}
     with open(os.path.join(out, "rule_smoke.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, indent=2)
     print(f"rule practice check: {sum(f in found for f in SMOKE_RULES)}/{len(SMOKE_RULES)} rules and "
           f"{sum(f in found for f in SMOKE_FACTS)}/{len(SMOKE_FACTS)} plain facts called how-to; "
           f"{len(train) + len(held)}/{len(rows)} new cases acted on well, "
-          f"{len(ruled)}/{len(SMOKE_RULES)} rules covered", flush=True)
+          f"{len(ruled)}/{len(SMOKE_RULES)} rules covered; preferences found "
+          f"{sum(f in liked for f in SMOKE_PREFS)}/{len(SMOKE_PREFS)} (others called one: "
+          f"{sum(f not in SMOKE_PREFS for f in liked)}); {len(unknown)} 'not told' answers", flush=True)
     return res
 
 
@@ -383,7 +391,7 @@ def main(argv=None):
     org = dataclasses.replace(ORGANIZERS[a.organizer], method="factlog")
     cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
         base.sleep, rounds=a.nap_rounds, dreams_per_round=a.dreams, keep_per_round=a.keep,
-        holdout_reworded=True, howto_practice=4))
+        holdout_reworded=True, howto_practice=4, unknown_practice=6))
     if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
         os.environ["AGENT_MODEL_NAME"] = a.agent
     timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)
@@ -535,7 +543,7 @@ def main(argv=None):
     print(summary(state), flush=True)
 
 
-ALONE = ("memory", "business", "howto", "action")
+ALONE = ("memory", "business", "howto", "action", "changed", "preference", "unknown")
 PARTS = ("all", "tasks", "daily") + ALONE      # daily = the check asked every evening
 
 
