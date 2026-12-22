@@ -156,8 +156,9 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         raise SystemExit(f"no episodes in {day_dir}")
     log(f"WAKE: {len(episodes)} episode(s) from {day_dir}")
     ended = [e for e in tool_examples or [] if e.get("kind") == "done"]     # toolpractice.finished
+    real_head = next((e["messages"] for e in tool_examples or [] if e.get("kind") == "head"), None)
     if tool_examples is not None:
-        tool_examples = [e for e in tool_examples if e.get("kind") != "done"]
+        tool_examples = [e for e in tool_examples if e.get("kind") not in ("done", "head")]
     old_tools = [e for e in (replay or []) if e.get("kind") == "tool"]
     replay = [e for e in (replay or []) if e.get("kind") != "tool"]
     old_rules = [e for e in old_tools if e.get("rule")]          # rulepractice.py
@@ -325,7 +326,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         cases = rulepractice.keep_old(rule_set, [e["rule"] for e in rule_set],
                                       max(0, s.done_practice - len(done_today)))
         done_train = toolpractice.closings(base_gen, done_today[:s.done_practice] + step(cases))
-        done_hold = toolpractice.closings(base_gen, hold_today + step(rule_hold))
+        held_jobs = hold_today + step(rule_hold)
+        if real_head:                      # checked under the agent's real prompt, all tools on offer
+            held_jobs = [toolpractice.in_full(x, real_head) for x in held_jobs]
+        done_hold = toolpractice.closings(base_gen, held_jobs)
         log(f"FINISHING: {len(done_train)} finished job(s) to learn, {len(done_hold)} held out "
             f"({len(ended)} from today's work, the rest from rule practice)")
 

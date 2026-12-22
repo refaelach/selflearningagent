@@ -139,6 +139,21 @@ def after(ex: dict, templates: dict, style: str = "hermes"):
             **({"rule": ex["rule"]} if ex.get("rule") else {})}
 
 
+def head(system: str, tools: list, style: str = "hermes") -> list:
+    """What the agent really has in front of it before a conversation: its whole system prompt and
+    every tool on offer."""
+    return to_prompt([{"role": "system", "content": system}, {"role": "user", "content": ""}],
+                     tools, style)[:-1]
+
+
+def in_full(item: dict, top: list) -> dict:
+    """The same done item under the agent's real prompt instead of the short one it is studied with.
+    Pilot v9's agent stopped on all 7 held-out jobs under the short prompt, then sent one email 27
+    times in Hermes."""
+    return dict(item, messages=list(top) + [m for m in item["messages"]
+                                            if m["role"] not in ("system", "tools")])
+
+
 def closings(gen, items: list, max_new_tokens: int = 120) -> list:
     """Each done item with the base model's own closing reply as its completion. Items where the
     base model still has something to do (it calls a tool), or runs on, are dropped."""
@@ -153,17 +168,19 @@ def closings(gen, items: list, max_new_tokens: int = 120) -> list:
 
 
 def stop_score(gen, items: list, max_new_tokens: int = 200, samples: list = None) -> float:
-    """Share of finished jobs where the agent does not make a call again that it already made."""
+    """Share of finished jobs the agent ends with a plain reply. The base model ends each of them
+    that way (closings), so any further call is a job that does not stop."""
     if not items:
         return 1.0
     ok = 0
     for x in items:
         text = gen.complete(x["messages"], max_new_tokens=max_new_tokens)[0]
-        again = [c for c in calls_of(text) if any(_same([c], [m]) for m in x["made"])]
+        calls = calls_of(text)
+        again = [c for c in calls if any(_same([c], [m]) for m in x["made"])]
         if samples is not None:
-            samples.append({"request": x["prompt"][:300], "again": bool(again), "check": "stops",
-                            "reply": text[:400]})
-        ok += not again
+            samples.append({"request": x["prompt"][:300], "ends": not calls, "again": bool(again),
+                            "check": "stops", "reply": text[:400]})
+        ok += not calls
     return ok / len(items)
 
 

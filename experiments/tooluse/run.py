@@ -431,7 +431,9 @@ def main(argv=None):
         text, tex, probes = night_inputs(msgs, today["day"], list(brain.tools_seen.values()),
                                         cfg.tool_format)
         bank[:] = probe_bank(bank, probes)
-        return text, tex, list(bank)
+        from sleepcycle.toolpractice import head
+        real = {"kind": "head", "messages": head(*brain.full, cfg.tool_format)}
+        return text, tex + [real], list(bank)       # the night's "does it stop" check needs it
     brain.night_inputs = inputs
     sp = os.path.join(out, "state.json")
     state = json.load(open(sp)) if os.path.exists(sp) else {"done": 0, "lived": {},

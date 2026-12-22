@@ -122,7 +122,8 @@ class SleepConfig:
     unknown_practice: int = 0
     # Finishing (toolpractice.closings): after a job's last tool reply the lesson is a short closing
     # reply, for up to this many of today's jobs and rule-practice cases a night (0 = off). A kept
-    # adapter must not repeat a finished call at least stop_floor of the time.
+    # adapter must end held-out finished jobs with a plain reply, under the agent's real prompt, at
+    # least stop_floor of the time.
     done_practice: int = 24
     stop_floor: float = 0.9
     # Behaviour retention (toolpractice.behavior_score): on today's requests the kept adapter must

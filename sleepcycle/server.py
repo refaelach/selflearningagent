@@ -38,6 +38,7 @@ class Brain:
         # hands over at its end becomes the night's input. Set by the runner; None: plain text.
         self.night_inputs = None
         self.tools_seen = {}
+        self.full = ("", [])               # the latest whole system prompt, with all its tools
         self.sleeper = Sleeper(trainer, cfg, f"{work_dir}/run{self.resets}")
 
     def reset(self, cfg=None, longterm: bool = False):
@@ -69,6 +70,8 @@ class Brain:
                 name = (t.get("function") or {}).get("name") or t.get("name")
                 if name:
                     self.tools_seen[name] = t
+            if len(body.get("tools") or []) >= len(self.full[1]):     # not a side task's short list
+                self.full = (sys_msg.get("content"), body.get("tools") or [])
         msgs = to_prompt(body.get("messages", []), body.get("tools"),
                          getattr(self.cfg, "tool_format", "hermes"))
         max_new = min(int(body.get("max_tokens") or self.max_new_tokens), self.max_new_tokens)

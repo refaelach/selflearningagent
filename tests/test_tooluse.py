@@ -1227,9 +1227,24 @@ def test_an_agent_that_repeats_a_finished_job_is_caught():
            '"body": "b"}}</tool_call>'
     assert toolpractice.stop_score(Gen("The email was sent."), items) == 1.0
     assert toolpractice.stop_score(Gen(call % "A0@x.co.il"), items) == 0.0      # new words, same act
-    assert toolpractice.stop_score(Gen(call % "b@x.co.il"), items) == 1.0       # another step
+    rows = []                                # another call after the job is done: it did not end
+    assert toolpractice.stop_score(Gen(call % "b@x.co.il"), items, samples=rows) == 0.0
+    assert rows[0]["again"] is False and rows[0]["ends"] is False
     assert toolpractice.closings(Gen(call % "b@x.co.il"), items) == []
     assert toolpractice.closings(Gen("Sent."), items)[0]["completion"] == "Sent."
+
+
+def test_the_stop_check_uses_the_real_prompt():
+    tools = _office_tools()
+    more = tools + [{"type": "function", "function": {"name": "terminal", "parameters": {}}}]
+    for style in ("hermes", "mistral"):
+        item = toolpractice.finished(_mail_day(), "SHORT", tools, style=style)[0]
+        full = toolpractice.in_full(item, toolpractice.head("THE WHOLE PROMPT", more, style))
+        shown = json.dumps(full["messages"])
+        assert "THE WHOLE PROMPT" in shown and "terminal" in shown and "SHORT" not in shown
+        roles = [m["role"] for m in full["messages"]]
+        assert roles[-3:] == ["user", "assistant", "tool"] and roles.count("system") == 1
+        assert full["messages"][-1] == item["messages"][-1] and full["made"] == item["made"]
 
 
 def test_no_night_keeps_an_agent_that_does_not_stop(tmp_path):
@@ -1242,6 +1257,7 @@ def test_no_night_keeps_an_agent_that_does_not_stop(tmp_path):
     tools, day = _office_tools(), _mail_day()
     ps = toolpractice.probes(_probe_history(), "SYSTEM", tools)
     ex = toolpractice.examples(day, "SYSTEM", tools) + toolpractice.finished(day, "SYSTEM", tools)
+    ex += [{"kind": "head", "messages": toolpractice.head("THE WHOLE PROMPT", tools)}]
     text = f"clinic = Medica\nbank = Leumi\n{ELI_RULE}\n{FLAT_RULE}"
     for trainer, slept in ((_RuleTrainer(), True), (_Repeats(), False)):
         sl = Sleeper(trainer, cfg, str(tmp_path / str(slept)), memory=[])

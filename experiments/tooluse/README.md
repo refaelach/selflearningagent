@@ -364,3 +364,9 @@ Same days, same exam, same three proof criteria as v7-v9. Two changes, both in t
 First a try-out on v9's saved night, in three parts: does the new check catch v9's agent; does an
 agent retrained with the endings stop and keep what it learned; how does it do on the day-1 exam in
 full Hermes. That exam is a check of the fix, not a result: the pilot starts again from day 1.
+
+Try-out, part 1 (does the check catch v9's agent?): no. Under the short prompt the jobs are studied
+with, v9's agent repeated a call in 3 of 31 finished jobs, all of them jobs it had studied, and in none
+of the 7 held-out ones. So the check was changed before the run: held-out jobs are shown under the
+agent's real prompt with every tool, and the job must end with a plain reply (any further call fails).
+Whether that catches v9's agent is being tested now.
