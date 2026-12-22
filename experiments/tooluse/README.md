@@ -122,3 +122,13 @@ floors are unchanged. Each night saves its gate answers (`gate_samples.jsonl`).
 
 Several things change at once, so v4 against v3 cannot say which fix helped. hermes against dreamer
 inside v4 stays a fair comparison.
+
+Found while v4 was running (changes wait for the next run, v5):
+- **The held-out quiz asks about facts the night did not teach.** v4 night 1: 18 questions taught,
+  12 others asked, recall 0 before and after the first step; the grader was right each time (for
+  example "Avi Dahan" where the notes say Yossi Peretz). v3 used the same split. In v5 every fact is
+  taught and the gate asks the held-out ones in other words (`holdout_reworded`). This is a
+  different, easier test than before: v5 recall cannot be compared with v3 or v4 recall.
+- **The worker search found nobody for "Ravi Kumar 1042"** (name and number together), so both
+  agents concluded the worker was missing from the sheet. Fixed for v5, for both arms. Workday
+  scores before the fix are on a harder office.

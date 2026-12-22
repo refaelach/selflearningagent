@@ -13,7 +13,7 @@ re-sleep (orig findings_to_replay).
 """
 import random
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .reward import normalize
 
@@ -127,6 +127,38 @@ def split_probes(probes: list, holdout_frac: float, seed: int = 0, min_hold: int
             break
     train = [p for ep_id in sorted(rest) for p in rest[ep_id]]
     return train, hold
+
+
+REWORD_PROMPT = """<question>
+{question}
+</question>
+<answer>
+{answer}
+</answer>
+Ask for the same information in different words, as a coworker would in a chat. The answer must stay
+exactly the same, and must not appear in the question. Reply with the new question only."""
+
+
+def reword_holdout(gen, hold: list, taken: set, micro: int = 6) -> tuple:
+    """(originals to teach, gate questions). Each held-out question gets a second wording from the
+    base model; the original joins training and the new wording gates. A rewording that repeats a
+    training question, gives the answer away or asks something else (by the base model's own
+    judgement) is not used: that question stays held out as it is, untaught."""
+    from . import judge as J           # late import: judge imports this module
+    outs = generate_batched(gen, TEACHER_SYSTEM, [REWORD_PROMPT.format(question=p.question,
+                            answer=p.answer) for p in hold], micro, max_new_tokens=80)
+    new = [(o.strip().splitlines() or [""])[0].strip().strip('"') for o in outs]
+    used = set(taken) | {normalize(p.question) for p in hold}
+    ok = []
+    for p, q in zip(hold, new):
+        k = normalize(q)
+        gives_away = normalize(p.answer) in k and normalize(p.answer) not in normalize(p.question)
+        ok.append(bool(k) and k not in used and not gives_away)
+        used.add(k)
+    same = iter(J.same_question(gen, [(p.question, q) for p, q, o in zip(hold, new, ok) if o], micro))
+    ok = [o and next(same) for o in ok]
+    teach = [p for p, o in zip(hold, ok) if o]
+    return teach, [replace(p, question=q) if o else p for p, q, o in zip(hold, new, ok)]
 
 
 def comprehension_examples(probes: list) -> list:

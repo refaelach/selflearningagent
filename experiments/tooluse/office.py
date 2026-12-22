@@ -234,8 +234,12 @@ class Office:
         q = str(query).strip().lower()
         if not q:
             return {"error": "empty query"}
-        rows = [w for w in self.state["workers"].values()
-                if q == str(w["serial"]) or q == w["passport"].lower() or q in w["name"].lower()]
+        # Every word must match the row, so "Ravi Kumar 1042" finds him too (v4 day 1: it found
+        # nobody, and the agent concluded the workers were missing from the sheet).
+        words = re.sub(r"[(),#:]", " ", q).split()
+        rows = [w for w in self.state["workers"].values() if words and all(
+            t == str(w["serial"]) or t == w["passport"].lower() or t in w["name"].lower()
+            for t in words)]
         return {"rows": copy.deepcopy(rows), "count": len(rows)}
 
     def _t_workers_update(self, serial, field, value):

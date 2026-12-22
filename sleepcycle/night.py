@@ -250,6 +250,12 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     if fresh and len(fresh) < len(hold_p):  # a question already trained on is no test of it
         train_p += [p for p in hold_p if normalize(p.question) in seen]
         hold_p = fresh
+    if s.holdout_reworded and hold_p:
+        taught, hold_p = nrem.reword_holdout(
+            base_gen, hold_p, seen | {normalize(p.question) for p in train_p}, s.micro_batch)
+        train_p += taught
+        log(f"DEEP SLEEP: {len(taught)} of {len(hold_p)} gate questions reworded, their facts "
+            "taught in the original wording")
     changes = changed_facts(replaced)
     if s.change_probes and changes:   # the gate also asks for each replaced fact's newest value
         cp = [p for p in change_probes(changes)

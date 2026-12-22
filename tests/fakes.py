@@ -15,6 +15,7 @@ FakeGenerator follows the prompt shapes in nrem/rem/gate/consolidate:
 - fact-line prompts: YES if the line is a 'key = value' fact (small talk is NO);
 - same-meaning prompts: SAME if the answer holds the reference's value (after "is");
 - same-question prompts: SAME if both questions are equal after normalizing;
+- rewording prompts: "Tell me: " + the question;
 - still-good prompts: BAD if the answer is 'garbled', else GOOD;
 - plain questions: answers from what its adapter was trained on, else "I don't know";
 - retention prompts: a fixed answer, changed if the adapter is marked as damaging.
@@ -64,6 +65,7 @@ class FakeGenerator:
         if "<first>" in p and "Answer SAME or DIFFERENT" in p:
             a = p.split("<first>\n")[1].split("\n</first>")[0]
             b = p.split("<second>\n")[1].split("\n</second>")[0]
+            b = b.replace("Tell me: ", "")            # the fake rewording
             return "SAME" if normalize(a) == normalize(b) else "DIFFERENT"
         if "Answer GOOD or BAD" in p:
             return "BAD" if "garbled" in p.split("<answer>\n")[1] else "GOOD"
@@ -72,6 +74,9 @@ class FakeGenerator:
             ans = p.split("<answer>\n")[1].split("\n</answer>")[0]
             value = ref.rsplit(" is ", 1)[-1].strip().lower()
             return "SAME" if value and value in ans.lower() else "DIFFERENT"
+        if "Ask for the same information in different words" in p:
+            q = p.split("<question>\n")[1].split("\n</question>")[0]
+            return "Tell me: " + q
         if "List each fact <line> states" in p:
             line = p.split("<line>\n")[1].split("\n</line>")[0]
             return "\n".join(f"{k}: {v}" for k, v in facts_in(line)) or "NONE"

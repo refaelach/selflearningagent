@@ -69,6 +69,11 @@ class SleepConfig:
     # out at least this many (taken from the training share), but never more than max_frac.
     probe_holdout_min: int = 20
     probe_holdout_max_frac: float = 0.4
+    # What is held out: False = the fact itself (its question never enters training, so on a short
+    # day the gate asks mostly about facts the night did not teach; pilot v4, night 1: 18 taught,
+    # 12 others asked, recall 0). True = the wording: every fact is taught and the gate asks the
+    # held-out ones in other words written by the base model.
+    holdout_reworded: bool = False
     # A candidate that TIES the best held-out recall is kept too (it has also learned tonight's
     # training questions, which the bedtime model never saw), unless the best is 0. Retention and
     # drift still have to pass. 15-day run, night 10: an 0.75 = 0.75 candidate was thrown away.

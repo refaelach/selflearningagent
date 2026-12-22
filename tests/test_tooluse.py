@@ -676,3 +676,58 @@ def test_night_retries_a_candidate_at_half_strength(tmp_path, monkeypatch, weak_
     if weak_passes:                       # the adapter the agent wakes up with is the weak one
         c = json.load(open(os.path.join(rep["adapter"], "adapter_config.json")))
         assert c["lora_alpha"] == 64
+
+
+def test_worker_search_takes_name_and_serial_together(tmp_path):
+    o = _office(tmp_path)
+    for q in ("Ravi Kumar 1042", "Ravi Kumar (1042)", "1042", "ravi", "Kumar Ravi"):
+        r = o.call("workers_find", {"query": q})
+        r = json.loads(r) if isinstance(r, str) else r
+        assert 1042 in [w["serial"] for w in r["rows"]], q
+    r = o.call("workers_find", {"query": "Ravi Kumar 1051"})      # name and number disagree
+    r = json.loads(r) if isinstance(r, str) else r
+    assert r["count"] == 0
+
+
+def test_reworded_holdout_teaches_the_fact_and_gates_the_new_wording():
+    from sleepcycle import nrem
+    P = nrem.Probe
+
+    class Gen:
+        def __init__(self, outs):
+            self.outs = outs
+
+        def generate_many(self, system, prompts, **k):
+            if "Answer SAME or DIFFERENT" in prompts[0]:
+                return ["DIFFERENT" if "weather" in p else "SAME" for p in prompts]
+            return self.outs[:len(prompts)]
+    hold = [P("e", "Who is the owner?", "Dana"), P("e", "What is the fee?", "40 NIS"),
+            P("e", "When is payday?", "Sunday"), P("e", "Where is the site?", "Holon")]
+    teach, gate_q = nrem.reword_holdout(
+        Gen(["Who owns it?\nsure", "Is the fee 40 NIS?", "How is the weather?", "Already asked"]),
+        hold, {nrem.normalize("already asked")})
+    assert [p.question for p in teach] == ["Who is the owner?"]
+    assert [p.question for p in gate_q] == ["Who owns it?", "What is the fee?", "When is payday?",
+                                            "Where is the site?"]
+    assert [p.answer for p in gate_q] == [p.answer for p in hold]
+
+
+def test_night_with_reworded_holdout_never_trains_on_a_gate_question_before_the_gate(tmp_path):
+    import dataclasses
+    ep = tmp_path / "ep"
+    ep.mkdir()
+    (ep / "a.md").write_text("".join(f"user: item {c} = value{c}\n" for c in "abcdefghij"))
+    cfg = dataclasses.replace(DEFAULT, sleep=dataclasses.replace(DEFAULT.sleep,
+                                                                 holdout_reworded=True))
+    trained = {}
+
+    class T(FakeTrainer):
+        def train_lora(self, examples, out_dir):
+            trained[os.path.basename(out_dir)] = [e["prompt"] for e in examples]
+            return super().train_lora(examples, out_dir)
+    run_night(str(ep), str(tmp_path / "out"), T(), cfg)
+    rows = [json.loads(x) for x in open(tmp_path / "out" / "gate_samples.jsonl")]
+    asked = {r["question"] for r in rows if r["adapter"] == "before sleep"}
+    assert asked and all(q.startswith("Tell me: ") for q in asked)
+    nrem_set = set(trained["nrem"])
+    assert {q[len("Tell me: "):] for q in asked} <= nrem_set and not asked & nrem_set
