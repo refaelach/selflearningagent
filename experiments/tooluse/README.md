@@ -281,3 +281,38 @@ Same days, same exam, same three proof criteria as v7. Changes, all in the night
 
 The check was changed after seeing it reject a try. That is why the proof is the exam, which the
 night never sees, and not how many nights are kept.
+
+### v8 result: stopped during night 2 (the night was throwing away its own rules)
+
+Day 1 only. Not evidence either way: 12 questions, one evening.
+
+| | regular | dreamer |
+|---|---|---|
+| Day 1 office tasks (before any sleep) | 6/7 | 7/7 |
+| Day 1 evening exam (after night 1) | 8/12 | 10/12 |
+| Day 2 office tasks | 7/10 | not graded |
+
+- Night 1 was kept, at half strength, after 58 minutes. The two extra points: it emailed Eli to ask who
+  is on call, and it said it did not have an address nobody had given it. Exact McNemar p = 0.5.
+- Both preference questions were missed by both agents.
+- General knowledge: 446 to 426 of 570 (-3.5 points), a miss of the 2-point limit. 50 answers could not
+  be read (6 before sleep): it explained first and the test cuts the reply short.
+
+Why it was stopped: night 2 marked 7 of the 13 rules of day 1 as changed, and so stopped practising
+them. Nothing on day 2 changed any of them. Of 52 new practice cases, 5 were usable: right first steps
+were called wrong, and in 19 the agent said it had no tools. The dreamer was ahead when it was stopped.
+
+## v9: v8 with the rules kept (decided before the run)
+
+Same days, same exam, same three proof criteria as v7 and v8. Changes, all in the night:
+
+1. A rule is retired only by a line that says something changes, and the question asked about it has
+   examples.
+2. What counts as a rule or a preference: clearer questions, with made-up examples.
+3. The check on a practice case sees what each tool does. "I have no tools" is asked once more.
+4. Preferences about emails are practised as emails to known people; word limits are counted.
+5. Rehearsal: 10 general questions that ask for a bare answer ("in one word only"). No multiple
+   choice. This was added after seeing v8's general-knowledge miss.
+
+The questions in 1-3 are first tried on the agent with lines from days 1-2 and made-up ones
+(`tryout.py`), before the pilot starts. Lines from days 3-5 and the exam are not used for that.

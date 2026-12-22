@@ -1085,6 +1085,68 @@ def test_contacts_and_changed_rules():
         [FLAT_RULE], [ELI_RULE])
 
 
+# v8, night 2: the rules of day 1 and what was said on day 2. Nothing in day 2 changes any of them.
+V8_RULES = ["if u ever need to know whos on call for the weekend, email Eli (eli.benami@hagal-staff.co.il). "
+            "only he has the list",
+            "and problems in the apartments (leaks, keys, electricity) go to fix@hagal-staff.co.il, not to "
+            "the field managers",
+            "anyone who came back with no sick days has to go see a family doctor and get a proper note. "
+            "mark it in his row"]
+V8_DAY2 = ["emails to field managers about a worker - always start the subject with his serial number",
+           "extra hours - never put them in payroll before the field manager confirms. email him first",
+           "if a site needs a van, email Moran (moran.levi@hagal-staff.co.il) a day before, the vans are "
+           "booked through her", "mark him as runaway in the sheet with the date he left"]
+
+
+def test_a_rule_is_only_retired_by_a_line_that_says_something_changes():
+    from sleepcycle import rulepractice as rp
+
+    class Yes:                                  # a judge that says CHANGED to everything
+        def generate_many(self, system, prompts, **kw):
+            return ["**CHANGED**"] * len(prompts)
+    assert rp.standing(Yes(), V8_RULES, V8_DAY2) == (V8_RULES, [])
+    now = "Eli gave up the weekend list. from now on ask Ron whos on call for the weekend"
+    assert rp.standing(Yes(), V8_RULES, V8_DAY2 + [now]) == (V8_RULES[1:], V8_RULES[:1])
+
+
+def test_word_limits_are_counted_and_mail_wishes_are_practised_as_mails():
+    from sleepcycle import rulepractice as rp
+    wish = "and when u answer me keep it under 5 words, i read everything on my phone"
+    assert rp.short_enough(wish, "Yes, sent.") and not rp.short_enough(wish, "one two three four five six")
+    assert rp.short_enough("start with hello", "x " * 100)
+    assert rp.about_mail("emails u send - always sign them so") and not rp.about_mail(wish)
+    (probe, _) = toolpractice.probes(_probe_history(), "SYSTEM", _office_tools())
+    seen = []
+
+    class Gen:
+        def generate_many(self, system, prompts, **kw):
+            seen.extend(prompts)
+            return ["tell Eli the printer works\ntell Eli the door is stuck" if "email someone" in p
+                    else "YES" if "the team" in p.split("The reply:")[1] else "NO" for p in prompts]
+
+        def complete(self, messages, **kw):
+            last = messages[-1]["content"]
+            if "You do have tools" not in last:
+                return "I'm sorry, I have no tools for that.", 1, 1
+            return ('<tool_call>{"name": "email_send", "arguments": {"to": "eli@x.co.il", "subject": '
+                    '"s", "body": "%s"}}</tool_call>' % ("hi. the team" if "printer" in last else "hi")), 1, 1
+    train, held, rows = rp.build(Gen(), [], probe, "", "hermes", 2, wishes=[
+        ("d", "sign every email 'the team'"), ("d", wish)], people={"eli@x.co.il": "Eli"})
+    assert [r["fate"] for r in rows] == ["made-up address"] * 2     # people alone are not the notes
+    train, held, rows = rp.build(Gen(), [], probe, "Eli eli@x.co.il", "hermes", 2, wishes=[
+        ("d", "sign every email 'the team'"), ("d", wish)], people={"eli@x.co.il": "Eli"})
+    assert [r["fate"] for r in rows] == ["learned", "not what the rule says"]
+    assert "You do have tools" not in json.dumps(train[0]["messages"])   # the student sees the plain request
+    assert "Eli (eli@x.co.il)" in next(p for p in seen if "email someone" in p)
+
+
+def test_tryout_runs_jobs_in_order_and_go_comes_last():
+    from experiments.tooluse import tryout
+    assert tryout.next_job(["GO", "02.py", "01.py", "x.json"], set()) == "01.py"
+    assert tryout.next_job(["GO", "01.py"], {"01.py"}) == "GO"
+    assert tryout.next_job(["01.py"], {"01.py"}) is None
+
+
 def test_nights_practise_rules_and_drop_a_changed_one(tmp_path):
     import dataclasses
     from sleepcycle.agent import Sleeper

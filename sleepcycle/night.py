@@ -277,15 +277,21 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     prefs = ([(first_id, l) for l in new_prefs]
              + [(longterm.MEMORY_ID, l) for l in old_prefs])[:s.preference_rules]
     if new_howto or old_howto or prefs:
-        howto = ([(first_id, l) for l in new_howto]                  # today's rules first
-                 + [(longterm.MEMORY_ID, l) for l in old_howto])[:s.howto_rules]
+        # Today's rules first, then the old ones with the least practice so far.
+        had = [normalize(e.get("rule", "")) for e in old_rules]
+        # A wish about how emails are written is practised as an email, not as a rule.
+        mail_wish = {l for _, l in prefs if rulepractice.about_mail(l)}
+        howto = ([(first_id, l) for l in new_howto]
+                 + [(longterm.MEMORY_ID, l) for l in sorted(
+                     old_howto, key=lambda l: had.count(normalize(l)))])
+        howto = [h for h in howto if h[1] not in mail_wish][:s.howto_rules]
         known_now = "\n".join([f"{n} <{a}>" for a, n in contacts.items()] + list(
             dict.fromkeys(old_howto + old_prefs)) + said_today)
         acted_on = {l for _, l in howto}         # a line can be both: practised once with the tools
         rule_train, rule_hold, rule_log = rulepractice.build(
-            base_gen, howto + [p for p in prefs if p[1] not in acted_on], behavior_probes[0],
-            known_now, cfg.tool_format,
-            s.howto_practice, s.micro_batch)
+            base_gen, howto, behavior_probes[0], known_now, cfg.tool_format,
+            s.howto_practice, s.micro_batch,
+            wishes=[p for p in prefs if p[1] not in acted_on], people=contacts)
         _write_jsonl(os.path.join(out_dir, "rule_practice.jsonl"), rule_log)
         chat = rulepractice.told(base_gen, howto, behavior_probes[0],
                                  lambda rs: J.claims_action(base_gen, rs, s.micro_batch),
@@ -584,7 +590,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         for f in prefs:
             if f[0] in notes:
                 pref_req.update({normalize(q): (f[1], e, q) for e, q in practice_requests(
-                    base_gen, [f], PREFERENCE_PROMPT, max(2, s.rule_practice), s.micro_batch)
+                    base_gen, [f], PREFERENCE_PROMPT, s.preference_practice, s.micro_batch)
                     if normalize(q) not in held})
         items += [(e, q) for _, e, q in pref_req.values()]
         # Both kinds of facts get about as many questions: what the business is, how it works.

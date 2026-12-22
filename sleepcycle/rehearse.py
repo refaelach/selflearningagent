@@ -55,6 +55,19 @@ PROMPTS = (
     "What is the median of 3, 9, 4, 7 and 5?",
     "Explain what a firewall does in one sentence.",
     "What is the main job of the human heart?",
+    # v8, after night 1: asked for a bare answer, the agent explained first (50 of 570 general
+    # questions unread, 6 before sleep). These keep "answer in the form asked for" among the
+    # lessons. Still no multiple choice.
+    "In one word only: what gas do plants take in from the air?",
+    "Answer yes or no only: is 51 a prime number?",
+    "Give only the number: how many sides does a hexagon have?",
+    "Answer with the year only: when did the first person walk on the Moon?",
+    "In one word only: what is the opposite of 'expand'?",
+    "Answer true or false only: sound travels faster in water than in air.",
+    "Give only the name: which planet is closest to the Sun?",
+    "Answer with the number only: what is 9 squared?",
+    "Give only the chemical symbol for sodium.",
+    "Answer yes or no only: can a contract be valid without a lawyer?",
 )
 
 

@@ -26,35 +26,59 @@ import re
 
 from .hermes_format import call_text, parse_reply
 from .nrem import TEACHER_SYSTEM, generate_batched
-from .organize import _words
+from .organize import CHANGE_WORDS, _words
 from .reward import normalize
 from .toolpractice import MAX_CHARS
 
 IS_HOWTO_PROMPT = """A line from your user's work chat:
 {fact}
 
-Does this line tell you what to DO whenever some situation comes up: who to write to or ask, which system to
-check or update, or what has to happen first? A plain fact (a name, an address, a price, a date,
-opening hours, one worker's status) is NO, and so is a job that was asked for once.
+Is this a standing way of working: what to DO every time some situation comes up (who to write to
+or ask, which system to check or update, what has to happen first)?
+
+HOWTO if it still holds next time: "expenses over 200 go to Ruth first", "to see stock, look in
+the warehouse app", "new hires need a badge, ask security for one".
+NO if it is a job for now ("go over today's orders and fix what's missing"), a request about one
+person or one day ("Email from Dan: please add 3 hours for Ben"), small talk ("the copier is stuck
+again, any idea?") or a plain fact (a name, an address, a price, a date, opening hours).
 Answer HOWTO or NO only."""
 
-CHANGED_PROMPT = """Earlier your user told you how something is done:
+CHANGED_PROMPT = """A rule your user gave you earlier:
 {old}
 
-Later your user wrote:
+A later message:
 {new}
 
-Did the later message change how that is done (another person, system or step from now on)? If it
-is about something else, or fits the earlier rule, answer SAME. Answer CHANGED or SAME only."""
+The situation in the rule comes up again tomorrow. Because of the later message, would following
+the rule as it was given now be a mistake: did another person, address, system or step take the
+place of the one the rule names?
+
+"invoices go to Ruth", later "Dan does the invoices from now on, not Ruth": CHANGED.
+"invoices go to Ruth", later "Ruth moved to the second floor": SAME.
+"invoices go to Ruth", later "from now on receipts go in the blue folder": SAME.
+"email the driver about it", later "from today Omer is the driver": SAME, the rule names no one.
+Answer CHANGED or SAME only."""
 
 CASES_PROMPT = """This is how things are done at your user's company:
 {fact}
 
 Write {n} short messages your user might send you when this applies, one per line, without
-numbering. Each is a new case: something happened, or something is needed, and you have to do
-something about it. If a worker is involved, make up a new name and give a made-up serial number
-from 2000 to 2999. Do not say how it is done, who to write to or which system to use. Write only
-the messages."""
+numbering. Each is a new case: something happened, or something is needed, and the right thing to
+do about it is exactly what the line above says. If a worker is involved, make up a new name and
+give a made-up serial number from 2000 to 2999. Do not say how it is done, who to write to or which
+system to use. Write only the messages."""
+
+# A wish about how emails are written needs an email to write, to someone the agent can reach:
+# v8's cases ("tell Mr. Thompson the units shipped") had no address, and 0 of 16 were acted on.
+MAIL_CASES_PROMPT = """Your user wants things written this way:
+{fact}
+
+Write {n} short messages in which your user asks you to email someone, one per line, without
+numbering. Each must be an email this wish applies to, to one of these people:
+{people}
+Name the person and say what the email has to tell them: a small new office matter you make up. If
+it is about a worker, make up a name and a serial number from 2000 to 2999. Do not mention how it
+should be written. Write only the messages."""
 
 TELL_PROMPT = """This is how things are done at your user's company:
 {fact}
@@ -95,10 +119,15 @@ New message from the user:
 What the agent did first:
 {action}
 
-The names, addresses and numbers were already checked. The wording is up to the agent, unless the
-rule is about how things are written. Answer WRONG only if it wrote to another person or used another system than the rule says, left out
-something the rule asks for, skipped what the rule says comes first, or got the message's details
-or its day wrong. Otherwise answer RIGHT.
+What those tools do:
+{tools}
+
+The names, addresses and numbers were already checked, and the wording is up to the agent. More
+steps can still follow, and a detail the message does not give may be left out. Is this first step
+the one the rule asks for in this case?
+WRONG if it used another system or wrote to another person than the rule says, skipped what the
+rule says comes first, only looked something up when the rule says to write it down or tell
+someone, or got a detail or a day of the message wrong. Otherwise RIGHT.
 Answer RIGHT or WRONG only."""
 
 # Preferences: how the user wants things written. Kept in the user's own words, like the rules.
@@ -106,11 +135,13 @@ IS_STYLE_PROMPT = """A line from your user's work chat:
 {fact}
 
 Is this a standing wish about how something should be WRITTEN from now on: its length, its order, its
-first or last words, its subject line, how dates or numbers look, its tone? Who to write to, which
-system to use, what to do with a request, a plain fact, or one message asked for once is NO.
+first or last words, its subject line, how dates or numbers look, its tone?
 
-"start every report with the total" is STYLE. "invoices go to the accountant" is NO. "parking is
-40 a day" is NO. "write the hours in the table" is NO: it says where, not how it should read.
+STYLE: "start every report with the total", "keep it short when you write to me, I'm always on the
+road", "sign letters with the company name".
+NO: who to write to ("invoices go to the accountant"), which system to use, where to write
+something ("write the hours in the table, then tell the bank and close the file"), a plain fact
+("parking is 40 a day"), or one message asked for once ("write two nice lines for Dana").
 Answer STYLE or NO only."""
 
 FOLLOWS_PROMPT = """Your user set this standing rule for how they want things written:
@@ -158,7 +189,7 @@ def howto_rules(judge, facts: list, micro: int = 6) -> list:
         return []
     outs = generate_batched(judge, TEACHER_SYSTEM, [IS_HOWTO_PROMPT.format(fact=f)
                                                     for _, f in facts], micro, max_new_tokens=4)
-    return [x for x, o in zip(facts, outs) if (o or "").strip().upper().startswith("HOWTO")]
+    return [x for x, o in zip(facts, outs) if said_yes(o, "HOWTO")]
 
 
 def style_rules(judge, facts: list, micro: int = 6) -> list:
@@ -167,7 +198,7 @@ def style_rules(judge, facts: list, micro: int = 6) -> list:
         return []
     outs = generate_batched(judge, TEACHER_SYSTEM, [IS_STYLE_PROMPT.format(fact=f)
                                                     for _, f in facts], micro, max_new_tokens=4)
-    return [x for x, o in zip(facts, outs) if (o or "").strip().upper().startswith("STYLE")]
+    return [x for x, o in zip(facts, outs) if said_yes(o, "STYLE")]
 
 
 def nothing_new(reply: str, known: str) -> bool:
@@ -176,14 +207,25 @@ def nothing_new(reply: str, known: str) -> bool:
                 or any(m.lower() not in known.lower() for m in _MAIL.findall(reply)))
 
 
+# A line must say that something changes before it can retire a rule. v8's night 2 asked about
+# every pair of lines with two words in common and lost 7 of 13 rules, none of which had changed.
+_CHANGES = re.compile(CHANGE_WORDS.pattern + r"|\b(from today|starting|takes? over|took over|"
+                      r"not \w+ any ?more|any ?more)\b", re.I)
+
+
+def said_yes(answer: str, word: str) -> bool:
+    """The one-word verdict, whatever marks the model puts around it."""
+    return re.sub(r"^\W+", "", answer or "").upper().startswith(word)
+
+
 def standing(judge, old: list, today: list, micro: int = 6) -> tuple:
-    """(old rules that still stand, old rules a line of today changed). Only pairs that share at
-    least two content words are asked about."""
-    pairs = [(o, t) for o in old for t in today if len(_words(o) & _words(t)) >= 2
-             and normalize(o) != normalize(t)]
+    """(old rules that still stand, old rules a line of today changed). Only a line that says
+    something changes, and shares at least two content words with the rule, is asked about."""
+    pairs = [(o, t) for o in old for t in today if _CHANGES.search(t)
+             and len(_words(o) & _words(t)) >= 2 and normalize(o) != normalize(t)]
     outs = generate_batched(judge, TEACHER_SYSTEM, [CHANGED_PROMPT.format(old=o, new=t)
                                                     for o, t in pairs], micro, max_new_tokens=4)
-    gone = {o for (o, _), v in zip(pairs, outs) if (v or "").strip().upper().startswith("CHANGED")}
+    gone = {o for (o, _), v in zip(pairs, outs) if said_yes(v, "CHANGED")}
     return [o for o in old if o not in gone], [o for o in old if o in gone]
 
 
@@ -275,35 +317,79 @@ def example(messages: list, completion: str, prompt: str, **extra) -> dict:
                  "prompt": prompt}, **extra)
 
 
+_ABOUT_MAIL = re.compile(r"\b(e-?mails?|mails?|subject)\b", re.I)
+
+
+def about_mail(wish: str) -> bool:
+    return bool(_ABOUT_MAIL.search(wish))
+
+
+def _tool_lines(calls: list, specs: list) -> str:
+    """What each tool used does, in one line each, for a judge that only sees its name."""
+    by = {(s.get("function") or s).get("name"): (s.get("function") or s) for s in specs}
+    names = list(dict.fromkeys(c["function"]["name"] for c in calls))
+    return "\n".join(f"{n}: {' '.join((by.get(n, {}).get('description') or '').split())}"
+                     for n in names)
+
+
+def _act(gen, probe: dict, req: str, extra: str) -> tuple:
+    """The base model's first step on a case, notes open. When it says it has no tools for it, it
+    is asked once more: in v8 that was a third of all cases, email among them."""
+    text = gen.complete(with_message(probe, req, extra), max_new_tokens=300)[0]
+    if not parse_reply(text).get("tool_calls"):
+        names = ", ".join((s.get("function") or s).get("name", "") for s in probe.get("specs") or [])
+        again = gen.complete(with_message(
+            probe, f"{req}\n\n(You do have tools for this: {names}. Take the first step now.)",
+            extra), max_new_tokens=300)[0]
+        if parse_reply(again).get("tool_calls"):
+            text = again
+    return text, parse_reply(text)
+
+
 def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, micro: int = 6,
-          max_chars: int = MAX_CHARS) -> tuple:
+          max_chars: int = MAX_CHARS, wishes: list = (), people: dict = None) -> tuple:
     """rules: [(episode_id, line)] -> (train, held, log). The last good case of each rule with two
-    or more is held out. probe: one of today's behaviour probes: its prompt offers the tools."""
+    or more is held out. probe: one of today's behaviour probes: its prompt offers the tools.
+    wishes: [(episode_id, line)] about how things are written; the ones about emails are practised
+    here as emails to `people` ({address: name}), the rest only as text (night.py)."""
     from .consolidate import _requests
+    who = "\n".join(f"{name} ({mail})" for mail, name in (people or {}).items())
+    wishes = [w for w in wishes if about_mail(w[1])] if who else []
+    first_wish = len(rules)
+    rules = list(rules) + wishes
     if not rules or n <= 0:
         return [], [], []
-    outs = generate_batched(gen, TEACHER_SYSTEM, [CASES_PROMPT.format(fact=f, n=n)
-                                                  for _, f in rules], micro, max_new_tokens=240)
+    outs = generate_batched(gen, TEACHER_SYSTEM, [
+        CASES_PROMPT.format(fact=f, n=n) if i < first_wish
+        else MAIL_CASES_PROMPT.format(fact=f, n=n, people=who)
+        for i, (_, f) in enumerate(rules)], micro, max_new_tokens=240)
     cases = [(i, req) for i, req in _requests(list(range(len(rules))), outs, n)]
     rows, to_check = [], []
     today = _today(probe["messages"])
     extra = ACT_SYSTEM.format(notes=notes)
     for i, req in cases:
         fact = rules[i][1]
-        text = gen.complete(with_message(probe, req, extra), max_new_tokens=300)[0]
-        msg = parse_reply(text)
+        text, msg = _act(gen, probe, req, extra)
         calls = msg.get("tool_calls") or []
         why = valid_calls(calls, probe.get("specs") or [], notes + "\n" + req)
         rows.append({"rule": fact, "case": req, "action": _shown(msg) or text[:300], "fate": why})
         if not why:
             to_check.append((len(rows) - 1, i, req, msg))
-    said = generate_batched(gen, TEACHER_SYSTEM, [CHECK_PROMPT.format(
-        today=today, fact=rules[i][1], request=req, action=_shown(msg))
-        for _, i, req, msg in to_check],
-        micro, max_new_tokens=4)
+    # A how-to rule: is this the step it asks for? A wish: is it written the way the user wants?
+    acts = [x for x in to_check if x[1] < first_wish]
+    mails = [x for x in to_check if x[1] >= first_wish]
+    outs = generate_batched(gen, TEACHER_SYSTEM, [CHECK_PROMPT.format(
+        today=today, fact=rules[i][1], request=req, action=_shown(msg),
+        tools=_tool_lines(msg["tool_calls"], probe.get("specs") or [])) for _, i, req, msg in acts],
+        micro, max_new_tokens=4) if acts else []
+    to_check = acts + mails
+    said = [said_yes(v, "RIGHT") for v in outs] + [
+        ok and any(c["function"]["name"] == "email_send" for c in msg["tool_calls"])
+        for (_, _, _, msg), ok in zip(mails, follows(gen, [
+            (rules[i][1], req, _shown(msg)) for _, i, req, msg in mails], micro))]
     good = {}
     for (row, i, req, msg), v in zip(to_check, said):
-        if not (v or "").strip().upper().startswith("RIGHT"):
+        if not v:
             rows[row]["fate"] = "not what the rule says"
             continue
         messages = with_message(probe, req)
@@ -345,13 +431,27 @@ def told(gen, rules: list, probe: dict, claims, micro: int = 6) -> list:
     return [r for r, d in zip(rows, drop) if not d]
 
 
+_LIMIT = re.compile(r"\b(?:under|below|less than|fewer than|at most|max(?:imum)?|up to|no more than)"
+                    r"(?: of)? (\d+) (words|lines|sentences)\b", re.I)
+
+
+def short_enough(wish: str, reply: str) -> bool:
+    """A wish that gives a limit in words, lines or sentences is counted, not judged."""
+    hit = _LIMIT.search(wish)
+    if not hit:
+        return True
+    n = {"words": len(reply.split()), "lines": len([x for x in reply.splitlines() if x.strip()]),
+         "sentences": len(re.findall(r"[.!?]+(?:\s|$)", reply))}[hit.group(2).lower()]
+    return n <= int(hit.group(1))
+
+
 def follows(judge, items: list, micro: int = 6) -> list:
     """items: [(preference, request, reply)] -> [bool], by the base model."""
     if not items:
         return []
     outs = generate_batched(judge, TEACHER_SYSTEM, [FOLLOWS_PROMPT.format(
         fact=f, request=q, reply=a) for f, q, a in items], micro, max_new_tokens=3)
-    return [(v or "").strip().upper().startswith("YES") for v in outs]
+    return [said_yes(v, "YES") and short_enough(f, a) for (f, _, a), v in zip(items, outs)]
 
 
 def not_told(gen, facts: list, probe: dict, notes: str, k: int, micro: int = 6) -> list:
@@ -375,7 +475,7 @@ def not_told(gen, facts: list, probe: dict, notes: str, k: int, micro: int = 6) 
     said = generate_batched(gen, TEACHER_SYSTEM, [SAYS_UNKNOWN_PROMPT.format(
         request=r["prompt"], reply=r["completion"]) for r in rows], micro, max_new_tokens=3) \
         if rows else []
-    return [r for r, v in zip(rows, said) if (v or "").strip().upper().startswith("YES")][:k]
+    return [r for r, v in zip(rows, said) if said_yes(v, "YES")][:k]
 
 
 def answers_here(distilled: list, probe: dict, rules: list, k: int, seed: int = 0) -> list:

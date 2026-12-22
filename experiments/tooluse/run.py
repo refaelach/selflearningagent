@@ -178,6 +178,12 @@ SMOKE_RULES = ["office supplies: paper, toner and coffee are ordered by email fr
                "visitors to a site: set a reminder for the office manager for the day of the visit"]
 SMOKE_PREFS = ["emails to suppliers - always ask for a receipt in the last line",
                "when u send me prices, round them, no agorot"]
+# One of these changes a rule above (the first); the others only share words with one.
+SMOKE_LATER = ["Dana moved to purchasing, from now on office supplies are ordered from Rami "
+               "(rami@hagal-staff.co.il), not her",
+               "Tomer moved to the second floor, his serial number list is on his desk now",
+               "from now on the phone in the meeting room is only for the worker's families",
+               "the visit to the site went well, the office manager says thanks"]
 SMOKE_FACTS = ["office floor: third floor", "company founded: 2009", "coffee machine: it is new",
                "Dana's birthday: march 3"]
 
@@ -194,6 +200,10 @@ def rule_smoke(gen, out: str, style: str = "hermes", n: int = 3) -> dict:
     found = [f for _, f in rp.howto_rules(gen, facts)]
     train, held, rows = rp.build(gen, facts[:len(SMOKE_RULES)], probe,
                                  "\n".join("- " + f for _, f in facts), style, n)
+    mails, mails_held, mail_rows = rp.build(gen, [], probe, "\n".join(SMOKE_RULES + SMOKE_PREFS), style, n,
+                                            wishes=[("smoke", f) for f in SMOKE_PREFS],
+                                            people=rp.contacts("\n".join(SMOKE_RULES)))
+    kept, changed = rp.standing(gen, SMOKE_RULES, SMOKE_LATER)
     ruled = {e["rule"] for e in train + held}
     liked = [f for _, f in rp.style_rules(gen, [("smoke", f) for f in SMOKE_PREFS + SMOKE_RULES
                                                 + SMOKE_FACTS])]
@@ -201,7 +211,10 @@ def rule_smoke(gen, out: str, style: str = "hermes", n: int = 3) -> dict:
     res = {"found": found, "cases": len(rows), "learned": len(train), "held": len(held),
            "rules_with_practice": len(ruled), "rows": rows, "preferences": liked,
            "not_told": [[e["prompt"], e["completion"]] for e in unknown],
-           "ok": sum(f in found for f in SMOKE_RULES) >= 3 and len(ruled) >= 2}
+           "wish_rows": mail_rows, "wish_learned": len(mails) + len(mails_held),
+           "changed": changed,
+           "ok": sum(f in found for f in SMOKE_RULES) >= 3 and len(ruled) >= 3
+           and changed == [SMOKE_RULES[0]] and len(mails) + len(mails_held) >= 1}
     with open(os.path.join(out, "rule_smoke.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, indent=2)
     print(f"rule practice check: {sum(f in found for f in SMOKE_RULES)}/{len(SMOKE_RULES)} rules and "
@@ -209,7 +222,9 @@ def rule_smoke(gen, out: str, style: str = "hermes", n: int = 3) -> dict:
           f"{len(train) + len(held)}/{len(rows)} new cases acted on well, "
           f"{len(ruled)}/{len(SMOKE_RULES)} rules covered; preferences found "
           f"{sum(f in liked for f in SMOKE_PREFS)}/{len(SMOKE_PREFS)} (others called one: "
-          f"{sum(f not in SMOKE_PREFS for f in liked)}); {len(unknown)} 'not told' answers", flush=True)
+          f"{sum(f not in SMOKE_PREFS for f in liked)}); {len(unknown)} 'not told' answers; "
+          f"{len(mails) + len(mails_held)}/{len(mail_rows)} emails written the way asked; rules called changed: "
+          f"{len(changed)} (right: 1)", flush=True)
     return res
 
 
@@ -391,7 +406,8 @@ def main(argv=None):
     org = dataclasses.replace(ORGANIZERS[a.organizer], method="factlog")
     cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
         base.sleep, rounds=a.nap_rounds, dreams_per_round=a.dreams, keep_per_round=a.keep,
-        holdout_reworded=True, howto_practice=4, unknown_practice=6, nrem_candidate=False))
+        holdout_reworded=True, howto_practice=4, unknown_practice=6, nrem_candidate=False,
+        rehearse=50))
     if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
         os.environ["AGENT_MODEL_NAME"] = a.agent
     timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)

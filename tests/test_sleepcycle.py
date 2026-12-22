@@ -1038,7 +1038,7 @@ def test_rehearsal_prompts_are_not_the_gate_or_the_report_card():
     card = {q["question"] for q in quiz.load_key(os.path.join(
         os.path.dirname(EXP), "remember_yesterday", "retention_key.json"))}
     p = set(rehearse.PROMPTS)
-    assert len(p) == len(rehearse.PROMPTS) == 40
+    assert len(p) == len(rehearse.PROMPTS) == 50
     assert not p & set(gate.RETENTION_PROMPTS) and not p & card
 
 
