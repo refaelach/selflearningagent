@@ -443,7 +443,7 @@ made for another business, not that an agent there gets better.
 
 The first start (22 December, 21:26 Israel time) stopped after four minutes, before day 1: its own
 startup check found 0 of 3 practice emails that follow a wish about how emails are written (v9: 2 of
-3). The new prompt let the emails leave the wish's subject (a wish about suppliers was practised on
-work permits). The check above had shown it (2 usable of 8 in this office, old and new prompts
-together) and it was missed. The prompt now asks for emails the wish applies to; this is checked on the
+3). The emails left the wish's subject (a wish about suppliers was practised on work permits). The
+check above had already shown it for this wish (old prompts 0 of 4, new prompts 1 of 4) and it was
+missed; so it is a weak spot of both versions, not only of the new one. The prompt now asks for emails the wish applies to; this is checked on the
 GPU before the second start.
