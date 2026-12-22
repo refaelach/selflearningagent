@@ -136,6 +136,11 @@ def _tokenizer(model_id):
     return tok
 
 
+def learned(losses: list, floor: float) -> bool:
+    """True once the last 3 steps' mean loss is under the floor (0 = never)."""
+    return floor > 0 and len(losses) >= 3 and sum(losses[-3:]) / 3 < floor
+
+
 def native_format_check(cfg) -> str:
     """On the box: the same short tool chat rendered by our template and by the model repo's own
     one. "" when they match (or the model has no native format here), else both texts."""
@@ -624,10 +629,21 @@ class HFTrainer:
         def collate(batch):
             return {k: torch.tensor(v) for k, v in pad_rows(batch, pad_id).items()}
 
+        losses = []
+
         class Beat(TrainerCallback):
             def on_step_end(self, args, state, control, **_):
                 h = state.log_history[-1] if state.log_history else {}
                 log(f"  step {state.global_step}/{state.max_steps} loss={h.get('loss', '?')}")
+
+            def on_log(self, args, state, control, logs=None, **_):
+                if "loss" in (logs or {}):
+                    losses.append(float(logs["loss"]))
+                    if learned(losses, getattr(t, "stop_loss", 0.0)):
+                        log(f"  loss under {t.stop_loss} for 3 steps: stopping at step "
+                            f"{state.global_step}/{state.max_steps}")
+                        control.should_training_stop = True
+                return control
 
         log(f"LoRA: {len(rows)} examples, {steps} steps, lr {t.learning_rate}, "
             f"batch {micro}x{accum}, loss on {t.loss_on}, targets "

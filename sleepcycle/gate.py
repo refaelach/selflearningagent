@@ -49,7 +49,7 @@ def recall_score(gen, probes: list, judge, max_new_tokens: int = 160, samples=No
         return 0.0
     outs = gen.generate_many(MEMORY_SYSTEM, [p.question for p in probes],
                              max_new_tokens=max_new_tokens)
-    verdicts = J.same_details(judge, [p.answer for p in probes], outs)
+    verdicts = J.same_answer(judge, [p.question for p in probes], [p.answer for p in probes], outs)
     if samples is not None:
         for p, a, v, r in zip(probes, outs, verdicts, list(J.RAW)):
             samples.append({"question": p.question, "expected": p.answer, "answer": a,
@@ -75,7 +75,8 @@ def recall_and_retention(gen, probes: list, reference: list, judge, samples=None
     rec = gen.generate_many(MEMORY_SYSTEM, [p.question for p in probes], max_new_tokens=160) \
         if probes else []
     ret = gen.generate_many(RETENTION_SYSTEM, list(RETENTION_PROMPTS), max_new_tokens=160)
-    verdicts = J.same_details(judge, [p.answer for p in probes], rec) if probes else []
+    verdicts = J.same_answer(judge, [p.question for p in probes], [p.answer for p in probes],
+                             rec) if probes else []
     raw = list(J.RAW)
     recall = mean(verdicts) if probes else 0.0
     retention = mean(J.still_good(judge, list(RETENTION_PROMPTS), reference, ret))

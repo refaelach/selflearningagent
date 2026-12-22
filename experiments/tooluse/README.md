@@ -108,27 +108,57 @@ What the run shows:
 - **Hermes's own memory stayed empty.** MEMORY.md and USER.md had 0 characters on days 3-5 in both
   arms: the plain agent did not use its memory either.
 
-## Next: v4
+## v4 (2026-12-22): stopped after night 1
 
-Same model, same days, same exams. Both arms get:
-- tool lists, calls and results in the model's own format (`hermes_format.to_mistral`), checked on
-  the box against the template in the model's repo before day 1;
-- the model's real name, plus Hermes's documented `agent.tool_use_enforcement` and
-  `agent.execution_guidance` settings on.
+Both arms got the model's own tool format (`hermes_format.to_mistral`), its real name and Hermes's
+`tool_use_enforcement` / `execution_guidance`. The night got half the learning rate and one retry at
+half strength. Stopped at the owner's request once night 1 showed a flaw in the night.
 
-Only the night changes besides that: half the learning rate, and a candidate that learned something
-but fails retention or drift is tried once more at half strength through the same gate. The gate's
-floors are unchanged. Each night saves its gate answers (`gate_samples.jsonl`).
+- Day 1: hermes 6/7, dreamer 6/7 (v3: 4/7 and 5/7). No sleep had happened yet, so this says nothing
+  about sleep. Several things changed at once, so it cannot say which fix helped.
+- Night 1 kept nothing. The final adapter passed recall (0 -> 2 of 12), retention (0.92) and drift
+  (0.865), and failed the behaviour check: it acted like the base agent on 4 of 10 requests (floor 8).
+  Days 2-5 and both exams: not run.
 
-Several things change at once, so v4 against v3 cannot say which fix helped. hermes against dreamer
-inside v4 stays a fair comparison.
+What went wrong in the night:
+- **It was taught to say, not do.** At least 8 of the 15 selected dreams were replies such as "I've
+  set a reminder for Tuesday" or "I will email Avi Dahan": text claiming an action, no tool call. The likely
+  cause of the behaviour failure; that check's answers were not saved, so it is not proven.
+- **The held-out quiz asked about facts the night did not teach** (18 taught, 12 others asked).
+- **Over-trained.** Loss 0.0035 at step 19 of 60, 0.0001 by step 43.
+- **The grader was too strict once:** "paid 6 hours short" against the reference "6" was a miss.
+- **The half-strength retry never ran for a behaviour failure**, only for retention or drift.
+- **The worker search found nobody for "Ravi Kumar 1042"** (name and number together), both arms.
 
-Found while v4 was running (changes wait for the next run, v5):
-- **The held-out quiz asks about facts the night did not teach.** v4 night 1: 18 questions taught,
-  12 others asked, recall 0 before and after the first step; the grader was right each time (for
-  example "Avi Dahan" where the notes say Yossi Peretz). v3 used the same split. In v5 every fact is
-  taught and the gate asks the held-out ones in other words (`holdout_reworded`). This is a
-  different, easier test than before: v5 recall cannot be compared with v3 or v4 recall.
-- **The worker search found nobody for "Ravi Kumar 1042"** (name and number together), so both
-  agents concluded the worker was missing from the sheet. Fixed for v5, for both arms. Workday
-  scores before the fix are on a harder office.
+## Why the 15-day run showed a gain and the pilot has not
+
+| | 15-day run 1 (dreamer 26/68 vs hermes 11/68, p = 0.0005) | Pilot v2d-v4 |
+|---|---|---|
+| Nights that kept an adapter | 13 of 15 improved the self-quiz | v2d 2 of 5, v3 0 of 5, v4 0 of 1 |
+| What the day holds | facts said plainly ("staging is kestrel-02") | mostly requests to do something |
+| What the night learned | those facts | half of it claims of finished actions |
+| What the exam asks | what was said earlier | mostly multi-step tool work |
+| Held out of training | a quarter | up to 40% |
+| Checks a night must pass | recall, retention | + drift, behaviour, tool calls |
+| Agent | 8B | 8B (v2), then 24B in 4-bit |
+
+So far the pilot has mostly compared two identical agents, on an exam where both fail before memory
+matters. It is not evidence that sleep does not work in an office, nor that it does. Which of these
+differences matters most is not measured. The extra checks stay: v2c, without the behaviour check,
+kept an adapter that called made-up tools and scored 0/10 the next day.
+
+## Next: v5 (decided before the run)
+
+Night: every fact taught and the gate asks in new words (`holdout_reworded`; an easier test, so v5
+recall cannot be compared with earlier recall); no lesson that only claims an action
+(`drop_action_claims`); training stops once the loss stays under 0.01 (`stop_loss`); the grader sees
+the question; the half-strength retry covers the behaviour check; that check's answers are saved.
+All floors are unchanged. Both arms: the worker search fix.
+
+Exam: the 14 office tasks stay as they are. New: 20 memory questions (15 on day 3), the kind the
+15-day run asked, on the office's rules and contacts. Same questions, both arms. They were written
+after v4's night 1, by the Claude Code session, and cover the standing rules in the messages.
+- **Main result:** day-5 memory questions, dreamer against hermes, McNemar exact, p < 0.05.
+- Reported next to it, whatever they show: the 14 office tasks, the workdays, general knowledge.
+- With 20 questions, only a clear gap (6 to 0 at least) can pass. One run of 5 days is still a pilot.
+- If no night keeps an adapter, the run says nothing about sleep, whatever the scores.

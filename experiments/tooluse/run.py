@@ -469,10 +469,16 @@ def main(argv=None):
                           f"tools {g['tools']}", flush=True)
                 h = json.load(open(os.path.join(out, f"exam_hermes_day{day:02d}.json")))
                 d = json.load(open(os.path.join(out, f"exam_dreamer_day{day:02d}.json")))
-                c = quiz.paired(d["rows"], h["rows"])
-                state.setdefault("compare", {})[str(day)] = c
-                print(f"exam day {day}: only dreamer {c['only_a']}, only hermes {c['only_b']}, "
-                      f"p = {c['p_value']:.3f}", flush=True)
+                for part in ("all", "memory", "tasks"):       # memory questions vs office tasks
+                    pick = lambda rows: [r for r in rows if part == "all"  # noqa: E731
+                                         or (r["process"] == "memory") == (part == "memory")]
+                    dr, hr = pick(d["rows"]), pick(h["rows"])
+                    c = quiz.paired(dr, hr)
+                    state.setdefault("compare", {})[f"{day}-{part}"] = c
+                    print(f"exam day {day} {part}: dreamer {sum(r['correct'] for r in dr)}, "
+                          f"hermes {sum(r['correct'] for r in hr)} of {len(dr)}; only dreamer "
+                          f"{c['only_a']}, only hermes {c['only_b']}, p = {c['p_value']:.3f}",
+                          flush=True)
             state["done"] = day
             save_state(out, state)
     finally:

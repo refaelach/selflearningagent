@@ -152,7 +152,10 @@ def parse_request(text: str) -> str:
     text = (text or "").strip()
     for line in text.splitlines():
         if line.strip().upper().startswith("REQUEST:"):
-            return line.split(":", 1)[1].strip().strip('"')
+            line = line.split(":", 1)[1].strip()
+            while line.lstrip('"').upper().startswith("REQUEST:"):   # the 24B writes it twice
+                line = line.split(":", 1)[1].strip()
+            return line.strip('"')
     first = next((l.strip() for l in text.splitlines() if l.strip()), "")
     return first.strip('"')
 
@@ -240,6 +243,12 @@ def novel_filter(current, dreams: list, known: set, judge, micro: int = 6) -> li
     return [d for d, s in zip(fresh, same) if not s]
 
 
+def drop_claims(judge, dreams: list, micro: int = 6) -> list:
+    """Dreams whose reply does not claim an action the agent should have done with a tool."""
+    claims = J.claims_action(judge, [d.response for d in dreams], micro)
+    return [d for d, c in zip(dreams, claims) if not c]
+
+
 def drop_gate_questions(judge, dreams: list, holdout: list, micro: int = 6) -> list:
     """Never train on a gate question, even reworded: drop a dream the judge says asks the same
     as a held-out probe from its episode."""
@@ -252,13 +261,15 @@ def drop_gate_questions(judge, dreams: list, holdout: list, micro: int = 6) -> l
     return [d for i, d in enumerate(dreams) if i not in hit]
 
 
-def dream_log(dreamt, dreams, edits, real, ungated, novel, chosen) -> list:
+def dream_log(dreamt, dreams, edits, real, ungated, novel, chosen, told=None) -> list:
     """Every dream of a round with its fate, in pipeline order: gate question (word for word),
     no reply, not real (unsupported by the notes), gate question (same meaning), not novel
-    (already known), not selected, selected."""
+    (already known), not selected, selected. told: the real dreams left after drop_claims (when
+    it ran); the rest are "says it acted"."""
     key = lambda d: normalize(d.request)  # noqa: E731  (requests are unique within a round)
     stages = [("gate question", {key(d) for d in dreams}), ("no reply", {key(d) for d in edits}),
-              ("not real", {key(d) for d in real}), ("gate question", {key(d) for d in ungated}),
+              ("not real", {key(d) for d in real}),
+              *([("says it acted", {key(d) for d in told})] if told is not None else []), ("gate question", {key(d) for d in ungated}),
               ("not novel", {key(d) for d in novel}), ("not selected", {key(d) for d in chosen})]
     final = {key(d): d for d in edits}
     rows = []

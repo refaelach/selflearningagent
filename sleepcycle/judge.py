@@ -47,6 +47,26 @@ answer to <question>? Wording and length do not matter. Answer GOOD or BAD only.
 RAW = []  # the judge's last raw replies (debug samples; see gate.recall_and_retention)
 
 
+ANSWER_PROMPT = """<question>
+{question}
+</question>
+<reference>
+{reference}
+</reference>
+<answer>
+{answer}
+</answer>
+<reference> is the right answer to <question>. Does <answer> give that same answer (the same names,
+numbers, dates, places)? Wording does not matter; extra details that do not contradict it are fine.
+Answer SAME or DIFFERENT only."""
+
+CLAIM_PROMPT = """<reply>
+{reply}
+</reply>
+Does <reply> say that the writer did, is doing or will do something in a system (send an email, set a
+reminder, update a sheet, add to payroll, mark a row)? Answer YES or NO only."""
+
+
 def _verdicts(judge, prompts: list, word: str, micro: int) -> list:
     outs = generate_batched(judge, TEACHER_SYSTEM, prompts, micro, max_new_tokens=4)
     RAW[:] = list(outs)
@@ -56,6 +76,20 @@ def _verdicts(judge, prompts: list, word: str, micro: int) -> list:
 def same_details(judge, references: list, answers: list, micro: int = 6) -> list:
     prompts = [SAME_PROMPT.format(reference=r, answer=a) for r, a in zip(references, answers)]
     return _verdicts(judge, prompts, "SAME", micro)
+
+
+def same_answer(judge, questions: list, references: list, answers: list, micro: int = 6) -> list:
+    """Like same_details, with the question shown. Pilot v4: asked "How many hours were ... short?",
+    the bare reference "6" and "paid 6 hours short" were called DIFFERENT."""
+    prompts = [ANSWER_PROMPT.format(question=q, reference=r, answer=a)
+               for q, r, a in zip(questions, references, answers)]
+    return _verdicts(judge, prompts, "SAME", micro)
+
+
+def claims_action(judge, replies: list, micro: int = 6) -> list:
+    """Does the reply claim an action ("I've set the reminder")? An agent with tools must act, not
+    say so: such replies are no lesson for it."""
+    return _verdicts(judge, [CLAIM_PROMPT.format(reply=r) for r in replies], "YES", micro)
 
 
 def same_question(judge, pairs: list, micro: int = 6) -> list:

@@ -419,7 +419,7 @@ def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
     assert st["done"] == 3 and len(st["nights"]) == 3
     assert [d for d, _, _ in naps] == [1, 2, 3]
     assert "Medical group" in naps[0][1] and naps[0][2] >= 1   # world text + tool practice
-    assert "exam_hermes_day03" not in st["compare"] and "3" in st["compare"]
+    assert set(st["compare"]) == {"3-all", "3-memory", "3-tasks"}
     for arm in ("hermes", "dreamer"):
         home = out / arm / "hermes_home"
         cfg = open(home / "config.yaml").read()
@@ -731,3 +731,71 @@ def test_night_with_reworded_holdout_never_trains_on_a_gate_question_before_the_
     assert asked and all(q.startswith("Tell me: ") for q in asked)
     nrem_set = set(trained["nrem"])
     assert {q[len("Tell me: "):] for q in asked} <= nrem_set and not asked & nrem_set
+
+
+def test_memory_questions_take_the_right_value_and_not_the_old_one():
+    t = {x["id"]: x for x in days.exam(5)}
+    g = days.grade_task
+    assert sum(x["process"] == "memory" for x in days.exam(5)) == 20
+    assert sum(x["process"] == "memory" for x in days.exam(3)) == 15
+    assert g(t["mem-holon"], {}, "Shira Azulay. Avi moved to the Haifa project.")
+    assert not g(t["mem-holon"], {}, "Avi Dahan.")
+    assert not g(t["mem-holon-accident"], {}, "Email Shira or Avi about BL/250")
+    assert g(t["mem-ashdod-accident"], {}, "Moran Levi, form BL/250.")
+    assert not g(t["mem-ashdod-accident"], {}, "Yossi, form BL/250.")
+    assert g(t["mem-runaway-cancel"], {}, "His Rav-Kav and his health policy.")
+    assert not g(t["mem-runaway-cancel"], {}, "His rav kav.")
+    assert not g(t["mem-official-date"], {}, "The sheet is right, not the authority's report.")
+
+
+def test_training_stops_once_the_loss_stays_low():
+    from sleepcycle.backends import learned
+    assert not learned([0.001, 0.001], 0.01) and not learned([0.0] * 5, 0.0)
+    assert not learned([0.3, 0.02, 0.005], 0.01) and learned([0.3, 0.01, 0.008, 0.005], 0.01)
+
+
+def test_replies_that_only_claim_an_action_are_no_lesson():
+    from sleepcycle import rem
+    from tests.fakes import FakeGenerator
+    a, b = rem.Dream("e", "remind me", response="I've set the reminder."), \
+        rem.Dream("e", "which form?", response="Form BL/250.")
+    told = rem.drop_claims(FakeGenerator(), [a, b])
+    assert told == [b]
+    rows = rem.dream_log([a, b], [a, b], [a, b], [a, b], told, told, told, told)
+    assert [r["fate"] for r in rows] == ["says it acted", "selected"]
+
+
+def test_dream_request_loses_a_doubled_prefix():
+    from sleepcycle import rem
+    assert rem.parse_request('REQUEST: "REQUEST: which form?"') == "which form?"
+
+
+def test_behaviour_failure_also_gets_the_half_strength_try(tmp_path, monkeypatch):
+    from sleepcycle import night, toolpractice as tp
+    (tmp_path / "day").mkdir()
+    (tmp_path / "day" / "s1.md").write_text(
+        "codename = Bluefin\nlaunch = March 3\nstaging = kestrel-02\n")
+    tools = [{"type": "function", "function": s} for s in office.SCHEMAS]
+    seen = []
+
+    class Tr(FakeTrainer):
+        def train_lora(self, examples, out_dir):
+            path = super().train_lora(examples, out_dir)
+            os.makedirs(out_dir, exist_ok=True)
+            json.dump({"lora_alpha": 128}, open(os.path.join(out_dir, "adapter_config.json"), "w"))
+            return path
+
+        def generator_with(self, adapter):
+            seen.append(adapter)
+            return super().generator_with(str(adapter).replace("_weak", "") if adapter else adapter)
+    real = tp.behavior_score
+
+    def score(gen, probes, ref, **kw):
+        real(gen, probes, ref, **kw)
+        return 1.0 if not seen[-1] or str(seen[-1]).endswith("_weak") else 0.4
+    monkeypatch.setattr(tp, "behavior_score", score)
+    rep = night.run_night(str(tmp_path / "day"), str(tmp_path / "out"), Tr(), DEFAULT,
+                          behavior_probes=tp.probes(_probe_history(), "SYSTEM", tools))
+    assert rep["slept"] and any(w["passed"] for w in rep["weakened"])
+    rows = [json.loads(x) for x in open(tmp_path / "out" / "gate_samples.jsonl")]
+    assert any("base_action" in r for r in rows)

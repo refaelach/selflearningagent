@@ -35,6 +35,9 @@ class TrainConfig:
     # (night 14: 0.625 -> 0.94); MMLU fell on nights 9-11 (140-180 steps) but recovered on 12-13
     # with more, so steps alone do not explain the slide and a tighter cap could cost learning.
     max_train_steps: int = 120
+    # Stop early once the mean loss of the last 3 steps is under this (0 = never): the examples are
+    # known by heart, and more steps only push the model further from the base.
+    stop_loss: float = 0.0
     effective_batch_size: int = 32
     # 8 x 4 = the same 32 per update as 4 x 8, with fewer, fuller GPU passes (48 GB L40S; the
     # 15-day run spent ~31 of a night's ~41 minutes training).
@@ -69,6 +72,10 @@ class SleepConfig:
     # out at least this many (taken from the training share), but never more than max_frac.
     probe_holdout_min: int = 20
     probe_holdout_max_frac: float = 0.4
+    # An agent with tools: no lesson whose reply claims an action ("I've set the reminder"). It
+    # teaches saying instead of doing. Only on nights that are given tool examples or behaviour
+    # probes; the day's real tool calls teach the doing (toolpractice.py).
+    drop_action_claims: bool = True
     # What is held out: False = the fact itself (its question never enters training, so on a short
     # day the gate asks mostly about facts the night did not teach; pilot v4, night 1: 18 taught,
     # 12 others asked, recall 0). True = the wording: every fact is taught and the gate asks the
@@ -233,6 +240,8 @@ AGENTS = {
         expected_architecture="Mistral3ForConditionalGeneration", load_4bit=True,
         tool_format="mistral",
         # Pilot v3 (2026-12-21): at lr 2e-4 all 8 candidates that reached the drift
-        # check kept only 39-81% of the base model's answers (floor: 83%). Half the step size; the gate itself is unchanged.
-        train=TrainConfig(lora_target_regex=_LM_ONLY, learning_rate=1e-4)),
+        # check kept only 39-81% of the base model's answers (floor: 83%). Half the step size; the
+        # gate itself is unchanged. Pilot v4, night 1: loss 0.003 at step 19 of 60, 0.0001 at the
+        # end, and the final adapter acted like the base on 4 of 10 office requests (floor 8).
+        train=TrainConfig(lora_target_regex=_LM_ONLY, learning_rate=1e-4, stop_loss=0.01)),
 }

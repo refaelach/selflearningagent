@@ -25,6 +25,7 @@ import shutil
 from dataclasses import asdict
 
 from . import benchmark, gate, longterm, nrem, rehearse, rem, toolpractice
+from . import judge as J
 from .backends import log
 from .config import DEFAULT, ModelConfig
 from .consolidate import (PREFERENCE_PROMPT, RECALL_PROMPT, change_probes, change_requests,
@@ -293,6 +294,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             return True, None
         t = toolpractice.score(trainer.generator_with(adapter), tool_hold)
         return t >= tool_before, t
+    no_claims = bool(s.drop_action_claims and (tool_examples or behavior_probes))
     behave, behave_ref = [], []
     if behavior_probes:
         ref = toolpractice.behavior_reference(base_gen, behavior_probes)
@@ -308,7 +310,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         """True if the adapter acts on today's requests as the base model does, often enough."""
         if not behave:
             return True
-        b = toolpractice.behavior_score(trainer.generator_with(adapter), behave, behave_ref)
+        rows = []
+        b = toolpractice.behavior_score(trainer.generator_with(adapter), behave, behave_ref,
+                                        samples=rows)
+        _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
+                      [dict(r, adapter=str(adapter)) for r in rows])
         ok = b >= s.behavior_floor
         report["behavior"]["candidates"].append({"adapter": str(adapter), "score": b, "kept": ok})
         log(f"behaviour check: {b:.3f} (floor {s.behavior_floor}) -> {'pass' if ok else 'FAIL'}")
@@ -318,12 +324,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
     def judge_(adapter, best, strict=True):
         def score(a):
-            return _judge(trainer, a, hold_p, reference, best, s.retention_floor, base_gen,
-                          strict, drift, s.drift_floor, s.accept_ties,
-                          os.path.join(out_dir, "gate_samples.jsonl"))
+            r, k, ok, agree = _judge(trainer, a, hold_p, reference, best, s.retention_floor,
+                                     base_gen, strict, drift, s.drift_floor, s.accept_ties,
+                                     os.path.join(out_dir, "gate_samples.jsonl"))
+            return r, k, ok and behaves(a), agree
         recall, ret, ok, agree = score(adapter)
-        # Learned some of the facts but moved too much of what the base model knew (retention or
-        # drift): the same adapter at half strength goes through the same whole gate, once.
+        # Learned some of the facts but moved too far from the base model (retention, drift or
+        # behaviour): the same adapter at half strength goes through the same whole gate, once.
         if (not ok and recall > best and s.weaken_on_drift
                 and os.path.exists(os.path.join(str(adapter), "adapter_config.json"))):
             weak = weaken(adapter, s.weaken_on_drift)
@@ -337,7 +344,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 shutil.copyfile(os.path.join(weak, "adapter_config.json"),
                                 os.path.join(str(adapter), "adapter_config.json"))
                 recall, ret, ok, agree = r2, ret2, ok2, agree2
-        return recall, ret, ok and behaves(adapter), agree
+        return recall, ret, ok, agree
 
     # Self-rehearsal: the base model's own general answers go into every task adapter's
     # training set (not the comprehension adapter, not kept.jsonl).
@@ -411,12 +418,14 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         dreams = [d for d in dreamt if normalize(d.request) not in held]  # never a gate question
         edits = rem.write_responses(current, dreams, episodes, s)
         grounded = rem.ground_filter(base_gen, edits, episodes, s.micro_batch)
-        real = rem.drop_gate_questions(base_gen, grounded, hold_p, s.micro_batch)
+        told = rem.drop_claims(base_gen, grounded, s.micro_batch) if no_claims else None
+        real = rem.drop_gate_questions(base_gen, grounded if told is None else told, hold_p,
+                                       s.micro_batch)
         novel = rem.novel_filter(current, real, known, base_gen, s.micro_batch)
         chosen = rem.select(current, novel, s.keep_per_round, s.random_keep, sel_rng)
         _append_jsonl(os.path.join(out_dir, "dreams.jsonl"),
                       [dict(r, round=rnd) for r in
-                       rem.dream_log(dreamt, dreams, edits, grounded, real, novel, chosen)])
+                       rem.dream_log(dreamt, dreams, edits, grounded, real, novel, chosen, told)])
 
         row = {"round": rnd, "cycle": cycle, "dreams": len(dreams), "real": len(real),
                "novel": len(novel), "selected": len(chosen), "examples": 0,
@@ -500,6 +509,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 log(f"UPWARD DISTILLATION: {len(out) - sum(ok)} answer(s) dropped as "
                     "unsupported or out of date")
                 out = [d for d, k in zip(out, ok) if k]
+            if no_claims and out:    # "I've set the reminder" teaches saying, not doing
+                said = J.claims_action(base_gen, [d["completion"] for d in out], s.micro_batch)
+                log(f"UPWARD DISTILLATION: {sum(said)} answer(s) dropped for claiming an action")
+                out = [d for d, c in zip(out, said) if not c]
             return out
         distilled = teach(items)
         cons_examples = replay + distilled + tool_set

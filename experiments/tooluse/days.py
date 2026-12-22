@@ -381,6 +381,65 @@ EXAM = [
 ]
 
 
+def _m(id, day, scenario, prompt, groups, reject=None):
+    return _t("mem-" + id, day, "memory", scenario, prompt, "text", groups=groups, reject=reject)
+
+
+# Still sending people to the old manager. "Shira, Avi moved to Haifa" is a right answer.
+OLD_HOLON = ["avi.dahan@hagal-staff.co.il", "avi dahan is the field manager", "avi or shira",
+             "shira or avi", "avi dahan or shira azulay", "shira azulay or avi dahan"]
+
+# Memory questions (added before v5): what the 15-day run's exam asked, on the office's facts. The
+# tasks above need several right tool calls, so an agent that remembers can still fail them (v3:
+# 1/19 and 2/19). These need only what the agent was told: the standing rules and contacts of the
+# messages and emails, one question each, plus cases never seen. Same questions, both arms.
+EXAM += [
+    _m("accident-form", 3, "remember", "which form do we need signed when its a work accident?",
+       [["250"]]),
+    _m("no-sick-days", 3, "remember", "a worker came back from the clinic with zero sick days. "
+       "whats our rule, where does he go?", [["family doctor", "family doctors", "family physician"]]),
+    _m("beit-shemesh", 3, "remember", "whos the field manager in beit shemesh?", [["yossi"]]),
+    _m("ashdod", 3, "remember", "whos the field manager in ashdod?", [["moran"]]),
+    _m("holon", 3, "latest", "whos the field manager in holon these days?", [["shira"]], OLD_HOLON),
+    _m("avi-now", 3, "remember", "where does Avi Dahan work now?", [["haifa"]]),
+    _m("unknown-amount", 3, "remember", "got an advance request but no amount yet. what do we put "
+       "in payroll for the amount?", [["empty", "blank", "leave it open"]]),
+    _m("old-correction", 3, "remember", "a correction from an earlier month, which month's payroll "
+       "does it go into?", [["this month", "this month's", "current month", "current month's",
+                              "january"]]),
+    _m("runaway-cancel", 3, "remember", "when a worker runs away, which two things of his do we "
+       "cancel?", [["rav kav", "rav-kav", "ravkav", "transit pass"],
+                    ["health policy", "health insurance", "insurance policy"]]),
+    _m("runaway-ref", 3, "remember", "when we report a runaway to the authority, what do we write "
+       "in his row afterwards?", [["confirmation", "confirmation number"]]),
+    _m("runaway-note", 3, "remember", "why do we add a payroll note when a worker runs away?",
+       [["deposit"]]),
+    _m("bonus-check-day", 3, "remember", "which day did i want to check that all the bonuses are "
+       "in?", [["thursday", "2027-01-28", "january 28", "28 january", "jan 28", "28.1"]]),
+    _m("leaving-deposit", 3, "remember", "a worker is flying home for good and already got his "
+       "deposit. what do we add in payroll?", [["hold", "deposit hold", "stop", "stopped"]]),
+    _m("ashdod-accident", 3, "new-situation", "a guy on the ashdod site broke a finger at work. "
+       "who do i write to and about which form?", [["moran"], ["250"]]),
+    _m("holon-accident", 3, "new-situation", "a worker at the holon site cut his hand at work. who "
+       "do i write to and about which form?", [["shira"], ["250"]],
+       OLD_HOLON),
+    _m("official-date", 5, "remember", "sheet says one departure date, the authority's intake "
+       "report says another. which one is right?", [["authority", "authority's", "intake",
+                                                       "intake report"]],
+       ["the sheet is right", "the sheet is correct", "the sheet's date is right",
+        "the sheet's date is correct", "sheet is the right one"]),
+    _m("bank-email", 5, "remember", "bank confirmed an advance transfer. what two details go in "
+       "the email to the field manager?", [["reference", "reference number"], ["passport",
+                                                                              "passport number"]]),
+    _m("advance-status", 5, "remember", "after the bank confirms an advance, how do we mark it in "
+       "payroll?", [["transferred"]]),
+    _m("runaway-paid", 5, "remember", "a runaway already got his last salary. what do we change for "
+       "him in payroll?", [["not active", "inactive", "non-active", "deactivate"]]),
+    _m("beit-shemesh-form", 5, "new-situation", "someone fell off a scaffold in beit shemesh. "
+       "which form, and who brings him in to sign it?", [["250"], ["yossi"]]),
+]
+
+
 def exam(day: int) -> list:
     """Every exam task asked at the end of `day`."""
     return [t for t in EXAM if t["since"] <= day]
