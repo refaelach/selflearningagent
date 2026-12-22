@@ -369,4 +369,28 @@ Try-out, part 1 (does the check catch v9's agent?): no. Under the short prompt t
 with, v9's agent repeated a call in 3 of 31 finished jobs, all of them jobs it had studied, and in none
 of the 7 held-out ones. So the check was changed before the run: held-out jobs are shown under the
 agent's real prompt with every tool, and the job must end with a plain reply (any further call fails).
-Whether that catches v9's agent is being tested now.
+
+Part 1 again, with the changed check, and part 2 (retrain with the endings). Share of finished jobs
+that end with a plain reply, under the agent's real prompt (11,566 characters and 46 tools):
+
+| | before sleep | v9 after night 1 | retrained |
+|---|---|---|---|
+| Held-out jobs (what the check uses) | 7 of 7 | 1 of 7 | 7 of 7 |
+| Jobs studied by the retrained agent | 24 of 24 | 5 of 24 | 24 of 24 |
+| Moments from 5 live requests in Hermes | 8 of 8 | 2 of 8 | 8 of 8 |
+
+So the changed check rejects v9's agent and passes the other two. Live in Hermes, v9's agent looped on
+3 of 6 requests (a leak, a lost key, no power: all needing a rule learned that night) and not on the
+other 3 (a dictated email, a reminder, "thanks"). The usual pattern: do the job, save a note, do it again.
+
+What the retrained agent kept, next to v9's (small counts):
+
+| | before sleep | v9 after night 1 | retrained |
+|---|---|---|---|
+| Held-out cases of the rules (6) | 0.33 | 0.83 | 1.0 |
+| Held-out calls of the day (3) | 0 | 0.67 | 0.33 |
+| Same first action as before sleep | - | 0.882 | 0.941 |
+| General knowledge (of 570) | 446 | 432 | 430 |
+
+General knowledge still falls by more than the 2-point limit (-2.8). Weaker and shorter versions of
+the training are being compared for that. The day-1 exam in full Hermes (part 3) is not run yet.
