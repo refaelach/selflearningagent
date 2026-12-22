@@ -77,7 +77,8 @@ What you know about how things are done here (oldest first; if two lines disagre
 </notes>
 Act on the user's message now with your tools, the way the notes say. If the notes say someone must
 be asked or something must be checked first, do that first and nothing after it yet. Use only names,
-addresses and numbers from the notes or the message."""
+addresses and numbers from the notes or the message. The tools in your list are connected and work:
+if one of them can do it, call it; do not say you have no tools or explain how the user could do it."""
 
 CHECK_PROMPT = """{today}How things are done:
 {fact}
@@ -100,7 +101,10 @@ IS_STYLE_PROMPT = """A line from your user's work chat:
 
 Is this a standing wish about how something should be WRITTEN from now on: its length, its order, its
 first or last words, its subject line, how dates or numbers look, its tone? Who to write to, which
-system to use, a plain fact, or one message asked for once is NO.
+system to use, what to do with a request, a plain fact, or one message asked for once is NO.
+
+"start every report with the total" is STYLE. "invoices go to the accountant" is NO. "parking is
+40 a day" is NO. "write the hours in the table" is NO: it says where, not how it should read.
 Answer STYLE or NO only."""
 
 FOLLOWS_PROMPT = """Your user set this standing rule for how they want things written:
