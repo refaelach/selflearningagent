@@ -716,3 +716,25 @@ no reminder for it), did not enter the approved 1,500 NIS advance, and set the d
 worker.
 
 During the day 3 exam (15:57) the pilot was restarted once, only to move the box's switch-off time to 01:56.
+
+**Day 3 exam (16:20).** 83 evening questions: dreamer 48, regular 29; only the dreamer right 20, only the regular 1,
+p = 0.00002. The five extra office tasks in the exam: 1 against 0.
+
+| type | dreamer | regular | of |
+|---|---|---|---|
+| business facts | 13 | 9 | 17 |
+| how we work | 12 | 9 | 14 |
+| doing it | 7 | 5 | 16 |
+| preferences | 6 | 3 | 14 |
+| not known | 5 | 3 | 14 |
+| changed facts | 5 | 0 | 8 |
+
+The lead as a share: 22 points on day 1, 16 on day 2, 23 on day 3. All answers were read by hand; no grade was changed.
+What to keep in mind:
+- 13 of the 20 questions only the dreamer got right are on things told on day 3, the day all 7 of the regular
+  agent's own notes failed to save. On the other questions it is 7 against 1 (p = 0.07). The dreamer practises writing
+  notes at night, so its working notes may themselves come from sleep; this run does not show that.
+- The new deposit (750) was right although the night's fact log had missed it: it stood in the dreamer's notes.
+- It lost facts it had on day 2: the managers in Ashdod and Beit Shemesh ("I don't have that information") and why
+  Ramesh gets a bonus (made up). Holon's manager is still wrong.
+- It still makes things up on 9 of 14 "not known" questions; the regular agent on 11.
