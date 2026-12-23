@@ -913,8 +913,8 @@ seen, so it explains the week and does not change its verdict.
 | dreamer | night 5, main training (thrown out) | **58** | **31** | 15 | 6 | 6 | 0 | 3 |
 
 - The night kept its worse training. The thrown-out one beats it 20 : 3 (p < 0.001), and the regular agent 40 : 7. With it the
-  lead on day 5 would have been 29 points (22 on day 1). It is not a pass: it was looked at afterwards, and its general
-  knowledge was not measured when this was written.
+  lead on day 5 would have been 29 points (22 on day 1). Its general knowledge is 446 of 570, the same as before any
+  sleep. It is still not a pass: it was looked at afterwards, and the night did not keep it.
 - Most of the lead is in the notes the dreamer wrote while asleep: with no training they beat the regular agent 25 : 2.
 - What training adds on top of those notes is not proven: 18 : 8 for the thrown-out one (p = 0.08), 10 : 5 for night 3 (p = 0.30).
   The gain is in facts and how-to (19 to 31 of 37).
