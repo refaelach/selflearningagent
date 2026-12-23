@@ -661,3 +661,24 @@ Day 2's office tasks, before that night: the regular agent 7 of 10, the dreamer 
 Known limits: some questions share a fact (two at most), so they are not fully independent and p is a
 little too good. The week and the night were developed together over several tries, so a win here must be
 repeated on a business written afterwards, run once.
+
+**Day 2 exam (61 questions, 14:12).** Dreamer 38, regular 28; only the dreamer right 15, only the regular 5, p = 0.041.
+
+| type | dreamer | regular | of |
+|---|---|---|---|
+| business facts | 16 | 11 | 16 |
+| how we work | 9 | 8 | 12 |
+| doing it | 5 | 4 | 11 |
+| preferences | 3 | 4 | 10 |
+| not known | 4 | 1 | 9 |
+| changed facts | 1 | 0 | 3 |
+
+All 61 answer pairs were read by hand; no grade was changed. What to keep in mind:
+- The dreamer sat this exam after a redone night 2 (above), so the p-value is not a clean test.
+- The lead is smaller than on day 1 as a share: 16 points (38 against 28 of 61), on day 1 22 points (21 against 14 of 32).
+- Nearly all of it is facts and saying "I don't have that". Doing it is 5 against 4, preferences 3 against 4.
+- The dreamer names Yossi Peretz as Holon's manager. The night had caught the change to Shira Azulay, but the
+  agent did not learn it.
+- It still makes things up on 5 of 9 "not known" questions (a phone number, a wifi password, an alarm code); the regular
+  agent on 8 of 9.
+- It put extra hours into payroll without asking the field manager first, a rule it was taught.
