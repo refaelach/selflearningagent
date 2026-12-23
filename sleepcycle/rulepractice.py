@@ -564,7 +564,7 @@ def told(gen, rules: list, probe: dict, claims, micro: int = 6) -> list:
     outs = generate_batched(gen, TEACHER_SYSTEM, [TELL_PROMPT.format(fact=f) for _, f in rules],
                             micro, max_new_tokens=80)
     rows = []
-    for o in outs:
+    for (_, fact), o in zip(rules, outs):
         req = " ".join((o or "").split()).strip('"')
         if len(req) < 8:
             continue
@@ -572,7 +572,7 @@ def told(gen, rules: list, probe: dict, claims, micro: int = 6) -> list:
         text = gen.complete(with_message(probe, req, TOLD_SYSTEM), max_new_tokens=120)[0]
         msg = parse_reply(text)
         if not msg.get("tool_calls") and (msg.get("content") or "").strip():
-            rows.append(example(messages, msg["content"].strip(), req, kind="chat"))
+            rows.append(example(messages, msg["content"].strip(), req, kind="chat", fact=fact))
     drop = claims([r["completion"] for r in rows]) if rows else []
     return [r for r, d in zip(rows, drop) if not d]
 

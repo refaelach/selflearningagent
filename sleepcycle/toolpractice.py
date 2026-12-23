@@ -188,40 +188,31 @@ def noted(gen, items: list, tool: str, max_new_tokens: int = 200) -> list:
             if notes(gen.complete(x["messages"], max_new_tokens=max_new_tokens)[0], tool)]
 
 
-def note_practice(gen, told: list, top: list, day: list, tool: str, style: str = "hermes") -> tuple:
-    """(told, lessons, held out). told: things said in passing, each with a plain reply. Under its
-    whole real prompt (top) the base model writes many of them down with its notes tool. A lesson to
-    just reply to those would teach the agent to stop taking notes, so they leave `told`: every
-    second one becomes a lesson to write the note the base model wrote, the others are the check.
-    A lesson borrows its short prompt, which offers the notes tool, from one of the day's own notes,
-    and is kept only if its call has the fields of a note that worked."""
-    worked = [e for e in day if notes(e["completion"], tool)]
-    fields = {tuple(sorted(json.loads(c["function"]["arguments"] or "{}"))) for e in worked
-              for c in parse_reply(e["completion"]).get("tool_calls") or []
-              if c["function"]["name"] == tool}
-    plain, lessons, held = [], [], []
+def note_practice(told: list, noted_today: list, held_today: list, top: list, tool: str) -> tuple:
+    """(told, lessons, held out). told: rules said in passing in new words, each with a plain reply;
+    x["fact"] is the line the user really said. Where the agent wrote that line down today, a lesson
+    to just reply would teach it to stop taking notes: every second one is taught with the agent's
+    own note instead, the others are the check, asked under its whole real prompt (top) together with
+    the day's own held-out notes. On its own the base model writes few single remarks down (1 of 7 in
+    a test on v10's day 1), so the day is the model answer, not a new try."""
+    flat = lambda t: " ".join(str(t).lower().split())  # noqa: E731
+    by = [(flat(e["prompt"]), e) for e in noted_today + held_today if notes(e["completion"], tool)]
+    plain, lessons = [], []
+    held = [in_full(e, top) for e in held_today if notes(e["completion"], tool)]
+    n = 0
     for x in told:
-        full = in_full(x, top)
-        msg = parse_reply(gen.complete(full["messages"], max_new_tokens=300)[0])
-        calls = msg.get("tool_calls") or []
-        if not any(c["function"]["name"] == tool for c in calls):
+        fact = flat(x.get("fact") or "")
+        hit = next((e for q, e in by if fact and (fact in q or q in fact)), None)
+        if hit is None:
             plain.append(x)
             continue
-        if len(lessons) > len(held):
-            held.append(full)
+        n += 1
+        if n % 2 == 0:
+            held.append(in_full(x, top))
             continue
-        try:
-            good = len(calls) == 1 and tuple(sorted(json.loads(
-                calls[0]["function"]["arguments"] or "{}"))) in fields
-        except ValueError:
-            good = False
-        if not good:
-            held.append(full)               # still a thing to write down, only not a model answer
-            continue
-        messages = [m for m in worked[-1]["messages"] if m["role"] in ("system", "tools")] \
+        messages = [m for m in hit["messages"] if m["role"] in ("system", "tools")] \
             + [m for m in x["messages"] if m["role"] not in ("system", "tools")]
-        lessons.append(dict(x, messages=messages, kind="tool",
-                            completion=call_text(_short_ids(msg), style)))
+        lessons.append(dict(x, messages=messages, kind="tool", completion=hit["completion"]))
     return plain, lessons, held
 
 

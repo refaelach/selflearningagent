@@ -1365,38 +1365,36 @@ def _notes_tool():
 
 def test_what_it_is_told_is_taught_as_a_note_when_it_has_a_notes_tool():
     from sleepcycle import rulepractice as rp
-    from sleepcycle.hermes_format import call_text
+    from sleepcycle import rulepractice as rp
     tools = _office_tools() + [_notes_tool()]
     for style in ("hermes", "mistral"):
-        write = lambda args: call_text({"role": "assistant", "content": None, "tool_calls": [  # noqa: E731
-            _call("x", "memory", args)]}, style)
+        day = [m for i, said in enumerate(["the office is at 8 HaMelacha", "vans go via Moran, a day before",
+                                           "payslips go to Galit"]) for m in (
+            {"role": "user", "content": said},
+            {"role": "assistant", "content": None, "tool_calls": [
+                _call(f"m{i}", "memory", {"target": "memory", "add": said})]},
+            {"role": "tool", "tool_call_id": f"m{i}", "content": '{"success": true}'},
+            {"role": "assistant", "content": "Got it."})]
+        a, vans, slips = toolpractice.examples(day, "SHORT", tools, style=style)
+        probe = toolpractice.probes(_probe_history(), "SHORT", _office_tools(), style=style)[0]
+        told = [rp.example(rp.with_message(probe, t), "Got it.", t, kind="chat", fact=f) for t, f in (
+            ("Moran does the vans", "vans go via Moran, a day before"),
+            ("Galit does payslips", "Payslips go to Galit"), ("mark it in his row", "mark it"))]
+        top = toolpractice.head("THE WHOLE PROMPT", tools, style)
+        plain, learn, held = toolpractice.note_practice(told, [a, vans], [slips], top, "memory")
+        assert [x["prompt"] for x in plain] == ["mark it in his row"]        # it acted on that one
+        (x,) = learn
+        assert x["prompt"] == "Moran does the vans" == x["messages"][-1]["content"]
+        assert x["completion"] == vans["completion"] and x["kind"] == "tool"
+        assert "memory" in json.dumps(x["messages"][:-1])                    # the tool is on offer
+        assert [h["prompt"] for h in held] == ["payslips go to Galit", "Galit does payslips"]
+        assert all("THE WHOLE PROMPT" in json.dumps(h["messages"]) for h in held)
 
         class Gen:
             def complete(self, messages, **kw):
-                assert "THE WHOLE PROMPT" in json.dumps(messages)
-                said = messages[-1]["content"]
-                text = ("Hi!" if "hello" in said else write({"add": said}) if "half" in said
-                        else write({"target": "memory", "add": said}))
-                return text, 0, 5
-        day = toolpractice.examples([
-            {"role": "user", "content": "the office is at 8 HaMelacha"},
-            {"role": "assistant", "content": None, "tool_calls": [
-                _call("m1", "memory", {"target": "memory", "add": "office: 8 HaMelacha"})]},
-            {"role": "tool", "tool_call_id": "m1", "content": '{"success": true}'},
-            {"role": "assistant", "content": "Got it."}], "SHORT", tools, style=style)
-        probe = toolpractice.probes(_probe_history(), "SHORT", _office_tools(), style=style)[0]
-        told = [rp.example(rp.with_message(probe, t), "Got it.", t, kind="chat")
-                for t in ("hello", "vans via Moran", "payslips to Galit", "half a note", "lot 6")]
-        top = toolpractice.head("THE WHOLE PROMPT", tools, style)
-        plain, learn, held = toolpractice.note_practice(Gen(), told, top, day, "memory", style)
-        assert [x["prompt"] for x in plain] == ["hello"]
-        assert [x["prompt"] for x in learn] == ["vans via Moran", "lot 6"]
-        assert [x["prompt"] for x in held] == ["payslips to Galit", "half a note"]
-        assert all(toolpractice.notes(x["completion"], "memory") and x["kind"] == "tool"
-                   and '"memory"' in json.dumps(x["messages"]).replace('\\\\"', '"').replace('\\"', '"')
-                   and x["messages"][-1]["content"] == x["prompt"] for x in learn)
-        assert len(toolpractice.noted(Gen(), held, "memory")) == 2
-        assert toolpractice.note_practice(Gen(), told, top, [], "memory", style)[1] == []
+                return (vans["completion"] if "Galit" in messages[-1]["content"] else "Hi"), 0, 5
+        assert len(toolpractice.noted(Gen(), held + told, "memory")) == 3
+        assert toolpractice.note_practice(told, [], [], top, "memory") == (told, [], [])
 
 
 def test_a_doubled_tool_marker_is_still_read_as_the_call_it_is():

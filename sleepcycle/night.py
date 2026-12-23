@@ -281,7 +281,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
     # RULE PRACTICE: how-to rules used on new cases with the real tools, by the base model with
     # the notes open. The student learns the action without the notes.
-    howto, rule_train, rule_hold, chat, unknown, note_hold = [], [], [], [], [], []
+    howto, rule_train, rule_hold, chat, unknown, note_hold, note_bed = [], [], [], [], [], [], 0
     prefs = ([(first_id, l) for l in new_prefs]
              + [(longterm.MEMORY_ID, l) for l in old_prefs])[:s.preference_rules]
     if new_howto or old_howto or prefs:
@@ -307,10 +307,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         if real_head and s.notes_tool:     # told at work, the base model writes these down
             n_told = len(chat)
             chat, note_train, note_hold = toolpractice.note_practice(
-                base_gen, chat, real_head, tool_set, s.notes_tool, cfg.tool_format)
+                chat, tool_train, tool_hold, real_head, s.notes_tool)
             tool_set = tool_set + note_train
-            log(f"NOTES: the base model writes down {n_told - len(chat)} of {n_told} things it is "
-                f"told -> {len(note_train)} to learn, {len(note_hold)} held out")
+            note_bed = len(toolpractice.noted(self_gen, note_hold, s.notes_tool))
+            log(f"NOTES: {n_told - len(chat)} of {n_told} rules told were written down today -> "
+                f"{len(note_train)} new to learn, {len(note_hold)} held out (bedtime {note_bed})")
         if s.unknown_practice:
             near = [f"{x['topic']}: {x['value']}" for x in reversed(sheet)]
             unknown = rulepractice.not_told(base_gen, near, behavior_probes[0], "\n".join(
@@ -461,12 +462,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             if not ok:
                 return False
         if note_hold:
-            b = len(toolpractice.noted(trainer.generator_with(adapter), note_hold,
-                                       s.notes_tool)) / len(note_hold)
-            ok = b >= s.notes_floor
-            report.setdefault("notes", []).append(
-                {"adapter": str(adapter), "of": len(note_hold), "score": b, "kept": ok})
-            log(f"still writes notes: {b:.3f} of {len(note_hold)} (floor {s.notes_floor}) -> "
+            b = len(toolpractice.noted(trainer.generator_with(adapter), note_hold, s.notes_tool))
+            ok = b >= s.notes_floor * note_bed
+            report.setdefault("notes", []).append({"adapter": str(adapter), "of": len(note_hold),
+                                                   "bedtime": note_bed, "wrote": b, "kept": ok})
+            log(f"still writes notes: {b} of {len(note_hold)} (bedtime {note_bed}) -> "
                 f"{'pass' if ok else 'FAIL'}")
             if not ok:
                 return False

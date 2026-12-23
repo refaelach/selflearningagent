@@ -135,10 +135,10 @@ class SleepConfig:
     # real prompt (toolpractice.in_setting). 0 = off: all under the short prompt.
     real_setting: int = 0
     real_setting_chars: int = 21000
-    # The harness's own notes tool ("" = it has none). What the agent is told in passing and the base
-    # model would write down is taught, and checked, as writing it down; a kept adapter still writes
-    # at least this share of the held-out ones. Up to real_setting / 4 notes are studied in the real
-    # setting on top of the above. Pilot v10: after night 1 the agent had stopped taking notes.
+    # The harness's own notes tool ("" = it has none). What the agent wrote down today is also taught
+    # in new words, and the night checks that a kept adapter still writes things down: at least this
+    # share of what the agent does at bedtime on the held-out ones. Up to real_setting / 4 notes are
+    # studied in the real setting, on top. Pilot v10: after night 1 the agent had stopped taking notes.
     notes_tool: str = "memory"
     notes_floor: float = 0.5
     stop_floor: float = 0.9
