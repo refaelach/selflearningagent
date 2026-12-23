@@ -27,7 +27,7 @@ class Brain:
 
     # Hermes asks for up to ~3.3k tokens for a compression summary and retries a reply cut at the
     # cap only when it is told so (finish_reason "length"); 512 silently cut summaries.
-    def __init__(self, trainer, cfg, work_dir: str, max_new_tokens: int = 4096):
+    def __init__(self, trainer, cfg, work_dir: str, max_new_tokens: int = 2048):
         self.trainer, self.cfg, self.work_dir = trainer, cfg, work_dir
         self.max_new_tokens = max_new_tokens
         self.lock = threading.Lock()
@@ -82,9 +82,12 @@ class Brain:
                                                     temperature=float(body.get("temperature") or 0))
         msg = parse_reply(text)
         finish = finish_reason(msg, n_out, max_new)
-        self._log({"t": round(t0, 1), "secs": round(time.time() - t0, 1), "in": n_in,
-                   "out": n_out, "max": max_new, "asked": body.get("max_tokens"),
-                   "finish": finish, "adapter": adapter})
+        row = {"t": round(t0, 1), "secs": round(time.time() - t0, 1), "in": n_in,
+               "out": n_out, "max": max_new, "asked": body.get("max_tokens"),
+               "finish": finish, "adapter": adapter}
+        if n_out > 700:                     # longer than any honest reply so far: keep a look at it
+            row["text"] = text[:300] + " ... " + text[-300:]
+        self._log(row)
         return {"id": f"chatcmpl-{int(time.time() * 1000)}", "object": "chat.completion",
                 "created": int(time.time()), "model": body.get("model", MODEL_NAME),
                 "choices": [{"index": 0, "message": msg, "finish_reason": finish}],

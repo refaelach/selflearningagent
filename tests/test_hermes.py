@@ -47,7 +47,7 @@ def test_finish_reason_reports_the_cap():
     assert finish_reason({"content": "x"}, 4096, 4096) == "length"
     assert finish_reason({"content": "x"}, 10, 4096) == "stop"
     assert finish_reason({"tool_calls": [{}]}, 10, 4096) == "tool_calls"
-    assert Brain(FakeTrainer(), DEFAULT, "/tmp/x").max_new_tokens == 4096
+    assert Brain(FakeTrainer(), DEFAULT, "/tmp/x").max_new_tokens == 2048
 
 
 def test_server_naps_resets_and_freezes(tmp_path):

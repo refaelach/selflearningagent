@@ -605,6 +605,13 @@ takes a name with an address, and a message gets at most 40 steps (Hermes's own 
 largest honest message took about 12). Day 1 is kept: no email in either agent's exam was refused.
 Day 2 starts again from its first message; the dreamer had not started it.
 
+**A second change on day 2 (10:20).** The regular agent finished day 2 (7 of 10 tasks). The dreamer got
+stuck after message 3, in Hermes's own background review (it asks the agent to update its skills): one
+reply ran to the 4,096-token cap in 6 minutes, and Hermes asks for up to four more. Two changes in the
+model server, both agents: a reply that only repeats one piece over and over is ended there, and a reply
+is at most 2,048 tokens (the longest honest one so far: 664). The dreamer starts day 2 again; the
+regular agent's day 2 is kept, none of its replies came near either limit.
+
 Known limits: some questions share a fact (two at most), so they are not fully independent and p is a
 little too good. The week and the night were developed together over several tries, so a win here must be
 repeated on a business written afterwards, run once.

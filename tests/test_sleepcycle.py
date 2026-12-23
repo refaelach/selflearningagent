@@ -1300,3 +1300,13 @@ def test_standing_rules_get_tasks_where_they_apply_and_plain_facts_do_not(tmp_pa
     taught = [x for k, (m, _) in trainer.adapters.items() if "consolidated" in k for x, _ in m]
     assert any("status format" in q for q in taught)
     assert not any("For the report, what is the codename" in q for q in taught)
+
+
+def test_looping_sees_only_a_reply_that_repeats_itself():
+    from sleepcycle.backends import looping
+    assert looping(list(range(50)) * 4) and looping([7] * 200)
+    assert looping(list(range(300)) + list(range(100)) * 4)          # a good start, then a loop
+    assert not looping([7] * 100) and not looping(list(range(50)) * 3)
+    assert not looping([i * i % 97 + i // 9 for i in range(600)])
+    # a list of rows that differ by their number is not a loop
+    assert not looping([t for i in range(60) for t in (1, 2, 1000 + i, 3, 4)])

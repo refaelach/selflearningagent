@@ -52,6 +52,16 @@ def token_micro(micro: int, longest: int, budget: int) -> int:
     return max(1, min(int(micro or 1), budget // longest))
 
 
+def looping(rows: list, least: int = 160, times: int = 4) -> bool:
+    """Do these tokens end in one piece said over and over (at least `times` times and `least`
+    tokens)? A reply that got there never comes back: greedy text repeats itself for good."""
+    for p in range(1, 121):
+        n = p * max(times, -(-least // p))
+        if n <= len(rows) and rows[-n:-p] == rows[-n + p:]:
+            return True
+    return False
+
+
 def shared_start(a: list, b: list) -> int:
     """How many tokens two prompts share from the start."""
     n = min(len(a), len(b))
@@ -549,14 +559,25 @@ class HFGenerator:
         rows = ids[0].tolist()
         cache, _ = _PREFIXES.take(rows)
 
+        start = ids.shape[1]
+
+        def stuck(rows, scores, **kw):           # looked at every 32 tokens: end an endless reply
+            n = rows.shape[1] - start
+            done = n >= 160 and n % 32 == 0 and looping(rows[0, -600:].tolist()
+                                                        if n > 600 else rows[0, start:].tolist())
+            if done:
+                log(f"a reply that only repeated itself was ended after {n} tokens")
+            return torch.full((rows.shape[0],), done, dtype=torch.bool, device=rows.device)
+
         def reply(cache):
             with torch.no_grad():
                 return model.generate(ids, attention_mask=torch.ones_like(ids),
                                       past_key_values=cache, use_cache=True,
                                       max_new_tokens=max_new_tokens, do_sample=temperature > 0,
                                       temperature=max(temperature, 1e-5),
+                                      stopping_criteria=StoppingCriteriaList([stuck]),
                                       pad_token_id=tok.pad_token_id)
-        from transformers import DynamicCache
+        from transformers import DynamicCache, StoppingCriteriaList
         cache = cache if cache is not None else DynamicCache()
         try:
             out = reply(cache)
