@@ -633,13 +633,13 @@ already taken it: 28 of 61.
 (5 at bedtime, the same as in the night) and 17 of 24 requests (0.71, floor 0.8). So the first explanation above
 was not the main one. Reading the lessons and the misses showed two real faults, both ours:
 
-- *Lessons on whom to write to were lost.* 27 practised emails were right; 17 did not reach the training,
-  among them every one on payslips, the insurance agent, who is on call and the apartments. The check that
+- *Lessons on whom to write to were lost.* 27 practice cases were right; 17 did not reach the training,
+  among them every one on payslips, the insurance agent, who is on call and the apartments (12 of 12). The check that
   emails follow the user's wishes took "start the subject with his serial number" (field managers only) for
   a wish about every email.
 - *Messages of the harness were studied as the user's requests.* Hermes itself writes "[System: Continue now
-  ...]" when the agent stops half way. The night learned whatever the agent did next as the answer to it. Six of
-  the seven requests missed in the second judging came after such a day.
+  ...]" when the agent stops half way. The night learned whatever the agent did next as the answer to it. Five of
+  the seven requests missed in the second judging were such messages.
 
 Fixed: an email is rewritten to follow the wishes and its lesson is dropped only if the rewrite cannot be
 used, never the last one of a rule; harness messages are no requests, lessons or lines of the day. A first
