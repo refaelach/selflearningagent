@@ -737,4 +737,4 @@ What to keep in mind:
 - The new deposit (750) was right although the night's fact log had missed it: it stood in the dreamer's notes.
 - It lost facts it had on day 2: the managers in Ashdod and Beit Shemesh ("I don't have that information") and why
   Ramesh gets a bonus (made up). Holon's manager is still wrong.
-- It still makes things up on 9 of 14 "not known" questions; the regular agent on 11.
+- It is still wrong on 9 of 14 "not known" questions, nearly always with a made-up answer; the regular agent on 11.
