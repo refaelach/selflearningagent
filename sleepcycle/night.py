@@ -250,7 +250,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     picked, missed_old = None, []
     if memory is not None:            # LONG-TERM: update the store, replay what matters
         store = longterm.update(memory, sheet, day, today_text)
-        longterm.forget_context(store, [o.split(": ", 1)[-1]
+        longterm.forget_context(store, [o.rsplit(": ", 1)[-1]
                                         for _, o, _ in changed_facts(replaced)])
         longterm.save(os.path.join(out_dir, "longterm.json"), store)
         old = [f for f in store if f.added < day]
@@ -264,7 +264,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         missed_old = [(longterm.MEMORY_ID, f"{f.topic}: {f.value}")
                       for f in picked if store.index(f) in miss]
         before = len(replay or [])
-        stale = [o.split(": ", 1)[-1] for _, o, _ in changed_facts(replaced)]
+        stale = [o.rsplit(": ", 1)[-1] for _, o, _ in changed_facts(replaced)]
         text_of = lambda e: f"{e.get('prompt', '')} {e.get('completion', '')}"  # noqa: E731
         replay = [e for e in (replay or [])
                   if (any(from_line(f.value, text_of(e)) for f in picked)

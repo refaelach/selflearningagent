@@ -759,6 +759,46 @@ def test_factlog_one_change_retires_only_the_fact_the_line_names():
     assert len(sheet) == 4
 
 
+def test_factlog_keeps_changes_said_by_name_in_long_labels_or_with_another_article():
+    from sleepcycle.factlog import factlog, parse_ops
+
+    class Scripted:
+        def __init__(self, replies):
+            self.replies = list(replies)
+
+        def generate_many(self, system, prompts, **kw):
+            return [self.replies.pop(0) for _ in prompts]
+
+    def run(notes, line, *replies):
+        judge, sheet = Scripted(replies), []
+        factlog(judge, [Episode("m", notes), Episode("d", line)], seed="m", sheet=sheet)
+        assert judge.replies == []
+        return [f"{f['topic']}: {f['value']}" for f in sheet]
+
+    assert parse_ops("ADD | orders: Dana Levi: discount: 5%") == [
+        ("ADD", None, "orders: dana levi: discount", "5%")]
+    # one value of one person, not a whole new line about the topic
+    assert run("note: orders: dana levi 77: discount: 5%", "Small fix: Dana's discount should be 8%, not 5%.",
+               "UPDATE 1 | orders: Dana Levi 77: discount: 8%", "YES") == [
+        "orders: dana levi 77: discount: 8%"]
+    # the line says only the name; the sheet has the whole of it
+    notes = "note: keys: Omer (omer@x.com)\nnote: north branch: Noa Bar (haifa, noa@x.com)"
+    line = "Omer gave the keys to Noa. from now on ask her"
+    assert run(notes, line, "UPDATE 1 | keys: Noa Bar (haifa, noa@x.com)", "NONE", "YES") == [
+        "north branch: Noa Bar (haifa, noa@x.com)", "keys: Noa Bar (haifa, noa@x.com)"]
+    # ... but a detail that stands nowhere is still made up
+    assert run(notes, line, "UPDATE 1 | keys: Noa Bar (eilat branch, second floor)",
+               "NONE")[0].startswith("keys: Omer")
+    # another article is the same label
+    assert run("note: the tax office contact: Gadi", "we have a new tax office contact, Lihi",
+               "UPDATE 1 | tax office contact: Lihi", "YES") == ["tax office contact: Lihi"]
+    # "changed" to what it already says: nothing is replaced, and the new one next to it is asked about
+    notes = "note: manager: Avi (holon)\nnote: manager: Moran (ashdod)"
+    line = "From today Shira is the manager in Holon, Avi moved"
+    assert run(notes, line, "UPDATE 1 | manager: Avi (holon)\nADD | manager: Shira (holon)", "ANSWER: 1",
+               "ANSWER: 2", "YES") == ["manager: Moran (ashdod)", "manager: Shira (holon)"]
+
+
 def test_factlog_picks_by_meaning_when_the_words_do_not_say_which_fact_changed():
     from sleepcycle.factlog import factlog
 

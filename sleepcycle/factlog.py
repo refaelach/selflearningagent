@@ -156,10 +156,10 @@ def named_facts(slots: list, i: int, line: str, skip=()) -> list:
     """The live facts with slot i's topic that the line may be about, one slot per value: [i] when
     the topic has one value, else those that share most words with the line. One left: the words
     settle it. Several: they do not. skip: slots this line already replaces."""
-    topic = normalize(slots[i]["topic"])
+    topic = slots[i]["topic"]
     same, seen = [], set()
     for j, sl in enumerate(slots):
-        if sl is None or j in skip or normalize(sl["topic"]) != topic:
+        if sl is None or j in skip or not same_topic(sl["topic"], topic):
             continue
         if normalize(sl["value"]) not in seen:
             seen.add(normalize(sl["value"]))
@@ -206,6 +206,30 @@ def new_amount(old: str, new: str) -> bool:
             and unit == number.sub(" ", new).lower().split())
 
 
+def same_topic(a: str, b: str) -> bool:
+    """The same label, an article aside ("the vat reports contact" ~ "vat reports contact")."""
+    key = lambda t: [w for w in normalize(t).split() if w not in ("the", "a", "an")]  # noqa: E731
+    return key(a) == key(b)
+
+
+def split_fact(text: str) -> tuple:
+    """(topic, value) of "topic: value"; a label can have parts ("payroll: Ravi Kumar: bonus: 500 NIS"
+    is the bonus of one worker, not one more thing about payroll). ("", "") if it is no such line."""
+    topic, sep, value = text.rpartition(": ")
+    if not sep:
+        topic, sep, value = text.partition(":")
+    topic, value = topic.strip().strip('"'), value.strip().strip('"')
+    return (topic, value) if sep and topic and value else ("", "")
+
+
+def on_sheet(value: str, line: str, slots: list) -> bool:
+    """The value stands on the sheet word for word and the line names it by part of it: "ask Shira from
+    now on", where the sheet has "Shira Azulay (Holon, shira@...)"."""
+    name = tokens(re.split(r"[(<,]", value)[0]) - _STOP
+    return bool(name & tokens(line)) and any(
+        sl is not None and normalize(sl["value"]) == normalize(value) for sl in slots)
+
+
 def left_out(line: str, values: list) -> list:
     """The sentences of a line that say something checkable (a number, an address, a change) and hold
     none of the values its facts have."""
@@ -238,9 +262,9 @@ def parse_ops(text: str) -> list:
         n = int(n) if n else None
         topic = value = None
         if rest and ":" in rest:
-            topic, value = (x.strip().strip('"') for x in rest.split(":", 1))
+            topic, value = split_fact(rest)
             topic = topic.lower()
-            if not value or topic in _JUNK_TOPICS or len(topic) > 80 or normalize(topic) == normalize(value):
+            if not value or topic in _JUNK_TOPICS or len(topic) > 120 or normalize(topic) == normalize(value):
                 topic = value = None
         if op in ("UPDATE", "ADD") and topic is None:
             continue
@@ -273,10 +297,9 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
         if not b:
             continue
         if seed is not None and episodes[flat[k][0]].id == seed:
-            topic, sep, value = b.partition(": ")
-            if sep and topic.strip() and value.strip():
-                slots.append({"topic": topic.strip(), "value": value.strip(), "line": k,
-                              "weak": False})
+            topic, value = split_fact(b)
+            if topic and value:
+                slots.append({"topic": topic, "value": value, "line": k, "weak": False})
                 line_facts[k].append(len(slots) - 1)
             continue
         prompt = LOG_PROMPT.format(sheet=render_sheet(slots), context=context(k), line=b)
@@ -284,7 +307,9 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
         if trace is not None:
             trace.append({"step": "log", "prompt": prompt, "reply": reply})
         cue = bool(CUE_WORDS.search(b))
-        said = [v for op, n, _, v in parse_ops(reply) if op != "SAME" and grounded(v, b)]
+        holds = lambda op, v, text: grounded(v, text) or (                     # noqa: E731
+            op == "UPDATE" and on_sheet(v, b, slots))
+        said = [v for op, n, _, v in parse_ops(reply) if op != "SAME" and holds(op, v, b)]
         said += [slots[n - 1]["value"] for op, n, _, _ in parse_ops(reply)
                  if op == "SAME" and 0 < n <= len(slots) and slots[n - 1] is not None
                  and grounded(slots[n - 1]["value"], b)]
@@ -294,7 +319,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
             if trace is not None:
                 trace.append({"step": "missed", "prompt": ask, "reply": more})
             new = [x for x in more.splitlines() if parse_ops(x) and x not in reply.splitlines()
-                   and parse_ops(x)[0][0] != "SAME" and grounded(parse_ops(x)[0][3], part)]
+                   and parse_ops(x)[0][0] != "SAME" and holds(parse_ops(x)[0][0], parse_ops(x)[0][3], part)]
             log.append({"kind": "asked again", "episode": episodes[flat[k][0]].id, "line": flat[k][1],
                         "part": part, "first": reply, "then": more})
             reply = "\n".join([reply] + new)
@@ -302,6 +327,10 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
         weak = []        # ADD only because an UPDATE was refused: its topic is the model's guess
         for op, n, topic, value in parse_ops(reply):
             asked = op
+            if op == "UPDATE" and 0 < n <= len(slots) and slots[n - 1] is not None \
+                    and normalize(value) == normalize(slots[n - 1]["value"]) \
+                    and same_topic(topic, slots[n - 1]["topic"]):
+                op = "SAME"                             # "changed" to what it already says
             if op == "SAME":
                 # A restatement is tied to fact n only if the line really holds n's value, so that
                 # retiring n later also rewrites this line (else "still kestrel-02" survives).
@@ -310,18 +339,18 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                         and grounded(slots[j]["value"], b)):
                     line_facts[k].append(j)
                 continue
-            if not grounded(value, b):
+            if not holds(op, value, b):
                 continue                                # copied / made up / from context
             i = n - 1 if n else None
             if op == "UPDATE" and (i is None or not 0 <= i < len(slots) or slots[i] is None
                                    or any(j == i for o, j, _, _ in ops if o == "UPDATE")):
                 op = "ADD"                              # no live fact n: keep the value as new
-            if op == "UPDATE" and normalize(topic) != normalize(slots[i]["topic"]):
+            if op == "UPDATE" and not same_topic(topic, slots[i]["topic"]):
                 # The prompt says to keep fact n's topic. A different topic means the number is
                 # wrong (organizer check 10: "release sign-off" retired fact 72, "error color").
                 taken = {j for o, j, _, _ in ops if o == "UPDATE"}
                 same = [j for j, sl in enumerate(slots) if sl is not None and j != i
-                        and j not in taken and normalize(sl["topic"]) == normalize(topic)]
+                        and j not in taken and same_topic(sl["topic"], topic)]
                 log.append({"kind": "wrong number", "episode": episodes[flat[k][0]].id,
                             "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",
                             "new": f"{topic}: {value}",
@@ -337,7 +366,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                 # other values for that topic: is it one of those that changed?
                 like = {normalize(sl["value"]): j for j, sl in enumerate(slots)
                         if sl is not None and j not in taken
-                        and normalize(sl["topic"]) == normalize(topic)}
+                        and same_topic(sl["topic"], topic)}
                 if like and normalize(value) not in like:
                     left = sorted(like.values())
                     got = which_fact(judge, slots, left, b, f"{topic}: {value}", context(k), think,
@@ -394,7 +423,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                     weak[j] = True
         updates, adds = 0, []
         # value -> the topic it could not replace (not when it is one more next to that fact)
-        refused = {tuple(r["new"].split(": ", 1)): normalize(r["old"].split(": ", 1)[0])
+        refused = {tuple(r["new"].rsplit(": ", 1)): normalize(r["old"].rsplit(": ", 1)[0])
                    for r in log if r.get("line") == flat[k][1]
                    and r["kind"] in ("not confirmed", "no change cue")}
         for (op, i, topic, value), w in zip(ops, weak):
