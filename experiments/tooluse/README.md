@@ -695,3 +695,24 @@ locked test on a second business.
 - The regular agent saved nothing with its memory tool on day 3: 7 of 7 calls failed because it left out
   required fields (`target`, `old_text`). The schema it is given is Hermes's own and states them. The dreamer had
   the same kind of error on day 1 (10 of 19 calls failed); on day 3 most of its calls went through.
+
+**Night 3 (15:52): kept, at half strength.** At full strength it failed one check: acts on today's requests 0.75 (12 of
+16, floor 0.8; 1.0 at bedtime). At half strength it passed: 0.81, recall 0.35 -> 0.69, retention 0.917 (floor 0.9), stops
+when done 1.0, notes 3 of 4. Held-out rule cases fell from 5 to 3 of 13, held-out tool calls rose from 1 to 2 of 4;
+together one fewer than at bedtime, the most the rule allows. General knowledge 451 of 570.
+
+**Office tasks so far: the dreamer is behind.**
+
+| day | dreamer | regular | of |
+|---|---|---|---|
+| 1 | 7 | 7 | 7 |
+| 2 | 4 | 7 | 10 |
+| 3 | 1 | 2 | 6 |
+| together | 12 | 16 | 23 |
+
+Day 3: the regular agent read the inbox and the medical group and updated nothing for them; it got the deposit hold and
+its reminder right. The dreamer did act, but left parts out (it did not write that Sardor needs a family doctor, and set
+no reminder for it), did not enter the approved 1,500 NIS advance, and set the deposit-hold reminder about another
+worker.
+
+During the day 3 exam (15:57) the pilot was restarted once, only to move the box's switch-off time to 01:56.
