@@ -738,3 +738,13 @@ What to keep in mind:
 - It lost facts it had on day 2: the managers in Ashdod and Beit Shemesh ("I don't have that information") and why
   Ramesh gets a bonus (made up). Holon's manager is still wrong.
 - It is still wrong on 9 of 14 "not known" questions, nearly always with a made-up answer; the regular agent on 11.
+
+**Day 4, seen while it ran (16:35).** The regular agent: 2 of 11 office tasks. In its first turn, after reading the inbox,
+it repeated the same text until the reply limit; Hermes stopped the turn, so most of that inbox was never handled. The
+limit (2,048 tokens) is the same for both agents. All 12 of its memory calls failed again (`target` left out, `old_string`
+for `old_text`).
+
+Open question on those failed memory calls, on day 3 too: the agent's raw text is not saved, so it is not certain that
+the agent left `target` out. If it wrote `target` beside `arguments` and not inside, our reader drops it without a
+word. The same kind of failure is there on day 1, before the reader was changed on day 2. To be settled after the run, by
+giving the agent the same prompt again and reading its raw text.
