@@ -1718,3 +1718,12 @@ def test_a_prompt_is_read_once_and_only_its_new_part_after_that():
     rows = pack([6000, 100, 90, 5000, 80, 70], 3, 8192)
     assert rows == [[0], [3], [1, 2, 4], [5]] and pack([], 8, 100) == []
     assert pack([9000, 9000], 8, 8192) == [[0], [1]]
+
+
+def test_both_agents_have_a_step_limit(monkeypatch):
+    run = _load("run")
+    seen = {}
+    monkeypatch.setattr(run, "_office_clock", lambda day: "s")
+    monkeypatch.setattr(run.ctx, "stock_agent", lambda port, **kw: seen.update(kw))
+    run._agent(1, 2)                       # days and exam tasks, both agents, are built here
+    assert seen["max_iterations"] == run.MAX_STEPS == 40

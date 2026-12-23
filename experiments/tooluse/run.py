@@ -84,8 +84,14 @@ def _office_clock(day: int) -> str:
     return f"{now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
 
 
+# Steps one message may take, both agents. Stock Hermes has no limit, and on day 2 of the fourth
+# v10 try the regular agent sent the same email over and over for 80 minutes. The largest honest
+# message took about 12 steps. At the limit Hermes asks the agent to sum up and goes on.
+MAX_STEPS = 40
+
+
 def _agent(port: int, day: int):
-    return ctx.stock_agent(port, role=ROLE, session_id=_office_clock(day),
+    return ctx.stock_agent(port, role=ROLE, session_id=_office_clock(day), max_iterations=MAX_STEPS,
                            ephemeral_system_prompt=DATE_LINE.format(
                                weekday=WEEKDAY[day], date=office.DATES[day]))
 

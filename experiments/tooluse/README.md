@@ -597,6 +597,13 @@ again from day 1. No result of the third try's day 2 exam exists.
 2. The dreamer's lead (share right) is larger on day 5 than on day 1.
 3. General knowledge stays at 435 of 570 or more (446 before any sleep).
 
+**Changed during the run (2026-12-23, 10:00, after day 1).** On day 2, message 2, the regular agent got
+two "invalid address" errors, then its email went out, and it kept saying the email had failed and
+sending it again for 80 minutes. Stock Hermes has no limit on steps per message, so nothing would have
+ended it. Both agents now get 40 steps per message (Hermes's own `max_iterations`; the largest honest
+message took about 12). Day 1 is kept. Day 2 starts again from its first message for both agents: the
+dreamer had not started it. The change can only help the regular agent, the one that was stuck.
+
 Known limits: some questions share a fact (two at most), so they are not fully independent and p is a
 little too good. The week and the night were developed together over several tries, so a win here must be
 repeated on a business written afterwards, run once.
