@@ -689,6 +689,9 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         # Teacher: the BASE model with the notes open, so the student keeps the agent's own
         # voice (run 9: the dreamed adapter as teacher passed on its one-line quiz voice).
         def teach(its):
+            # Everything remembered may have changed today: then no old notes are left, and what
+            # replaced them is in today's.
+            its = [(e if e in notes else first_id, q) for e, q in its]
             out = distill_examples(base_gen, its, notes, s.micro_batch,
                                    s.response_max_new_tokens)
             if s.organize and out:   # the teacher can still write an old value: check it

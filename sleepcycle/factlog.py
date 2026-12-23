@@ -18,7 +18,7 @@ must name a live fact, and one line may retire at most MAX_UPDATES facts. No ans
 Two more guards stop an UPDATE from retiring a fact that a later line only adds to (organizer
 check 9: "Log retention on kestrel-02 is 7 days" retired "staging is kestrel-02"):
   - CUE: the line must signal a change ("update", "now", "moves", "left", "actually" ...). Without
-    one the value is kept as an ADD: a missed change leaves a stale value, which is less harmful
+    one (or a new number for the same amount) the value is kept as an ADD: a missed change leaves a stale value, which is less harmful
     than a deleted fact.
   - TOPIC: an UPDATE must keep fact n's topic (the prompt asks for it). Another topic means a
     wrong number: it goes to the live fact with that topic, or becomes an ADD.
@@ -72,9 +72,12 @@ New line: {line}
 
 The new line gives: {new}
 Does this take the place of one of the facts above, so that one of them is no longer true? Judge by
-what the lines mean, not by shared words.
-Answer with one word: the number of the fact that is no longer true, NONE if all of them stay true
-and this is one more, or UNCLEAR if one of them changed but the lines do not tell which."""
+what the lines mean together, not by shared words: the earlier lines may tell which place or person
+it is about, and a hint is enough ("up north" can only be the one in a northern city).
+First write one short sentence: what the lines say about which one it is. Then a last line:
+ANSWER: the number of the fact that is no longer true
+ANSWER: NONE if all of them stay true and this is one more next to them
+ANSWER: UNCLEAR if one of them changed but nothing in the lines tells which"""
 
 LOG_PROMPT = """You keep the fact sheet of a work chat up to date. Each fact on the sheet has a number.
 
@@ -163,15 +166,27 @@ def which_fact(judge, slots: list, options: list, line: str, new: str, context: 
             options="\n".join(f"{n}. {slots[j]['value']}" for n, j in enumerate(order, 1))))
     picks = []
     for p, order, r in zip(prompts, orders, judge.generate_many(TEACHER_SYSTEM, prompts,
-                                                                max_new_tokens=6 + think)):
+                                                                max_new_tokens=90 + think)):
         if trace is not None:
             trace.append({"step": "which", "prompt": p, "reply": r})
-        m = re.search(r"\d+|none|unclear", r.lower())
-        got = m.group(0) if m else "unclear"
+        m = re.findall(r"answer\W*(?:fact\W*)?(\d+|none|unclear)\b", r.lower()) or re.findall(
+            r"^\W*(\d+|none|unclear)\W*$", r.lower())
+        got = m[-1] if m else "unclear"
         if got.isdigit():
             got = order[int(got) - 1] if 1 <= int(got) <= len(order) else "unclear"
         picks.append(got)
     return picks[0] if picks[0] == picks[1] else "unclear"
+
+
+def new_amount(old: str, new: str) -> bool:
+    """The same amount with another number ("180 shekels" -> "195 shekels"): the line needs no
+    change word then ("a mattress costs 195 shekels already"). A bare number, a time or a name with a
+    number in it ("kestrel-02") does not count. The yes/no question still follows."""
+    number = re.compile(r"(?<![\w:-])\d[\d,.]*(?![\w:-])")
+    a, b = number.findall(old), number.findall(new)
+    unit = number.sub(" ", old).lower().split()
+    return (len(a) == len(b) == 1 and a != b and bool(unit)
+            and unit == number.sub(" ", new).lower().split())
 
 
 def render_sheet(slots: list) -> str:
@@ -305,7 +320,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                                 "line": flat[k][1], "new": f"{topic}: {value}",
                                 "old": f"{slots[i]['topic']}: {slots[i]['value']}"})
                     op = "ADD"
-            if op == "UPDATE" and not cue:
+            if op == "UPDATE" and not cue and not new_amount(slots[i]["value"], value):
                 log.append({"kind": "no change cue", "episode": episodes[flat[k][0]].id,
                             "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",
                             "new": f"{topic}: {value}"})

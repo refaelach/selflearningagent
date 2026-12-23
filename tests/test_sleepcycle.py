@@ -799,6 +799,38 @@ def test_factlog_picks_by_meaning_when_the_words_do_not_say_which_fact_changed()
     assert names == ["Yossi", "Moran", "Avi", "Shira"] and kinds == ["not confirmed"]
 
 
+def test_factlog_reads_the_last_line_of_a_reasoned_pick_and_a_plain_new_price():
+    from sleepcycle.factlog import factlog, new_amount, which_fact
+
+    class Says:
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        def generate_many(self, system, prompts, **kw):
+            return [self.replies.pop(0) for _ in prompts]
+    slots = [{"topic": "field manager", "value": v} for v in ("Yossi", "Moran", "Avi")]
+
+    def pick(*r):
+        return which_fact(Says(*r), slots, [0, 1, 2], "line", "field manager: Shira", "")
+    assert pick("Since 2026 the mess is in ashdod.\nANSWER: 2", "It is fact 2.\nANSWER: fact 2") == 1
+    assert pick("ANSWER: NONE", "One more.\n**ANSWER: NONE**") == "none"
+    assert pick("ANSWER: 1", "ANSWER: 1") == "unclear"          # the first on the list, twice
+    assert pick("The new line says 2 people", "2") == "unclear"  # cut off before its answer
+    assert new_amount("180 shekels", "195 shekels") and not new_amount("180 shekels", "180 shekels")
+    assert not new_amount("11:00", "11:15") and not new_amount("180 shekels", "3 vans")
+    assert new_amount("1.5%", "1%") and not new_amount("Bluefin1", "Bluefin2")
+    assert not new_amount("kestrel-02", "kestrel-03") and not new_amount("mon 7:30", "mon 8:00")
+
+    def sheet_after(line, *replies):
+        sheet = []
+        factlog(Says(*replies), [Episode("m", "note: mattress price: 180 shekels"),
+                                 Episode("d", "user: " + line)], seed="m", sheet=sheet)
+        return [f["value"] for f in sheet]
+    up = "UPDATE 1 | mattress price: 195 shekels"
+    assert sheet_after("a mattress costs 195 shekels already", up, "YES") == ["195 shekels"]
+    assert sheet_after("a big mattress costs 195 shekels", up, "NO") == ["180 shekels", "195 shekels"]
+
+
 def test_contacts_take_the_name_that_fits_the_address():
     from sleepcycle.rulepractice import contacts
     known = contacts("From today Shira Azulay (shira.azulay@h.co.il) is the manager in Holon\n"
@@ -1056,6 +1088,18 @@ def test_long_term_nights_replay_old_examples_of_remembered_facts_only(tmp_path)
     trained = [x for k, (m, _) in trainer.adapters.items() if "nap1" in k for p in m for x in p]
     assert night2 and any("Bluefin" in x for x in trained)          # yesterday's examples
     assert not any("1.5%" in x for x in trained)                    # never the changed value
+
+
+def test_a_night_on_which_everything_remembered_changed(tmp_path):
+    import dataclasses
+    from sleepcycle.agent import Sleeper
+    cfg = dataclasses.replace(DEFAULT, organizer=dataclasses.replace(DEFAULT.organizer,
+                                                                     method="factlog"))
+    sl = Sleeper(FakeTrainer(), cfg, str(tmp_path / "naps"), memory=[])
+    rows = [sl.nap("user: late fee = 1.5%\nuser: codename = Bluefin"),
+            sl.nap("user: update late fee = 1%\nuser: update codename = Redfin")]
+    assert all("error" not in r for r in rows), rows
+    assert {f.value for f in sl.memory} == {"1%", "Redfin"}
 
 
 def test_three_nights_keep_the_newest_value_and_replay_old_facts(tmp_path):

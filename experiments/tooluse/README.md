@@ -575,11 +575,20 @@ again from day 1. No result of the third try's day 2 exam exists.
   placed. Now, when the words do not settle it, the model picks by meaning with the candidates side by
   side and the lines before in view, twice, the list turned round. Two different picks, or "unclear":
   nothing is crossed out. The same question is asked when a line says something is new and the model only
-  added it.
+  added it. Checked on the agent before the run, 14 cases (3 with this office's people, 11 made up): 12
+  right, 2 left as they were for lack of agreement, no fact wrongly crossed out. With a one-word answer
+  instead of a sentence first, it could not use hints such as "the ashdod site is a mess" one line up.
+- *A plain new price* ("a mattress costs 195 shekels already") has no change word, so the old price stayed
+  next to the new one. The same amount with another number may now replace the old one, after the same
+  yes/no question.
+- *A crash fixed:* a night on which every remembered fact changed would have failed.
 - *Speed, no change to what is learned or asked:* what the agent has already read (its role and tool list,
   18,000 tokens) is kept for the next request; short training rows share a GPU pass; three exam questions
   are open at once, each on its own copy of the agent's home. On a small stand-in model the replies were
-  the same and the trained weights equal to 1e-8.
+  the same and the trained weights equal to 1e-8. On the agent itself 4 of 5 replies were word for word
+  the same; the fifth sent the same email to another made-up address (rounding tips a near tie). Both
+  agents run with it. Training on the agent: about 25 s an update instead of about 50 (made-up rows, 6
+  updates; 31 of 46 GB used).
 - The note check from the restart above is in from day 1.
 
 **What counts as proof, set before the run (replaces the 48-question rule):**
