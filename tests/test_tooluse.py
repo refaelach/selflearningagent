@@ -1381,28 +1381,26 @@ def test_what_it_is_told_is_taught_as_a_note_when_it_has_a_notes_tool():
         told = [rp.example(rp.with_message(probe, t), "Got it.", t, kind="chat", fact=f) for t, f in (
             ("Moran does the vans", "vans go via Moran, a day before"),
             ("Galit does payslips", "Payslips go to Galit"), ("mark it in his row", "mark it"))]
-        top = toolpractice.head("THE WHOLE PROMPT", tools, style)
-        plain, learn, held = toolpractice.note_practice(told, [a, vans], [slips], top, "memory")
+        plain, learn = toolpractice.note_practice(told, [a, vans, slips], "memory")
         assert [x["prompt"] for x in plain] == ["mark it in his row"]        # it acted on that one
-        (x,) = learn
-        assert x["prompt"] == "Moran does the vans" == x["messages"][-1]["content"]
-        assert x["completion"] == vans["completion"] and x["kind"] == "tool"
-        assert "memory" in json.dumps(x["messages"][:-1])                    # the tool is on offer
-        assert [h["prompt"] for h in held] == ["payslips go to Galit", "Galit does payslips"]
-        assert all("THE WHOLE PROMPT" in json.dumps(h["messages"]) for h in held)
-        # with the day so far: a held-out note is asked where it came up, after the day's other work
-        so_far = [to_prompt(t, style=style) for t in toolpractice.tasks_of(
-            [{"role": "user", "content": "boker tov"}, {"role": "assistant", "content": "Hi!"}] + day)]
-        slip = toolpractice.note_practice(told, [a, vans], [slips], top, "memory", so_far)[2][0]
-        talk = [m["content"] for m in slip["messages"] if m["role"] not in ("system", "tools")]
-        assert talk == ["boker tov", "Hi!", "payslips go to Galit"]
-        assert slip["messages"][-2]["role"] == ("tools" if style == "mistral" else "assistant")
+        assert [x["prompt"] for x in learn] == ["Moran does the vans", "Galit does payslips"]
+        assert learn[0]["completion"] == vans["completion"] and learn[0]["kind"] == "tool"
+        assert "memory" in json.dumps(learn[0]["messages"][:-1])             # the tool is on offer
+        assert toolpractice.note_practice(told, [], "memory") == (told, [])
+
+        # the check: the day's first note and the held-out ones, each as the very request it was
+        held = toolpractice.note_moments(
+            [{"role": "user", "content": "boker tov"}, {"role": "assistant", "content": "Hi!"}] + day,
+            "THE WHOLE PROMPT", tools, "memory", [slips["prompt"]], style)
+        assert [h["prompt"] for h in held] == ["the office is at 8 HaMelacha", "payslips go to Galit"]
+        assert held[1]["messages"] == to_prompt(
+            [{"role": "system", "content": "THE WHOLE PROMPT"}, {"role": "user", "content": "boker tov"},
+             {"role": "assistant", "content": "Hi!"}] + day[:9], tools, style)
 
         class Gen:
             def complete(self, messages, **kw):
                 return (vans["completion"] if "Galit" in messages[-1]["content"] else "Hi"), 0, 5
-        assert len(toolpractice.noted(Gen(), held + told, "memory")) == 3
-        assert toolpractice.note_practice(told, [], [], top, "memory") == (told, [], [])
+        assert toolpractice.noted(Gen(), held, "memory") == held[1:]
 
 
 def test_a_doubled_tool_marker_is_still_read_as_the_call_it_is():

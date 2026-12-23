@@ -450,11 +450,10 @@ def main(argv=None):
         text, tex, probes = night_inputs(msgs, today["day"], list(brain.tools_seen.values()),
                                         cfg.tool_format)
         bank[:] = probe_bank(bank, probes)
-        from sleepcycle.hermes_format import to_prompt
-        from sleepcycle.toolpractice import head, tasks_of
+        from sleepcycle.toolpractice import head
         real = {"kind": "head", "messages": head(*brain.full, cfg.tool_format),
                 "system": brain.full[0], "tools": brain.full[1],
-                "day": [to_prompt(t, style=cfg.tool_format) for t in tasks_of(msgs)]}
+                "history": msgs}                    # the night's note check replays it
         return text, tex + [real], list(bank)       # the night's "does it stop" check needs it
     brain.night_inputs = inputs
     sp = os.path.join(out, "state.json")

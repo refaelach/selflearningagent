@@ -188,55 +188,43 @@ def noted(gen, items: list, tool: str, max_new_tokens: int = 200) -> list:
             if notes(gen.complete(x["messages"], max_new_tokens=max_new_tokens)[0], tool)]
 
 
-def day_before(day: list, request: str, tool: str, max_chars: int = 40000) -> list:
-    """What was already in the conversation when `request` came: the day's earlier tasks (each a list
-    of messages, user message first), the latest that fit, without those where a note was written,
-    so the agent cannot just copy its last note."""
-    out, room = [], max_chars
-    at = next((i for i, t in enumerate(day) if t[0]["content"] == request), 0)
-    for t in reversed(day[:at]):
-        size = sum(len(m["content"]) for m in t)
-        if any(m["role"] == "assistant" and notes(m["content"], tool) for m in t):
+def note_moments(history: list, system: str, tools: list, tool: str, held: list,
+                 style: str = "hermes") -> list:
+    """The points of the day where the agent answered a message by writing a note, each as the very
+    request it got: the whole system prompt, every tool, the conversation so far. Kept: the day's
+    first one (nothing yet to copy from) and those whose message is in `held`, not studied tonight.
+    Pilot v10: asked cold, or with the day's earlier notes left out, the base model wrote none of 3
+    down; in the day itself it wrote them all."""
+    talk = [m for m in history if m.get("role") != "system"]
+    out, first = [], True
+    for i, m in enumerate(talk[:-1]):
+        calls = (talk[i + 1].get("tool_calls") or []) if talk[i + 1].get("role") == "assistant" else []
+        if m.get("role") != "user" or not any(c["function"]["name"] == tool for c in calls):
             continue
-        if size > room:
-            break
-        out = list(t) + out
-        room -= size
+        if first or m.get("content") in held:
+            out.append({"prompt": m.get("content") or "", "messages": to_prompt(
+                [{"role": "system", "content": system}] + talk[:i + 1], tools, style)})
+        first = False
     return out
 
 
-def note_practice(told: list, noted_today: list, held_today: list, top: list, tool: str,
-                  day: list = ()) -> tuple:
-    """(told, lessons, held out). told: rules said in passing in new words, each with a plain reply;
-    x["fact"] is the line the user really said. Where the agent wrote that line down today, a lesson
-    to just reply would teach it to stop taking notes: every second one is taught with the agent's
-    own note instead, the others are the check, together with the day's own held-out notes. The check
-    asks under the whole real prompt (top) and after the day's earlier work (day): in a test on v10's
-    day 1 the base model wrote none of 3 remarks down when each was the first thing said, and all of
-    them during the day."""
+def note_practice(told: list, today: list, tool: str) -> tuple:
+    """(told, lessons). told: rules said in passing in new words, each with a plain reply; x["fact"]
+    is the line the user really said. Where the agent wrote that line down today, a lesson to just
+    reply would teach it to stop taking notes: it is taught with the agent's own note instead."""
     flat = lambda t: " ".join(str(t).lower().split())  # noqa: E731
-    by = [(flat(e["prompt"]), e) for e in noted_today + held_today if notes(e["completion"], tool)]
+    by = [(flat(e["prompt"]), e) for e in today if notes(e["completion"], tool)]
     plain, lessons = [], []
-    # the tool list stands right before the last user message (hermes_format.to_mistral)
-    at_work = lambda x, said: in_full(x, [m for m in top if m["role"] != "tools"]  # noqa: E731
-                                      + day_before(list(day), said, tool)
-                                      + [m for m in top if m["role"] == "tools"])
-    held = [at_work(e, e["prompt"]) for e in held_today if notes(e["completion"], tool)]
-    n = 0
     for x in told:
         fact = flat(x.get("fact") or "")
         hit = next((e for q, e in by if fact and (fact in q or q in fact)), None)
         if hit is None:
             plain.append(x)
             continue
-        n += 1
-        if n % 2 == 0:
-            held.append(at_work(x, hit["prompt"]))
-            continue
         messages = [m for m in hit["messages"] if m["role"] in ("system", "tools")] \
             + [m for m in x["messages"] if m["role"] not in ("system", "tools")]
         lessons.append(dict(x, messages=messages, kind="tool", completion=hit["completion"]))
-    return plain, lessons, held
+    return plain, lessons
 
 
 def closings(gen, items: list, max_new_tokens: int = 120) -> list:

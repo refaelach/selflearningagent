@@ -306,9 +306,12 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                                  s.micro_batch)
         if real_head and s.notes_tool:     # told at work, the base model writes these down
             n_told = len(chat)
-            chat, note_train, note_hold = toolpractice.note_practice(
-                chat, tool_train, tool_hold, real_head, s.notes_tool, at_day.get("day") or [])
+            chat, note_train = toolpractice.note_practice(chat, tool_train + tool_hold,
+                                                          s.notes_tool)
             tool_set = tool_set + note_train
+            note_hold = toolpractice.note_moments(
+                at_day.get("history") or [], at_day.get("system") or "", at_day.get("tools") or [],
+                s.notes_tool, [e["prompt"] for e in tool_hold], cfg.tool_format)
             asked = len(note_hold)
             note_hold = toolpractice.noted(base_gen, note_hold, s.notes_tool)
             log(f"NOTES: {n_told - len(chat)} of {n_told} rules told were written down today -> "
