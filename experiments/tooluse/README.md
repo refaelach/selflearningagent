@@ -556,3 +556,8 @@ topic, a line retires only the one it names (most words in common), and one new 
 fact. Also, a contact's name is now the one that fits the address ("From today Shira Azulay (shira..." had
 been saved as "From"). Found by reading the night's own fact list, not from an exam answer. Restarted
 from the dreamer's day 2.
+
+*The note check, again.* On night 2 it had nothing to check: it kept only notes that the base model would
+also have written, and that was 0 of 1. From the restart after day 2 on it asks the agent again at up to
+4 points of the day where it wrote a note itself (the first, the held-out ones, then others, which may
+have been studied that night).

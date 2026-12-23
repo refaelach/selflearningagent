@@ -1391,7 +1391,7 @@ def test_what_it_is_told_is_taught_as_a_note_when_it_has_a_notes_tool():
         # the check: the day's first note and the held-out ones, each as the very request it was
         held = toolpractice.note_moments(
             [{"role": "user", "content": "boker tov"}, {"role": "assistant", "content": "Hi!"}] + day,
-            "THE WHOLE PROMPT", tools, "memory", [slips["prompt"]], style)
+            "THE WHOLE PROMPT", tools, "memory", [slips["prompt"]], style, n=2)
         assert [h["prompt"] for h in held] == ["the office is at 8 HaMelacha", "payslips go to Galit"]
         assert held[1]["messages"] == to_prompt(
             [{"role": "system", "content": "THE WHOLE PROMPT"}, {"role": "user", "content": "boker tov"},
@@ -1401,6 +1401,12 @@ def test_what_it_is_told_is_taught_as_a_note_when_it_has_a_notes_tool():
             def complete(self, messages, **kw):
                 return (vans["completion"] if "Galit" in messages[-1]["content"] else "Hi"), 0, 5
         assert toolpractice.noted(Gen(), held, "memory") == held[1:]
+        # with room for more, notes of the day that were studied fill it up, in the day's order
+        more = toolpractice.note_moments(day, "P", tools, "memory", [slips["prompt"]], style)
+        assert [h["prompt"] for h in more] == [m["content"] for i, m in enumerate(day)
+                                               if m["role"] == "user" and any(
+            c["function"]["name"] == "memory" for c in day[i + 1].get("tool_calls") or [])][:4]
+        assert len(more) > 2
 
 
 def test_a_doubled_tool_marker_is_still_read_as_the_call_it_is():

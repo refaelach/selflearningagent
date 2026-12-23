@@ -312,11 +312,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             note_hold = toolpractice.note_moments(
                 at_day.get("history") or [], at_day.get("system") or "", at_day.get("tools") or [],
                 s.notes_tool, [e["prompt"] for e in tool_hold], cfg.tool_format)
-            asked = len(note_hold)
-            note_hold = toolpractice.noted(base_gen, note_hold, s.notes_tool)
             log(f"NOTES: {n_told - len(chat)} of {n_told} rules told were written down today -> "
-                f"{len(note_train)} new to learn; check: the {len(note_hold)} of {asked} that the "
-                "agent before any sleep writes down")
+                f"{len(note_train)} new to learn; check: {len(note_hold)} of today's own notes")
         if s.unknown_practice:
             near = [f"{x['topic']}: {x['value']}" for x in reversed(sheet)]
             unknown = rulepractice.not_told(base_gen, near, behavior_probes[0], "\n".join(

@@ -189,23 +189,26 @@ def noted(gen, items: list, tool: str, max_new_tokens: int = 200) -> list:
 
 
 def note_moments(history: list, system: str, tools: list, tool: str, held: list,
-                 style: str = "hermes") -> list:
-    """The points of the day where the agent answered a message by writing a note, each as the very
-    request it got: the whole system prompt, every tool, the conversation so far. Kept: the day's
-    first one (nothing yet to copy from) and those whose message is in `held`, not studied tonight.
+                 style: str = "hermes", n: int = 4) -> list:
+    """Up to n points of the day where the agent answered a message by writing a note, each as the
+    very request it got: the whole system prompt, every tool, the conversation so far. The day's
+    first one (nothing yet to copy from), then those whose message is in `held` (not studied
+    tonight), then others spread over the day.
     Pilot v10: asked cold, or with the day's earlier notes left out, the base model wrote none of 3
-    down; in the day itself it wrote them all."""
+    down; in the day itself it wrote them all. On day 2, keeping only what the base model would also
+    have written down left no check at all: what counts is that the agent still does what it did."""
     talk = [m for m in history if m.get("role") != "system"]
-    out, first = [], True
+    at = []
     for i, m in enumerate(talk[:-1]):
         calls = (talk[i + 1].get("tool_calls") or []) if talk[i + 1].get("role") == "assistant" else []
-        if m.get("role") != "user" or not any(c["function"]["name"] == tool for c in calls):
-            continue
-        if first or m.get("content") in held:
-            out.append({"prompt": m.get("content") or "", "messages": to_prompt(
-                [{"role": "system", "content": system}] + talk[:i + 1], tools, style)})
-        first = False
-    return out
+        if m.get("role") == "user" and any(c["function"]["name"] == tool for c in calls):
+            at.append(i)
+    want = at[:1] + [i for i in at[1:] if talk[i].get("content") in held]
+    rest = [i for i in at if i not in want]
+    k = min(max(0, n - len(want)), len(rest))
+    want = (want + [rest[(j * len(rest)) // k] for j in range(k)])[:n]
+    return [{"prompt": talk[i].get("content") or "", "messages": to_prompt(
+        [{"role": "system", "content": system}] + talk[:i + 1], tools, style)} for i in sorted(want)]
 
 
 def note_practice(told: list, today: list, tool: str) -> tuple:
