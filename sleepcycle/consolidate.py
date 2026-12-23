@@ -82,7 +82,13 @@ Write only the requests."""
 
 
 def _value(fact: str) -> str:
-    return fact.split(":", 1)[1].strip() if ":" in fact else fact.strip()
+    from .factlog import split_fact        # "payroll: ravi: bonus: 500 NIS" -> 500 NIS
+    return split_fact(fact)[1] or fact.strip()
+
+
+def _label(fact: str) -> str:
+    from .factlog import split_fact
+    return (split_fact(fact)[0] or fact.split(":", 1)[0].strip()).replace(": ", ", ")
 
 
 def changed_facts(replaced: list) -> list:
@@ -178,6 +184,6 @@ def change_probes(changes: list) -> list:
     """Gate questions on the changed facts: the organizer's newest value is the expected answer
     (the night's own notes, not an answer key)."""
     from .nrem import Probe
-    return [Probe(ep, f"What is the {new.split(':', 1)[0].strip()} now?", _value(new))
+    return [Probe(ep, f"What is the {_label(new)} now?", _value(new))
             for ep, _, new in changes if ":" in new]
 

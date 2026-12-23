@@ -402,7 +402,7 @@ def pilot_sleep(sleep, rounds: int = 1, dreams: int = 60, keep: int = 15):
         # One dream round for the 24B: its second one was thrown out on v10's night 1 (10 minutes).
         sleep, rounds=rounds, dreams_per_round=dreams, keep_per_round=keep,
         holdout_reworded=True, howto_practice=3, unknown_practice=36, nrem_candidate=False,
-        rehearse=50, real_setting=24,
+        rehearse=50, real_setting=24, response_max_new_tokens=256,
         # v11 (README): whole jobs, nothing smaller than the main training, a fair bar for the small
         # checks, and three times the practice in saying "I don't have that", with a check of its own.
         job_rules=12, howto_replay_cap=72, rem_candidate=False, one_slip=True, unknown_hold=10,

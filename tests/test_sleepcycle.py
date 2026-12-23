@@ -777,6 +777,9 @@ def test_factlog_keeps_changes_said_by_name_in_long_labels_or_with_another_artic
 
     assert parse_ops("ADD | orders: Dana Levi: discount: 5%") == [
         ("ADD", None, "orders: dana levi: discount", "5%")]
+    from sleepcycle.consolidate import _label, _value
+    assert (_label("orders: Dana Levi: discount: 8%"), _value("orders: Dana Levi: discount: 8%")) == (
+        "orders, Dana Levi, discount", "8%") and _value("standup: 11:15") == "11:15"
     # one value of one person, not a whole new line about the topic
     assert run("note: orders: dana levi 77: discount: 5%", "Small fix: Dana's discount should be 8%, not 5%.",
                "UPDATE 1 | orders: Dana Levi 77: discount: 8%", "YES") == [
