@@ -52,6 +52,31 @@ def token_micro(micro: int, longest: int, budget: int) -> int:
     return max(1, min(int(micro or 1), budget // longest))
 
 
+def shared_start(a: list, b: list) -> int:
+    """How many tokens two prompts share from the start."""
+    n = min(len(a), len(b))
+    if a[:n] == b[:n]:
+        return n
+    lo, hi = 0, n                             # a[:lo] == b[:lo], a[:hi] != b[:hi]
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        lo, hi = (mid, hi) if a[lo:mid] == b[lo:mid] else (lo, mid)
+    return lo
+
+
+def pack(lengths: list, max_rows: int, budget: int) -> list:
+    """Rows of one update cut into GPU passes: longest first, at most max_rows a pass, and rows x
+    longest row within the token budget. [[row index, ...], ...]"""
+    out = []
+    for i in sorted(range(len(lengths)), key=lambda i: -lengths[i]):
+        cur = out[-1] if out else None
+        if cur and len(cur) < max_rows and (len(cur) + 1) * lengths[cur[0]] <= budget:
+            cur.append(i)
+        else:
+            out.append([i])
+    return out
+
+
 def mask_prompt(input_ids: list, prompt_len: int) -> list:
     """Labels for completion-only loss: -100 over the prompt tokens."""
     n = min(max(prompt_len, 0), len(input_ids))
@@ -83,6 +108,7 @@ _LIVE = {"key": None, "model": None, "tok": None}
 
 
 def _free_live():
+    _PREFIXES.clear()
     if _LIVE["model"] is not None:
         _LIVE.update(key=None, model=None, tok=None)
         try:
@@ -92,6 +118,46 @@ def _free_live():
             torch.cuda.empty_cache()
         except Exception:
             pass
+
+
+class Prefixes:
+    """What the model already read, kept for the next prompt that starts the same way. An agent's
+    prompt is ~18,000 tokens of role, notes and tool list, the same from one request to the next;
+    reading it took 9 of each reply's 11 seconds. Only the tokens after the shared start are read.
+    A few prompts are kept (the exam has several questions open at once), the least used goes.
+    Emptied whenever the weights may change, or the memory is needed for something else."""
+    MIN = 1024                                # shorter prompts are read afresh
+
+    def __init__(self, slots: int = 3):
+        self.slots, self.kept = slots, []     # [(token ids, transformers cache)], newest last
+
+    def clear(self):
+        self.kept = []
+
+    def take(self, ids: list):
+        """(a cache cut to the start it shares with ids, its length), out of the store; or
+        (None, 0). At least one token is always left to read."""
+        n, best = 0, None
+        for k, (old, _) in enumerate(self.kept):
+            m = min(shared_start(old, ids), len(ids) - 1)
+            if m > n:
+                n, best = m, k
+        if n < self.MIN:
+            return None, 0
+        old, cache = self.kept[best]
+        # Another conversation that only shares the first part keeps its own copy, if there is room.
+        if n < len(old) // 2 and len(self.kept) < self.slots:
+            return None, 0
+        self.kept.pop(best)
+        cache.crop(n)
+        return cache, n
+
+    def put(self, ids: list, cache):
+        if len(ids) >= self.MIN:
+            self.kept = (self.kept + [(ids, cache)])[-self.slots:]
+
+
+_PREFIXES = Prefixes()
 
 
 def _pretrained(cls, model_id, **kw):
@@ -176,6 +242,7 @@ def native_format_check(cfg) -> str:
 def _swap_adapter(model, had_adapter: bool, adapter_path):
     """Change the adapter on the resident base model, no reload from disk. unload() removes the
     LoRA layers WITHOUT merging, so the base weights are untouched."""
+    _PREFIXES.clear()
     if had_adapter:
         model = model.unload()
         try:
@@ -201,6 +268,7 @@ def _take_live(cfg):
     """(base model, tokenizer, its fingerprint) for a training, lent out of _LIVE. Loads it only
     when it is not resident."""
     model, tok = _load(cfg.model_id, None, quant4=True)
+    _PREFIXES.clear()
     mark = _fingerprint(model, tok)
     _LIVE.update(key=None, model=None, tok=None)
     return model, tok, mark
@@ -442,6 +510,7 @@ class HFGenerator:
         if not prompts:
             return []
         model, tok = self._model()
+        _PREFIXES.clear()                        # a batch needs the room
         import torch
         texts = [tok.apply_chat_template(chat(system, p), add_generation_prompt=True,
                                          tokenize=False) for p in prompts]
@@ -477,11 +546,28 @@ class HFGenerator:
         import torch
         ids = tok.apply_chat_template(messages, add_generation_prompt=True,
                                       return_tensors="pt").to(model.device)
-        with torch.no_grad():
-            out = model.generate(ids, attention_mask=torch.ones_like(ids),
-                                 max_new_tokens=max_new_tokens, do_sample=temperature > 0,
-                                 temperature=max(temperature, 1e-5),
-                                 pad_token_id=tok.pad_token_id)
+        rows = ids[0].tolist()
+        cache, _ = _PREFIXES.take(rows)
+
+        def reply(cache):
+            with torch.no_grad():
+                return model.generate(ids, attention_mask=torch.ones_like(ids),
+                                      past_key_values=cache, use_cache=True,
+                                      max_new_tokens=max_new_tokens, do_sample=temperature > 0,
+                                      temperature=max(temperature, 1e-5),
+                                      pad_token_id=tok.pad_token_id)
+        from transformers import DynamicCache
+        cache = cache if cache is not None else DynamicCache()
+        try:
+            out = reply(cache)
+        except torch.cuda.OutOfMemoryError:      # the kept prompts took the room: read it all
+            log("out of memory with kept prompts: reading the whole prompt again")
+            _PREFIXES.clear()
+            cache = None
+            torch.cuda.empty_cache()
+            cache = DynamicCache()
+            out = reply(cache)
+        _PREFIXES.put(out[0][:cache.get_seq_length()].tolist(), cache)
         new = out[0][ids.shape[1]:]
         return reply_text(tok, new), ids.shape[1], len(new)
 
@@ -666,8 +752,14 @@ class HFTrainer:
         rows = [encode(tok, ex, t.max_seq_len) for ex in examples]
         ds = Dataset.from_list(rows)
         longest = max((r["length"] for r in rows), default=0)
+        budget = getattr(t, "train_token_budget", 0)
         micro, accum = batch_plan(t.effective_batch_size, token_micro(
-            t.train_micro_batch, longest, getattr(t, "train_token_budget", 0)))
+            t.train_micro_batch, longest, budget))
+        # One long row made every pass a single row (32 passes an update). Instead an update's rows
+        # are packed: long ones alone, short ones together. Same rows, same loss, fewer passes.
+        packed = micro < min(t.train_micro_batch, t.effective_batch_size) and budget > 0
+        if packed:
+            micro, accum = t.effective_batch_size, 1
         steps = train_steps(t, len(rows))
         import inspect
         kw = dict(output_dir=out_dir, per_device_train_batch_size=micro,
@@ -687,6 +779,21 @@ class HFTrainer:
         def collate(batch):
             return {k: torch.tensor(v) for k, v in pad_rows(batch, pad_id).items()}
 
+        class Packed(Trainer):
+            def training_step(self, model, inputs, *a, **k):
+                model.train()
+                inputs = self._prepare_inputs(inputs)
+                sizes = inputs["attention_mask"].sum(1).tolist()
+                n = (inputs["labels"] != -100).sum()      # the mean is over the update's tokens
+                total = 0.0
+                for rows in pack(sizes, t.train_micro_batch, budget):
+                    part = {key: v[rows, :sizes[rows[0]]] for key, v in inputs.items()}
+                    with self.compute_loss_context_manager():
+                        loss = self.compute_loss(model, part, num_items_in_batch=n)
+                    self.accelerator.backward(loss)
+                    total = total + loss.detach()
+                return total
+
         losses = []
 
         class Beat(TrainerCallback):
@@ -704,10 +811,10 @@ class HFTrainer:
                 return control
 
         log(f"LoRA: {len(rows)} examples, {steps} steps, lr {t.learning_rate}, "
-            f"batch {micro}x{accum}, loss on {t.loss_on}, targets "
+            f"batch {micro}x{accum}{' packed' if packed else ''}, loss on {t.loss_on}, targets "
             f"{getattr(t, 'lora_target_regex', '') or ','.join(t.lora_targets)}")
         t0 = time.time()
-        Trainer(model=model, args=TrainingArguments(**kw), train_dataset=ds,
+        (Packed if packed else Trainer)(model=model, args=TrainingArguments(**kw), train_dataset=ds,
                 data_collator=collate, callbacks=[Beat()]).train()
         os.makedirs(out_dir, exist_ok=True)
         model.save_pretrained(out_dir)

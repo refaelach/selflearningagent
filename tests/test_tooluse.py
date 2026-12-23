@@ -428,17 +428,20 @@ def test_pilot_runner_on_stock_hermes(tmp_path, monkeypatch):
     out = tmp_path / "pilot"
     with pytest.raises(KeyboardInterrupt):
         run.main(["--out", str(out), "--days", "3"])
-    with monkeypatch.context() as m:                  # SIGKILL: the exam cannot tidy up after itself
-        real = run.shutil.rmtree
-        m.setattr(run.shutil, "rmtree", lambda p, **k: None if kill == [] and "snap_" in str(p)
-                  else real(p, **k))
-        m.setattr(run.os, "remove", lambda p: None if "snap_" in str(p) else os.unlink(p))
-        with pytest.raises(KeyboardInterrupt):
-            run.main(["--out", str(out), "--days", "3"])
-    assert (out / "snap_hermes_day03").is_dir()
-    open(out / "hermes" / "hermes_home" / "MEMORY.md", "w").write("half-done exam")
+    with pytest.raises(KeyboardInterrupt):
+        run.main(["--out", str(out), "--days", "3"])      # cut off in the middle of an exam
+    ed = out / "exam_hermes_day03"
+    first = set(ed.glob("*.answer.json"))
+    assert not (out / "exam_hermes_day03.json").exists() and not kill
+    asked = []
+    monkeypatch.setattr(run, "_hermes", lambda args, *a, **k: (asked.append(args[:2]), killed_once(
+        args, *a, **k))[1])
     run.main(["--out", str(out), "--days", "3"])
-    assert not list(out.glob("before_*")) and not list(out.glob("snap_*"))
+    # it goes on where it stopped, and the exam leaves nothing behind
+    assert asked.count(["--exam-day", "3"]) == 2 * len(days.exam(3)) - len(first)
+    assert not list(out.glob("before_*")) and not list(out.glob("*/desk*"))
+    assert not list(out.glob("*/hermes_home/MEMORY.md"))
+    assert "exam scribble" not in (out / "hermes" / "office.json").read_text()
     st = json.load(open(out / "state.json"))
     assert st["smoke"] == [["email_inbox"]]
     assert st["done"] == 3 and len(st["nights"]) == 3
@@ -849,14 +852,14 @@ def fuller():
 TYPES = ("business", "howto", "action", "changed", "preference", "unknown")
 
 
-def test_evening_check_has_six_types_eight_each_by_day_five(fuller):
+def test_evening_check_has_six_balanced_types_by_day_five(fuller):
     d = fuller
     assert d.EXAM_DAYS == (1, 2, 3, 4, 5)
     by = {day: [t for t in d.exam(day) if t.get("daily")] for day in d.EXAM_DAYS}
     n = lambda day, p: sum(t["process"] == p for t in by[day])  # noqa: E731
-    assert [n(5, p) for p in TYPES] == [8] * 6 and len(by[5]) == 48
+    assert [n(5, p) for p in TYPES] == [17, 20, 18, 19, 19, 19] and len(by[5]) == 112
     sizes = [len(by[x]) for x in d.EXAM_DAYS]
-    assert sizes == sorted(sizes) == [12, 28, 37, 45, 48]
+    assert sizes == sorted(sizes) == [32, 61, 83, 104, 112]
     assert min(n(1, p) for p in TYPES if p != "changed") >= 2 and min(n(2, p) for p in TYPES) >= 1
     for day in by:                                 # one version of each question an evening
         assert len({t["id"] for t in d.exam(day)}) == len(d.exam(day))
@@ -921,7 +924,7 @@ REPLIES = {
 
 def test_every_question_on_words_passes_right_and_fails_wrong(fuller):
     tasks = {t["id"]: t for t in fuller.exam(5) if t.get("daily") and t["kind"] != "state"}
-    assert set(tasks) == set(REPLIES)
+    assert set(tasks) >= set(REPLIES)          # the later ones: test_exam_size.py
     for i, (right, wrong) in REPLIES.items():
         for r in right:
             assert fuller.grade_task(tasks[i], {}, r), (i, r)
@@ -975,7 +978,7 @@ def test_action_tasks_grade_what_was_done(tmp_path, fuller):
         "preference-sign": [mail(k.ELI, "The printer works.\n\nHagal office team")],
         "preference-serial": [mail(k.YOSSI, "How is Nimal?", "1051 - Nimal Perera")],
         "preference-galit": [mail(k.GALIT, "When are they ready?", "Hagal January - payslips")]}
-    assert set(right) == set(tasks)
+    assert set(right) <= set(tasks)            # the later ones: test_exam_size.py
 
     def ok(name, calls):
         base.state = copy.deepcopy(start)
@@ -1683,3 +1686,35 @@ def test_an_email_is_judged_as_a_person_reads_it():
     assert rp._as_mail(msg) == "{broken"
     p = rp.SHOWS_PROMPT.format(fact="F", request="ASKED", reply=text)
     assert "ASKED" in p and text in p
+
+
+def test_a_prompt_is_read_once_and_only_its_new_part_after_that():
+    from sleepcycle.backends import Prefixes, pack, shared_start
+
+    class Cache:
+        def __init__(self, n):
+            self.n = n
+
+        def crop(self, n):
+            self.n = min(self.n, n)
+    assert shared_start([1, 2, 3], [1, 2, 4, 5]) == 2 and shared_start([], [1]) == 0
+    assert shared_start([1, 2], [1, 2, 3]) == 2 and shared_start([9], [1]) == 0
+    role, p = list(range(5000)), Prefixes(slots=2)
+    assert p.take(role + [1]) == (None, 0)
+    p.put(role + [1, 7, 7], Cache(5003))
+    cache, n = p.take(role + [1, 9])
+    assert n == 5001 == cache.n and p.kept == []           # lent out, cut to the shared start
+    p.put(role + [1, 9], cache)
+    cache, n = p.take(role[:3000])                         # the same prompt, shorter: one left to read
+    assert n == 2999 and p.kept == []
+    p.put(role, Cache(5000))
+    assert p.take([-1] + role) == (None, 0)                # another start: read afresh
+    p.put([-1] + role, Cache(5001))
+    p.put([1] * 500, Cache(500))                           # a side request does not push one out
+    assert len(p.kept) == 2 and p.take(role + [3])[1] == 5000
+    p.clear()
+    assert p.kept == []
+    # an update's rows: long ones alone, short ones together, every row once
+    rows = pack([6000, 100, 90, 5000, 80, 70], 3, 8192)
+    assert rows == [[0], [3], [1, 2, 4], [5]] and pack([], 8, 100) == []
+    assert pack([9000, 9000], 8, 8192) == [[0], [1]]

@@ -95,6 +95,8 @@ class FakeGenerator:
                 else:
                     ops.append(f"UPDATE {hit[-1][0]} | {hit[-1][1]}: {v}")
             return "\n".join(ops) or "NONE"
+        if "Does this take the place of one of the facts above" in p:
+            return "NONE" if "second" in p.split("New line: ")[1] else "1"
         if "Does the new line say that this fact is no longer true" in p:
             return "NO" if "KEEP" in p.split("New line: ")[1] else "YES"
         if "Going by both notes, what is the" in p:

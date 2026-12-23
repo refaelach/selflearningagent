@@ -23,9 +23,13 @@ check 9: "Log retention on kestrel-02 is 7 days" retired "staging is kestrel-02"
   - TOPIC: an UPDATE must keep fact n's topic (the prompt asks for it). Another topic means a
     wrong number: it goes to the live fact with that topic, or becomes an ADD.
   - WHICH ONE: when several live facts share a topic (a field manager per city), the line retires
-    the one it names (most words in common), and none when it names none. One new value replaces
-    one old fact. (Tool pilot, night 2: "Shira is the field manager in Holon, Avi moved" also
-    retired the field manager of Beit Shemesh, confirmed with a "yes".)
+    the one it names (most words in common). When the words do not settle it ("we have a new field
+    manager, Shira"), the model picks by meaning, with the facts side by side and the lines just
+    before in view, and is asked twice with the list turned round: only the same pick both times
+    counts. If it cannot tell, all of them stay. One new value replaces one old fact. (Tool pilot,
+    night 2: "Shira is the field manager in Holon, Avi moved" also retired the field manager of
+    Beit Shemesh, confirmed with a "yes".) The same question is asked when the model only added the
+    value although the line says something is new.
   - CONFIRM: one short yes/no question per UPDATE, "does this line say the old fact is no longer
     true?". A "no" keeps the old fact and adds the new value.
 
@@ -45,7 +49,8 @@ MAX_UPDATES = 3
 # A line must carry one of these before it may retire a fact (CHANGE_WORDS, plus a few more ways
 # people say a change: "actually", "Avi left", "Gal takes over", "starting next month").
 CUE_WORDS = re.compile(CHANGE_WORDS.pattern + r"|\b(actually|moving|starting|left|on leave|"
-                       r"takes? over|for now|until|anymore|any more|after the|not \w+ anymore)\b|"
+                       r"takes? over|for now|until|anymore|any more|after the|not \w+ anymore|"
+                       r"new|quit|resigned|fired|gone|leaves|leaving|retired|stepped down)\b|"
                        r"החל מ|עוברים|עוברת|עובר|כבר לא", re.I)
 
 CONFIRM_PROMPT = """Fact on the sheet: {old}
@@ -56,6 +61,20 @@ else replaced it)? For an instruction or preference, a new instruction to do it 
 old one no longer true. A line that only adds another detail about the same server, person,
 document or topic does NOT make the fact untrue.
 Answer with one word: YES or NO."""
+
+WHICH_PROMPT = """These facts are on the sheet, all about "{topic}":
+{options}
+
+Earlier lines:
+{context}
+
+New line: {line}
+
+The new line gives: {new}
+Does this take the place of one of the facts above, so that one of them is no longer true? Judge by
+what the lines mean, not by shared words.
+Answer with one word: the number of the fact that is no longer true, NONE if all of them stay true
+and this is one more, or UNCLEAR if one of them changed but the lines do not tell which."""
 
 LOG_PROMPT = """You keep the fact sheet of a work chat up to date. Each fact on the sheet has a number.
 
@@ -113,20 +132,46 @@ def _yes(reply: str) -> bool:
     return bool(words) and words[0] == "yes"
 
 
-def named_fact(slots: list, i: int, line: str, chosen: bool = True):
-    """The fact with slot i's topic that the line is about: i itself when the topic has one value,
-    else the one that shares most words with the line. None when the line does not tell them apart
-    (chosen=True: the model picked i itself, so i wins a tie)."""
+def named_facts(slots: list, i: int, line: str, skip=()) -> list:
+    """The live facts with slot i's topic that the line may be about, one slot per value: [i] when
+    the topic has one value, else those that share most words with the line. One left: the words
+    settle it. Several: they do not. skip: slots this line already replaces."""
     topic = normalize(slots[i]["topic"])
-    same = [j for j, sl in enumerate(slots) if sl is not None and normalize(sl["topic"]) == topic]
-    if len({normalize(slots[j]["value"]) for j in same}) < 2:
-        return i
+    same, seen = [], set()
+    for j, sl in enumerate(slots):
+        if sl is None or j in skip or normalize(sl["topic"]) != topic:
+            continue
+        if normalize(sl["value"]) not in seen:
+            seen.add(normalize(sl["value"]))
+            same.append(j)
+    if len(same) < 2:
+        return same
     words = tokens(line) - _STOP
     score = {j: len((tokens(slots[j]["value"]) - _STOP) & words) for j in same}
-    best = [j for j in same if score[j] == max(score.values())]
-    if i in best and (chosen or len({normalize(slots[j]["value"]) for j in best}) == 1):
-        return i
-    return best[0] if len({normalize(slots[j]["value"]) for j in best}) == 1 else None
+    return [j for j in same if score[j] == max(score.values())]
+
+
+def which_fact(judge, slots: list, options: list, line: str, new: str, context: str,
+               think: int = 0, trace=None):
+    """The slot in `options` that the line replaces, by meaning: its index, "none" (one more next
+    to them) or "unclear". Asked twice, the list turned round, because a model that cannot tell
+    tends to take the first or the last; two different answers are "unclear"."""
+    prompts, orders = [], [list(options), list(options)[::-1]]
+    for order in orders:
+        prompts.append(WHICH_PROMPT.format(
+            topic=slots[options[0]]["topic"], context=context, line=line, new=new,
+            options="\n".join(f"{n}. {slots[j]['value']}" for n, j in enumerate(order, 1))))
+    picks = []
+    for p, order, r in zip(prompts, orders, judge.generate_many(TEACHER_SYSTEM, prompts,
+                                                                max_new_tokens=6 + think)):
+        if trace is not None:
+            trace.append({"step": "which", "prompt": p, "reply": r})
+        m = re.search(r"\d+|none|unclear", r.lower())
+        got = m.group(0) if m else "unclear"
+        if got.isdigit():
+            got = order[int(got) - 1] if 1 <= int(got) <= len(order) else "unclear"
+        picks.append(got)
+    return picks[0] if picks[0] == picks[1] else "unclear"
 
 
 def render_sheet(slots: list) -> str:
@@ -164,7 +209,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
     """(episodes with every fact current, log rows), the same contract as organize(). Lines are
     handled one at a time, oldest first, because each answer depends on the sheet the earlier
     lines left. Log rows: kind replaced / unresolved change / refused / no change cue /
-    not confirmed / wrong number / another one.
+    not confirmed / wrong number / another one / unclear which.
 
     seed: id of an episode of "note: topic: value" lines (long-term memory from earlier days).
     Its lines go straight onto the sheet with no model call, so today's lines can update them.
@@ -207,7 +252,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                 continue
             if not grounded(value, b):
                 continue                                # copied / made up / from context
-            i, guessed = n - 1 if n else None, False
+            i = n - 1 if n else None
             if op == "UPDATE" and (i is None or not 0 <= i < len(slots) or slots[i] is None
                                    or any(j == i for o, j, _, _ in ops if o == "UPDATE")):
                 op = "ADD"                              # no live fact n: keep the value as new
@@ -223,19 +268,43 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                             "to": f"{slots[same[-1]]['topic']}: {slots[same[-1]]['value']}" if same else None})
                 if same:
                     i = same[-1]                        # the live fact with that topic
-                    guessed = True
                 else:
                     op = "ADD"
-            if op == "UPDATE":
-                j = named_fact(slots, i, b, chosen=not guessed)
-                twice = any(o == "UPDATE" and (t, v) == (topic, value) for o, _, t, v in ops)
-                if j is None or twice or any(j == x for o, x, _, _ in ops if o == "UPDATE"):
+            taken = [x for o, x, _, _ in ops if o == "UPDATE"]
+            twice = any((t, v) == (topic, value) for o, _, t, v in ops if o == "UPDATE")
+            if op == "ADD" and asked == "ADD" and cue and not twice:
+                # The model only added it, but the line says something is new and the sheet has
+                # other values for that topic: is it one of those that changed?
+                like = {normalize(sl["value"]): j for j, sl in enumerate(slots)
+                        if sl is not None and j not in taken
+                        and normalize(sl["topic"]) == normalize(topic)}
+                if like and normalize(value) not in like:
+                    left = sorted(like.values())
+                    got = which_fact(judge, slots, left, b, f"{topic}: {value}", context(k), think,
+                                     trace)
+                    if isinstance(got, int):
+                        op, i = "UPDATE", got
+                    elif got == "unclear":
+                        log.append({"kind": "unclear which", "episode": episodes[flat[k][0]].id,
+                                    "line": flat[k][1], "new": f"{topic}: {value}",
+                                    "old": [slots[j]["value"] for j in left]})
+            elif op == "UPDATE":
+                left = [] if twice else named_facts(slots, i, b, taken)
+                if len(left) > 1 and cue:
+                    got = which_fact(judge, slots, left, b, f"{topic}: {value}", context(k), think,
+                                     trace)
+                    if got == "unclear":
+                        log.append({"kind": "unclear which", "episode": episodes[flat[k][0]].id,
+                                    "line": flat[k][1], "new": f"{topic}: {value}",
+                                    "old": [slots[j]["value"] for j in left]})
+                    left = [got] if isinstance(got, int) else []
+                if left:
+                    i = left[0]
+                else:
                     log.append({"kind": "another one", "episode": episodes[flat[k][0]].id,
                                 "line": flat[k][1], "new": f"{topic}: {value}",
                                 "old": f"{slots[i]['topic']}: {slots[i]['value']}"})
                     op = "ADD"
-                else:
-                    i = j
             if op == "UPDATE" and not cue:
                 log.append({"kind": "no change cue", "episode": episodes[flat[k][0]].id,
                             "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",

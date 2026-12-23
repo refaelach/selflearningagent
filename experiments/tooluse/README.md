@@ -561,3 +561,33 @@ from the dreamer's day 2.
 also have written, and that was 0 of 1. From the restart after day 2 on it asks the agent again at up to
 4 points of the day where it wrote a note itself (the first, the held-out ones, then others, which may
 have been studied that night).
+
+### v10, fourth try: a bigger exam, and a full restart (decided before the run, 2026-12-23)
+
+The owner stopped the third try during the dreamer's night 2 (its day 1 stands above) for two reasons:
+too few questions to prove anything, and a weak spot in how a changed fact is found. Both agents start
+again from day 1. No result of the third try's day 2 exam exists.
+
+- *Exam:* 32, 61, 83, 104 and 112 evening questions on days 1 to 5 (was 12 to 48), 17 to 20 of each type
+  by day 5. Most ask about what the agents were told all along; 12 new messages from Orly bring a few new
+  facts. The office tasks (5 on day 3, 14 on day 5) stay apart.
+- *Which fact changed:* words settled it before, so "we have a new field manager, Shira" could not be
+  placed. Now, when the words do not settle it, the model picks by meaning with the candidates side by
+  side and the lines before in view, twice, the list turned round. Two different picks, or "unclear":
+  nothing is crossed out. The same question is asked when a line says something is new and the model only
+  added it.
+- *Speed, no change to what is learned or asked:* what the agent has already read (its role and tool list,
+  18,000 tokens) is kept for the next request; short training rows share a GPU pass; three exam questions
+  are open at once, each on its own copy of the agent's home. On a small stand-in model the replies were
+  the same and the trained weights equal to 1e-8.
+- The note check from the restart above is in from day 1.
+
+**What counts as proof, set before the run (replaces the 48-question rule):**
+1. Day 5, all 112 evening questions: the dreamer gets more right than the regular agent, exact McNemar
+   test p < 0.05.
+2. The dreamer's lead (share right) is larger on day 5 than on day 1.
+3. General knowledge stays at 435 of 570 or more (446 before any sleep).
+
+Known limits: some questions share a fact (two at most), so they are not fully independent and p is a
+little too good. The week and the night were developed together over several tries, so a win here must be
+repeated on a business written afterwards, run once.

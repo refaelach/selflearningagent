@@ -753,10 +753,50 @@ def test_factlog_one_change_retires_only_the_fact_the_line_names():
     # a wrong number whose topic fits several facts, none of them named: nothing is retired
     old = Episode("mem", "note: worker: Vikram\nnote: reason: flu\nnote: reason: work accident")
     sheet = []
-    _, log = factlog(Scripted(["UPDATE 1 | reason: ran away"]),
+    _, log = factlog(Scripted(["UPDATE 1 | reason: ran away", "NONE", "NONE"]),
                      [old, Episode("e", "user: now Vikram ran away")], seed="mem", sheet=sheet)
     assert [r["kind"] for r in log] == ["wrong number", "another one", "unresolved change"]
     assert len(sheet) == 4
+
+
+def test_factlog_picks_by_meaning_when_the_words_do_not_say_which_fact_changed():
+    from sleepcycle.factlog import factlog
+
+    class Scripted:
+        def __init__(self, replies):
+            self.replies, self.asked = list(replies), []
+
+        def generate_many(self, system, prompts, **kw):
+            self.asked += prompts
+            return [self.replies.pop(0) for _ in prompts]
+
+    old = Episode("mem", "note: field manager: Yossi (beit shemesh)\nnote: field manager: Moran "
+                         "(ashdod)\nnote: field manager: Avi (holon)")
+    day = Episode("e", "user: the south site is a mess\nuser: we have a new field manager, Shira")
+
+    def run(*replies):
+        judge, sheet = Scripted(["NONE", *replies]), []
+        _, log = factlog(judge, [old, day], seed="mem", sheet=sheet)
+        assert judge.replies == []
+        return [f["value"].split()[0] for f in sheet], [r["kind"] for r in log], judge.asked
+
+    # the model guesses Yossi; side by side it picks Moran, in both orders (2 of 3, 2 of 3)
+    for first in ("UPDATE 1 | field manager: Shira", "ADD | field manager: Shira"):
+        names, kinds, asked = run(first, "2", "2", "YES")
+        assert names == ["Yossi", "Avi", "Shira"] and kinds == ["replaced"]
+    assert "1. Yossi (beit shemesh)" in asked[2] and "1. Avi (holon)" in asked[3]
+    assert "the south site is a mess" in asked[2]          # the lines before are in view
+    # always the first on the list, or it says so: it cannot tell, so nobody is crossed out
+    for pick in (("1", "1"), ("UNCLEAR", "UNCLEAR"), ("2", "NONE"), ("7", "7")):
+        names, kinds, _ = run("UPDATE 1 | field manager: Shira", *pick)
+        assert names == ["Yossi", "Moran", "Avi", "Shira"]
+        assert kinds == ["unclear which", "another one"]
+    # one more next to them
+    names, kinds, _ = run("ADD | field manager: Shira", "NONE", "NONE")
+    assert names == ["Yossi", "Moran", "Avi", "Shira"] and kinds == []
+    # picked, but the last question says the old fact still holds
+    names, kinds, _ = run("UPDATE 1 | field manager: Shira", "2", "2", "NO")
+    assert names == ["Yossi", "Moran", "Avi", "Shira"] and kinds == ["not confirmed"]
 
 
 def test_contacts_take_the_name_that_fits_the_address():

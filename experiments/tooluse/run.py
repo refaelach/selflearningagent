@@ -264,7 +264,7 @@ def _hermes(args: list, home: str, port: int, arm: str, extra_env: dict = None) 
 
 def keep_home(home: str, copy: str) -> None:
     """copy = the home as it is now; if copy is there already, a killed run left it: the home goes
-    back to it, so nothing of the half-done day or exam stays in the agent's memory."""
+    back to it, so nothing of the half-done day stays in the agent's memory."""
     if os.path.isdir(copy):
         shutil.rmtree(home, ignore_errors=True)
         shutil.copytree(copy, home, symlinks=True)
@@ -274,43 +274,59 @@ def keep_home(home: str, copy: str) -> None:
     os.rename(copy + ".part", copy)
 
 
+EXAM_DESKS = int(os.environ.get("EXAM_DESKS", "3"))
+
+
 def run_exam(out: str, arm: str, day: int, home: str, office_path: str, port: int,
              ed: str) -> None:
-    """Every exam task on a copy of the office and the whole home as the day ended."""
+    """Every exam task on its own copy of the office and the whole home as the day ended, so the
+    exam leaves no trace in either. EXAM_DESKS questions are open at once: a third of a question's
+    time is Hermes starting up, not the model. Each answer is kept as it comes, so an exam that was
+    cut off goes on where it stopped."""
+    import queue
+    from concurrent.futures import ThreadPoolExecutor
     adir = os.path.dirname(home)
     os.makedirs(ed, exist_ok=True)
-    snap = os.path.join(out, f"snap_{arm}_day{day:02d}")
-    snap_off = os.path.join(out, f"snap_{arm}_day{day:02d}.office.json")
-    if os.path.isdir(snap) and os.path.exists(snap_off):      # killed in the middle of this exam
-        shutil.copyfile(snap_off, office_path)
-    else:
-        shutil.rmtree(snap, ignore_errors=True)
-        shutil.copyfile(office_path, snap_off)
-    keep_home(home, snap)
-    rows = []
-    try:
-        for t in days.exam(day):
-            shutil.rmtree(home, ignore_errors=True)
-            shutil.copytree(snap, home, symlinks=True)
-            shutil.copyfile(snap_off, office_path)
-            qp, ap = os.path.join(adir, "exam_q.json"), os.path.join(adir, "exam_a.json")
+    desks = queue.Queue()
+    for k in range(EXAM_DESKS):
+        desks.put(os.path.join(adir, f"desk{k}"))
+
+    def one(t):
+        kept = os.path.join(ed, f"{t['id']}.answer.json")
+        if os.path.exists(kept):
+            return
+        desk = desks.get()
+        try:
+            shutil.rmtree(desk, ignore_errors=True)
+            shutil.copytree(home, os.path.join(desk, "hermes_home"), symlinks=True)
+            off, qp, ap = (os.path.join(desk, n) for n in ("office.json", "exam_q.json",
+                                                           "exam_a.json"))
+            shutil.copyfile(office_path, off)
             with open(qp, "w", encoding="utf-8") as f:
                 json.dump({"id": t["id"], "prompt": t["prompt"]}, f)
-            if os.path.exists(ap):
-                os.remove(ap)
-            _hermes(["--exam-day", str(day), "--exam-q", qp, "--office", office_path,
-                     "--out-path", ap], home, port, arm)
-            shutil.copyfile(office_path, os.path.join(ed, f"{t['id']}.office.json"))
-            rows.append({"id": t["id"], "answer": json.load(open(ap, encoding="utf-8"))["reply"]})
+            _hermes(["--exam-day", str(day), "--exam-q", qp, "--office", off, "--out-path", ap],
+                    os.path.join(desk, "hermes_home"), port, arm)
+            shutil.copyfile(off, os.path.join(ed, f"{t['id']}.office.json"))
+            with open(ap, encoding="utf-8") as f:
+                row = {"id": t["id"], "answer": json.load(f)["reply"]}
+            with open(kept + ".part", "w", encoding="utf-8") as f:
+                json.dump(row, f)
+            os.rename(kept + ".part", kept)
             print(f"exam day {day} {arm} {t['id']} done", flush=True)
-    finally:                                  # the exam leaves no trace
-        shutil.rmtree(home, ignore_errors=True)
-        shutil.copytree(snap, home, symlinks=True)
-        shutil.copyfile(snap_off, office_path)
-        shutil.rmtree(snap, ignore_errors=True)
-        os.remove(snap_off)
-        if _user(arm):
-            ctx.give(adir, _user(arm))
+        finally:
+            desks.put(desk)
+
+    tasks = days.exam(day)
+    pool = ThreadPoolExecutor(EXAM_DESKS)
+    try:
+        for job in [pool.submit(one, t) for t in tasks]:
+            job.result()
+    finally:
+        pool.shutdown(cancel_futures=True)
+        for k in range(EXAM_DESKS):
+            shutil.rmtree(os.path.join(adir, f"desk{k}"), ignore_errors=True)
+    rows = [json.load(open(os.path.join(ed, f"{t['id']}.answer.json"), encoding="utf-8"))
+            for t in tasks]
     with open(os.path.join(ed, "answers.json"), "w", encoding="utf-8") as f:
         json.dump(rows, f, indent=2)
 
