@@ -256,6 +256,19 @@ def kinds(judge, facts: list, micro: int = 6) -> list:
     return [(re.findall(r"KIND:\W*([ABCD])\b", o or "") or [""])[-1] for o in outs]
 
 
+def whole_lines(text: str) -> list:
+    """The lines of a chat; one that ends in a colon goes with the line after it. "this is what we do
+    when a worker runs away:" and the steps are one rule. Apart, the first says nothing and the
+    second not when."""
+    out = []
+    for l in (x.strip() for x in text.splitlines()):
+        if l and out and out[-1].endswith(":"):
+            out[-1] += " " + l
+        elif l:
+            out.append(l)
+    return out
+
+
 def howto_rules(judge, facts: list, micro: int = 6) -> list:
     """The lines that say how something is done."""
     return [x for x, k in zip(facts, kinds(judge, facts, micro)) if k == "C"]

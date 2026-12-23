@@ -116,7 +116,7 @@ class SleepConfig:
     # Whole jobs instead of one step (jobpractice.py): the base model does each how-to case to the end
     # with stand-in tools, on up to this many rules a night, at most this many steps. 0 = off.
     job_rules: int = 0
-    job_steps: int = 6
+    job_steps: int = 10
     howto_rules: int = 16             # at most this many rules a night, today's first
     howto_replay_cap: int = 48        # old practice cases kept, spread over the rules that stand
     # Preferences ("answer me in under 30 words", "sign emails so") in the user's own words: each

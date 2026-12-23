@@ -201,3 +201,9 @@ def test_a_night_with_the_pilots_settings(tmp_path, bad):
     assert rep["slept"] is checks[0]["kept"]
     log = [json.loads(x) for x in open(tmp_path / "nap0" / "rule_practice.jsonl")]
     assert any(r.get("job") and r["fate"] == "learned" for r in log)
+
+
+def test_a_line_that_ends_in_a_colon_goes_with_its_steps():
+    from sleepcycle.rulepractice import whole_lines
+    assert whole_lines("hi\n\nwhen a van breaks down we do this:\ncall Omer, then email Noa\nbye\nand:") == [
+        "hi", "when a van breaks down we do this: call Omer, then email Noa", "bye", "and:"]

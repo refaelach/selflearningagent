@@ -153,7 +153,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     s = cfg.sleep
     os.makedirs(out_dir, exist_ok=True)
     episodes = load_day(day_dir)
-    said_today = [l.strip() for e in episodes for l in e.text.splitlines() if l.strip()]
+    said_today = [l for e in episodes for l in rulepractice.whole_lines(e.text)]
     if not episodes:
         raise SystemExit(f"no episodes in {day_dir}")
     log(f"WAKE: {len(episodes)} episode(s) from {day_dir}")
