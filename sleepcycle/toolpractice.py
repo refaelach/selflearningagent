@@ -188,17 +188,40 @@ def noted(gen, items: list, tool: str, max_new_tokens: int = 200) -> list:
             if notes(gen.complete(x["messages"], max_new_tokens=max_new_tokens)[0], tool)]
 
 
-def note_practice(told: list, noted_today: list, held_today: list, top: list, tool: str) -> tuple:
+def day_before(day: list, request: str, tool: str, max_chars: int = 40000) -> list:
+    """What was already in the conversation when `request` came: the day's earlier tasks (each a list
+    of messages, user message first), the latest that fit, without those where a note was written,
+    so the agent cannot just copy its last note."""
+    out, room = [], max_chars
+    at = next((i for i, t in enumerate(day) if t[0]["content"] == request), 0)
+    for t in reversed(day[:at]):
+        size = sum(len(m["content"]) for m in t)
+        if any(m["role"] == "assistant" and notes(m["content"], tool) for m in t):
+            continue
+        if size > room:
+            break
+        out = list(t) + out
+        room -= size
+    return out
+
+
+def note_practice(told: list, noted_today: list, held_today: list, top: list, tool: str,
+                  day: list = ()) -> tuple:
     """(told, lessons, held out). told: rules said in passing in new words, each with a plain reply;
     x["fact"] is the line the user really said. Where the agent wrote that line down today, a lesson
     to just reply would teach it to stop taking notes: every second one is taught with the agent's
-    own note instead, the others are the check, asked under its whole real prompt (top) together with
-    the day's own held-out notes. On its own the base model writes few single remarks down (1 of 7 in
-    a test on v10's day 1), so the day is the model answer, not a new try."""
+    own note instead, the others are the check, together with the day's own held-out notes. The check
+    asks under the whole real prompt (top) and after the day's earlier work (day): in a test on v10's
+    day 1 the base model wrote none of 3 remarks down when each was the first thing said, and all of
+    them during the day."""
     flat = lambda t: " ".join(str(t).lower().split())  # noqa: E731
     by = [(flat(e["prompt"]), e) for e in noted_today + held_today if notes(e["completion"], tool)]
     plain, lessons = [], []
-    held = [in_full(e, top) for e in held_today if notes(e["completion"], tool)]
+    # the tool list stands right before the last user message (hermes_format.to_mistral)
+    at_work = lambda x, said: in_full(x, [m for m in top if m["role"] != "tools"]  # noqa: E731
+                                      + day_before(list(day), said, tool)
+                                      + [m for m in top if m["role"] == "tools"])
+    held = [at_work(e, e["prompt"]) for e in held_today if notes(e["completion"], tool)]
     n = 0
     for x in told:
         fact = flat(x.get("fact") or "")
@@ -208,7 +231,7 @@ def note_practice(told: list, noted_today: list, held_today: list, top: list, to
             continue
         n += 1
         if n % 2 == 0:
-            held.append(in_full(x, top))
+            held.append(at_work(x, hit["prompt"]))
             continue
         messages = [m for m in hit["messages"] if m["role"] in ("system", "tools")] \
             + [m for m in x["messages"] if m["role"] not in ("system", "tools")]

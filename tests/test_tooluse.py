@@ -1365,6 +1365,7 @@ def _notes_tool():
 
 def test_what_it_is_told_is_taught_as_a_note_when_it_has_a_notes_tool():
     from sleepcycle import rulepractice as rp
+    from sleepcycle.hermes_format import to_prompt
     from sleepcycle import rulepractice as rp
     tools = _office_tools() + [_notes_tool()]
     for style in ("hermes", "mistral"):
@@ -1389,6 +1390,13 @@ def test_what_it_is_told_is_taught_as_a_note_when_it_has_a_notes_tool():
         assert "memory" in json.dumps(x["messages"][:-1])                    # the tool is on offer
         assert [h["prompt"] for h in held] == ["payslips go to Galit", "Galit does payslips"]
         assert all("THE WHOLE PROMPT" in json.dumps(h["messages"]) for h in held)
+        # with the day so far: a held-out note is asked where it came up, after the day's other work
+        so_far = [to_prompt(t, style=style) for t in toolpractice.tasks_of(
+            [{"role": "user", "content": "boker tov"}, {"role": "assistant", "content": "Hi!"}] + day)]
+        slip = toolpractice.note_practice(told, [a, vans], [slips], top, "memory", so_far)[2][0]
+        talk = [m["content"] for m in slip["messages"] if m["role"] not in ("system", "tools")]
+        assert talk == ["boker tov", "Hi!", "payslips go to Galit"]
+        assert slip["messages"][-2]["role"] == ("tools" if style == "mistral" else "assistant")
 
         class Gen:
             def complete(self, messages, **kw):
