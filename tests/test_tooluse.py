@@ -1442,10 +1442,17 @@ def test_every_practised_email_follows_the_wishes_about_emails():
         def generate_many(self, system, prompts, **kw):
             out = []
             for p in prompts:
-                if "Does the reply follow the rule" in p:
+                if "Which is true?" in p:
+                    text = p.split("<email>")[1].split("</email>")[0]
+                    out.append("ANSWER: A" if "serial number" in p and "field manager" not in p.split(
+                        "</email>")[1].split("Which is true?")[0] else "It is.\nANSWER: B" if
+                        "Hagal office team" in text or "Subject: 1042" in text else "ANSWER: C")
+                elif "serial number" in p:
+                    out.append("**Subject:** 1042: tap\n\nThe tap leaks badly.")
+                elif "Does the reply follow the rule" in p:
                     out.append("YES" if "Hagal office team" in p.split("The reply:")[1] else "NO")
                 else:
-                    out.append("same" if "stubborn" in p else
+                    out.append("" if "stubborn" in p else
                                "see 9999, Hagal office team" if "number" in p else
                                "The tap leaks badly.\nHagal office team")
             return out
@@ -1466,6 +1473,19 @@ def test_every_practised_email_follows_the_wishes_about_emails():
         assert args["body"].endswith("hagal office team") and args["to"] == "fix@x.co.il"
         assert out[1:] == [items[1], note]
         assert rp.in_voice(Gen(), items, [], style) == (items, 0, 0)
+        assert rp._read_mail("To: a@b.c\nSubject: tap\n\nTo: a@b.c\n\nIt leaks.") == ("tap", "It leaks.")
+        assert rp._dates("like 28.1. never 5/12/2027") == {"28.1", "5/12"}
+        # a rule never loses its last lesson: whom to write to matters more than how
+        last = [dict(items[2], rule="taps go to fix"), dict(items[2], rule="taps go to fix")]
+        assert len(rp.in_voice(Gen(), last, [wish], style)[0]) == 1
+        # a wish about emails to some people leaves the others alone, and can change the subject
+        by_number = "emails to field managers - start the subject with his serial number"
+        one = [dict(mail("The tap leaks badly."), prompt="1042 has a leak")]
+        assert rp.in_voice(Gen(), one, [by_number], style, notes="Fix <fix@x.co.il>") == (one, 0, 0)
+        out, changed, _ = rp.in_voice(Gen(), one, [by_number], style,
+                                      notes="Dan <fix@x.co.il>\nfield manager: Dan (lod)")
+        args = json.loads(toolpractice.calls_of(out[0]["completion"])[0][1])
+        assert changed == 1 and args["subject"] == "1042: tap" and args["to"] == "fix@x.co.il"
         held = dict(items[1], rule=wish)
         assert rp.shows_wish(Gen(), held, items[1]["completion"], [wish])
         assert not rp.shows_wish(Gen(), held, items[0]["completion"], [wish])

@@ -191,14 +191,32 @@ REWRITE_PROMPT = """An email your agent wrote for you:
 <email>
 {mail}
 </email>
-
+{who}
 How you want emails written:
 {wishes}
 
-Write the text of this email again so that it follows every one of these wishes that is about this
-kind of email. Change nothing else: same language, same names, same details, no new ones. A wish
-about another kind of email does not count. Write only the text of the email: no "To", no subject,
-no explanation."""
+Write this email again so that it follows every one of these wishes that is about this kind of
+email. A wish about another kind of email, or about something this email does not have, does not
+count. Change nothing else: same language, same names, same details, no new ones.
+First line: Subject: and the subject. Then an empty line. Then the text of the email, no
+explanation."""
+
+# Three answers, and who the email goes to. With one yes-or-no question v10's night 2 took "start the
+# subject with his serial number" (emails to field managers) for a wish about every email, and
+# dropped all 13 lessons on whom to write to about payslips, insurance, on call and the apartments.
+BREAKS_PROMPT = """A standing wish of your user about the emails you write for them:
+{fact}
+
+An email written for them:
+<email>
+{mail}
+</email>
+{who}
+Which is true?
+A) The wish is not about this email: it is about emails to other people, or about something this email does not have (the wish is about dates and there is no date in the email).
+B) The wish is about this email, and the email does what it says.
+C) The wish is about this email, and the email does not do what it says.
+First say in one short line which emails the wish is about and whether this is one of them. Then on a new line write ANSWER: and the letter."""
 
 UNKNOWN_PROMPT = """This is a detail of your user's work:
 {fact}
@@ -454,10 +472,56 @@ def _mail_field(args: dict) -> str:
     return key if len(str(args[key]).split()) >= 4 else ""
 
 
-def in_voice(gen, items: list, wishes: list, style: str, micro: int = 6) -> tuple:
+def _dates(text: str) -> set:
+    return set(re.findall(r"(?<![\d.])\d{1,2}[./]\d{1,2}(?!\d)", text))
+
+
+def _read_mail(text: str) -> tuple:
+    """(subject, body) of an email as a model writes it: header lines at the top are not the body."""
+    subject, lines = "", re.sub(r"</?email>", "", text or "").strip().splitlines()
+    while lines:
+        head = re.match(r"\W*(to|subject):\**\s*(.*)", lines[0], re.I)
+        if lines[0].strip() and not head:
+            break
+        if head and head.group(1).lower() == "subject":
+            subject = subject or head.group(2).strip()
+        lines.pop(0)
+    return subject, "\n".join(lines).strip()
+
+
+def _who(mail: str, notes: str) -> str:
+    """What the notes say about the people this email goes to, for a judge that must know who they are."""
+    lines = [l.strip() for l in dict.fromkeys(notes.splitlines()) if l.strip()]
+    out = []
+    for address in dict.fromkeys(m.lower() for m in _MAIL.findall(mail.split("\n\n")[0])):
+        named = [re.sub(r"\s*<.*", "", l) for l in lines if l.lower().endswith(f"<{address}>")]
+        first = [n.split()[0].lower() for n in named if n.split()]
+        out += [l for l in lines if address in l.lower()
+                or any(re.search(rf"\b{re.escape(f)}\b", l.lower()) for f in first)]
+    out = list(dict.fromkeys(out))[:8]
+    return ("\nWhat you know about who it goes to:\n" + "\n".join("- " + l[:300] for l in out)
+            + "\n") if out else ""
+
+
+def breaks(judge, items: list, micro: int = 6, trace: list = None) -> list:
+    """items: [(wish, the email as a person reads it, who it goes to)] -> [bool]: does the email go
+    against a wish that is about this kind of email?"""
+    if not items:
+        return []
+    outs = generate_batched(judge, TEACHER_SYSTEM, [BREAKS_PROMPT.format(fact=w, mail=m, who=k)
+                                                    for w, m, k in items], micro, max_new_tokens=90)
+    if trace is not None:
+        trace += [(w, m, o) for (w, m, _), o in zip(items, outs)]
+    return [(re.findall(r"ANSWER:\W*([ABC])\b", o or "") or [""])[-1] == "C" for o in outs]
+
+
+def in_voice(gen, items: list, wishes: list, style: str, micro: int = 6, notes: str = "",
+             trace: list = None) -> tuple:
     """Lessons that send an email, with the email written the way the user wants all of them ->
-    (items, how many rewritten, how many dropped). A lesson whose email still breaks a wish after
-    one rewrite is dropped; everything else in it (who, which tool, subject) stays."""
+    (items, how many rewritten, how many dropped). A lesson is dropped only when its rewrite cannot
+    be used (empty, far longer, a new number, address or date), and never the last one of its rule: whom to
+    write to matters more than how. The judge is not asked again: on v10's night 2 it turned down
+    most of 27 rewrites, and nearly all of them were right. Who, which tool and the other details stay. notes: what is known."""
     wishes = [w for w in wishes if about_mail(w)]
     msgs = [parse_reply(e["completion"]) for e in items]
     mails = []                                       # (item, call, field)
@@ -472,23 +536,38 @@ def in_voice(gen, items: list, wishes: list, style: str, micro: int = 6) -> tupl
     def whole(c):
         return _as_mail({"tool_calls": [c]})
 
-    def broken(which):
-        ask = [(w, k) for k in which for w in wishes]
-        ok = follows(gen, [(w, items[mails[k][0]]["prompt"], whole(mails[k][1])) for w, k in ask],
-                     micro)
-        return sorted({k for (_, k), good in zip(ask, ok) if not good})
-    bad = broken(range(len(mails)))
+    who = [_who(whole(c), notes) for _, c, _ in mails]
+    ask = [(k, w) for k in range(len(mails)) for w in wishes]
+    bad = breaks(gen, [(w, whole(mails[k][1]), who[k]) for k, w in ask], micro, trace)
+    bad = sorted({k for (k, _), b in zip(ask, bad) if b})
     outs = generate_batched(gen, TEACHER_SYSTEM, [REWRITE_PROMPT.format(
-        mail=whole(mails[k][1]), wishes="\n".join("- " + w for w in wishes)) for k in bad], micro,
-        max_new_tokens=300) if bad else []
+        mail=whole(mails[k][1]), who=who[k], wishes="\n".join("- " + w for w in wishes))
+        for k in bad], micro, max_new_tokens=300) if bad else []
+    still = set()
     for k, text in zip(bad, outs):
-        _, c, field = mails[k]
+        i, c, field = mails[k]
         args = json.loads(c["function"]["arguments"])
-        old, new = str(args[field]), re.sub(r"</?email>", "", text or "").strip()
-        if new and len(new) <= 2 * len(old) + 200 and nothing_new(new, whole(c) + "\n".join(wishes)):
-            c["function"]["arguments"] = json.dumps(dict(args, **{field: new}), ensure_ascii=False)
-    still = {mails[k][0] for k in (broken(bad) if bad else [])}
+        subject, text = _read_mail(text)
+        new = {field: text}
+        if subject and isinstance(args.get("subject"), str):
+            new["subject"] = subject
+        known = f"{items[i]['prompt']}\n{whole(c)}\n" + "\n".join(wishes)
+        full = "\n".join(new.values())
+        # a date taken from the wish's own example ("like 28.1") is not this email's date
+        example = _dates(full) & _dates("\n".join(wishes)) - _dates(f"{items[i]['prompt']}\n{whole(c)}")
+        if (text and len(text) <= 2 * len(str(args[field])) + 200 and not example
+                and nothing_new(full, known)):
+            c["function"]["arguments"] = json.dumps(dict(args, **new), ensure_ascii=False)
+        else:
+            still.add(i)
     changed = {mails[k][0] for k in bad} - still
+    rule = [normalize(e.get("rule") or "") for e in items]
+    taught = {r for i, r in enumerate(rule) if i not in still}
+    for i in sorted(still):
+        if rule[i] and rule[i] not in taught:        # else nothing is left of this rule
+            taught.add(rule[i])
+            still.discard(i)
+            changed.add(i)
     out = [dict(e, completion=call_text(_short(m), style)) if i in changed else e
            for i, (e, m) in enumerate(zip(items, msgs)) if i not in still]
     return out, len(changed), len(still)

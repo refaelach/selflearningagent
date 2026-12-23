@@ -629,6 +629,27 @@ limits are unchanged. The same adapter goes through the same checks once more, b
 is kept only if it passes them all. This was decided before the dreamer's day 2 exam was graded. The regular agent had
 already taken it: 28 of 61.
 
+**Judged again: still out (12:29).** With the brackets read, the night's adapter did 3 of 11 held-out rule cases
+(5 at bedtime, the same as in the night) and 17 of 24 requests (0.71, floor 0.8). So the first explanation above
+was not the main one. Reading the lessons and the misses showed two real faults, both ours:
+
+- *Lessons on whom to write to were lost.* 27 practised emails were right; 17 did not reach the training,
+  among them every one on payslips, the insurance agent, who is on call and the apartments. The check that
+  emails follow the user's wishes took "start the subject with his serial number" (field managers only) for
+  a wish about every email.
+- *Messages of the harness were studied as the user's requests.* Hermes itself writes "[System: Continue now
+  ...]" when the agent stops half way. The night learned whatever the agent did next as the answer to it. Six of
+  the seven requests missed in the second judging came after such a day.
+
+Fixed: an email is rewritten to follow the wishes and its lesson is dropped only if the rewrite cannot be
+used, never the last one of a rule; harness messages are no requests, lessons or lines of the day. A first
+version of the email fix still dropped 18 of 35 lessons in a trial on this night's own emails and was not used.
+
+**Night 2 is slept again, once.** Same saved day, same state after night 1, same limits. Whatever comes out,
+kept or thrown out, stays, and both results are reported. This changes the dreamer's method in the middle of
+the week, after seeing its night fail (its day 2 exam was not graded), so this run cannot be the proof on its
+own: the proof needs the locked code on a business written afterwards. The regular agent is not touched.
+
 Day 2's office tasks, before that night: the regular agent 7 of 10, the dreamer 4 of 10.
 
 Known limits: some questions share a fact (two at most), so they are not fully independent and p is a

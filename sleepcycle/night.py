@@ -330,9 +330,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     mail_wishes = [l for l in old_prefs + new_prefs if rulepractice.about_mail(l)]
     if mail_wishes:                        # no lesson may teach an email the user does not want
         sets, n_new, n_out = [], 0, 0
+        who_is_who = "\n".join([f"{n} <{a}>" for a, n in contacts.items()]
+                               + [l for e in episodes for l in e.text.splitlines()])
         for xs in (tool_set, old_rules, rule_train):
             xs, a, b = rulepractice.in_voice(base_gen, xs, mail_wishes, cfg.tool_format,
-                                             s.micro_batch)
+                                             s.micro_batch, who_is_who)
             sets.append(xs)
             n_new, n_out = n_new + a, n_out + b
         tool_set, old_rules, rule_train = sets

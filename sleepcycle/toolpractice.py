@@ -31,10 +31,23 @@ def _failed(content) -> bool:
     return isinstance(out, dict) and "error" in out
 
 
+_HARNESS = re.compile(r"\s*\[System(?: note)?:.*\]\s*", re.S)
+
+
+def from_harness(m: dict) -> bool:
+    """A "user" message the harness wrote itself ("[System: Continue now. ...]"). Nobody said it: it
+    is no task and no line of the day. v10's night 2 studied 9 of them as requests, each with
+    whatever the agent did next, and then answered "continue now" with a report to the authority."""
+    return m.get("role") == "user" and isinstance(m.get("content"), str) \
+        and bool(_HARNESS.fullmatch(m["content"]))
+
+
 def tasks_of(history: list) -> list:
     """Split a day's OpenAI message list into tasks: each starts at a user message."""
     out, cur = [], None
     for m in history:
+        if from_harness(m):
+            continue                           # the same task goes on
         if m.get("role") == "user":
             cur = [m]
             out.append(cur)

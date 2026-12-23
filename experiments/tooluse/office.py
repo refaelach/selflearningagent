@@ -395,6 +395,7 @@ def world_lines(history: list) -> list:
     """Lines for the night's text from the day's tool replies: what the outside world told the
     agent (group messages, emails, authority confirmations). The agent's own writes and claims
     are left out (the night sleeps on what it was told, not on what it did)."""
+    from sleepcycle.toolpractice import from_harness
     names = {}
     for m in history:
         for c in m.get("tool_calls") or []:
@@ -403,7 +404,8 @@ def world_lines(history: list) -> list:
                                   f.get("arguments"))
     lines = []
     for m in history:
-        if m.get("role") == "user" and isinstance(m.get("content"), str):
+        if (m.get("role") == "user" and isinstance(m.get("content"), str)
+                and not from_harness(m)):
             lines.append(m["content"].strip())
         if m.get("role") != "tool":
             continue

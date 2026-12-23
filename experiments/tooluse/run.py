@@ -663,8 +663,8 @@ if __name__ == "__main__":
     if (os.environ.get("PILOT_SUPERVISED") and "--live-day" not in sys.argv
             and "--exam-day" not in sys.argv):
         # The box switches itself off at a set time; the nights grew longer than planned for.
-        # A new call replaces the old time (7 hours from here), so there is always one set.
+        # A new call replaces the old time (10 hours from here), so there is always one set.
         import subprocess
-        subprocess.run(["shutdown", "-h", "+420"])
+        subprocess.run(["shutdown", "-h", "+600"])
         supervise.jobs_first()
     main()
