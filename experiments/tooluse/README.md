@@ -900,17 +900,26 @@ on without any of that practice. On nights 1 to 3 the main training was kept. Th
 asked of the main training, nothing asks about things not known, and the behaviour check passed at 22 of 26 although three
 of its four misses were this very fault. This is a fault in the night, found after the exam. The result stands as it is.
 
-**After the week: notes or training? (`extra.py`, the same 112 questions of day 5; two of four parts read so far.)**
+**After the week: notes or training? (`extra.py`, the same 112 questions of day 5.)** Decided on after the results were
+seen, so it explains the week and does not change its verdict.
 
-| Hermes notes of | training | right | facts + how-to (37) | changed (19) | doing it (18) | preferences (19) | not known (19) |
-|---|---|---|---|---|---|---|---|
-| regular | none | 25 | 13 | 1 | 5 | 3 | 3 |
-| regular | night 5, as kept | 30 | 23 | 4 | 1 | 2 | 0 |
-| dreamer | night 5, as kept | 41 | 23 | 10 | 1 | 7 | 0 |
-| dreamer | none | 48 | 19 | 14 | 4 | 7 | 4 |
+| Hermes notes of | training | right | facts + how-to (37) | changed (19) | doing it (18) | preferences (19) | not known (19) | office tasks (14) |
+|---|---|---|---|---|---|---|---|---|
+| regular | none | 25 | 13 | 1 | 5 | 3 | 3 | 2 |
+| regular | night 5, as kept | 30 | 23 | 4 | 1 | 2 | 0 | 1 |
+| dreamer | night 5, as kept | 41 | 23 | 10 | 1 | 7 | 0 | 1 |
+| dreamer | none | 48 | 19 | 14 | 4 | 7 | 4 | 3 |
+| dreamer | night 3 | 53 | 20 | 14 | 5 | 6 | 8 | 2 |
+| dreamer | night 5, main training (thrown out) | **58** | **31** | 15 | 6 | 6 | 0 | 3 |
 
-On day 5 the dreamer's lead is in its notes. The training that was kept does teach facts and rules (13 to 23 with the
-regular agent's notes, 19 to 23 with the dreamer's), and takes away acting and saying "I don't know". Notes alone against
-notes with training: 12 : 5, p = 0.14, so within chance. The notes were written by the agent while it slept every night;
-whether sleep made them better is not answered here. Not read yet: the dreamer's notes with the main training of night 5
-that was thrown out, and with that of night 3; the memory calls asked again.
+- The night kept its worse training. The thrown-out one beats it 20 : 3 (p < 0.001), and the regular agent 40 : 7. With it the
+  lead on day 5 would have been 29 points (22 on day 1). It is not a pass: it was looked at afterwards, and its general
+  knowledge was not measured when this was written.
+- Most of the lead is in the notes the dreamer wrote while asleep: with no training they beat the regular agent 25 : 2.
+- What training adds on top of those notes is not proven: 18 : 8 for the thrown-out one (p = 0.08), 10 : 5 for night 3 (p = 0.30).
+  The gain is in facts and how-to (19 to 31 of 37).
+- Both trainings of night 5 make things up: 0 of 19 on things never told, against 4 with no training and 8 with night 3's.
+  So the missing "I don't have that" practice is not the whole reason: the main training had it and still scores 0.
+- No training makes it better at office tasks: 1 to 3 of 14 in every row.
+- The regular agent's failed memory saves are its own: 15 moments asked again, never a `target` written beside the
+  arguments. Our reader drops nothing there.

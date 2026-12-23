@@ -49,6 +49,27 @@ def test_the_dreamers_notes_on_its_other_trainings(tmp_path, monkeypatch):
     assert seen[-1][0] == "dreamer" and seen[-1][1].adapter == str(there) and own.adapter == "kept"
 
 
+def test_the_thrown_out_training_is_saved_and_gets_the_general_test_once(tmp_path, monkeypatch):
+    import types
+    from sleepcycle import benchmark
+    brain, asked = _Brain(), []
+    brain.gen = lambda: brain.sleeper.adapter
+    monkeypatch.setattr(extra, "reread", lambda *a, **k: [])
+    monkeypatch.setattr(benchmark, "score",
+                        lambda gen, items: asked.append(gen) or {"correct": 1, "total": 2})
+    nap = tmp_path / "naps" / "dreamer" / "nap4"
+    (nap / "consolidated").mkdir(parents=True)
+    (nap / "consolidated" / "adapter_model.safetensors").write_text("x")
+    two = {"hermes": "H", "dreamer": "D"}
+    for _ in range(2):
+        extra.run(str(tmp_path), 5, brain,
+                  {"hermes": "plain", "dreamer": types.SimpleNamespace(adapter="kept")}, two, two, 1,
+                  lambda *a: None,
+                  lambda day, ed: {"correct": 1, "total": 2, "by_process": {}, "rows": []}, ["q"])
+    assert asked == [str(nap / "consolidated")]
+    assert (nap / "consolidated_saved" / "adapter" / "adapter_model.safetensors").exists()
+
+
 def test_finds_memory_calls_without_a_target():
     call = lambda name, **a: {"role": "assistant", "tool_calls": [
         {"function": {"name": name, "arguments": json.dumps(a)}}]}

@@ -611,7 +611,8 @@ def main(argv=None):
         if os.environ.get("PILOT_SUPERVISED") and a.days == state["done"] and os.path.exists(os.path.join(os.path.dirname(
                 os.path.abspath(__file__)), "EXTRA")):      # after the week, only when asked for
             import extra
-            extra.run(out, a.days, brain, sleepers, homes, offices, a.port, run_exam, grade_exam)
+            extra.run(out, a.days, brain, sleepers, homes, offices, a.port, run_exam, grade_exam,
+                      bench)
     finally:
         srv.shutdown()
     print(summary(state), flush=True)

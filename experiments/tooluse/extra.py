@@ -13,6 +13,7 @@ with the raw text kept, to see if the agent left it out or our reader dropped it
 import copy
 import json
 import os
+import shutil
 
 MIXES = (("notes_only", "dreamer", "hermes"), ("training_only", "hermes", "dreamer"))
 # Added after seeing the day-5 exam (dreamer 0 of 19 on "not known", 12 tool calls in 126 questions):
@@ -71,8 +72,16 @@ def reread(brain, sleeper, out: str, days_=(3, 4, 5), most: int = 15) -> list:
     return rows
 
 
+def keep_adapter(path: str) -> str:
+    """A copy under a folder named `adapter`: the box saves only those, and is deleted at the end."""
+    to = os.path.join(path + "_saved", "adapter")
+    if not os.path.isdir(to):
+        shutil.copytree(path, to)
+    return to
+
+
 def run(out: str, day: int, brain, sleepers: dict, homes: dict, offices: dict, port: int,
-        run_exam, grade_exam) -> dict:
+        run_exam, grade_exam, bench=None) -> dict:
     res = {}
     todo = [(name, home, sleepers[trained]) for name, home, trained in MIXES]
     for name, path in OTHER:
@@ -83,6 +92,16 @@ def run(out: str, day: int, brain, sleepers: dict, homes: dict, offices: dict, p
         sl = copy.copy(sleepers["dreamer"])
         sl.adapter = path
         todo.append((name, "dreamer", sl))
+        gk = os.path.join(out, f"extra_mmlu_{name}.json")
+        if bench and name == OTHER[0][0] and not os.path.exists(gk):
+            keep_adapter(path)
+            from sleepcycle import benchmark
+            brain.use(sl)
+            brain.frozen = True
+            m = benchmark.score(brain.gen(), bench)
+            with open(gk, "w", encoding="utf-8") as f:
+                json.dump(m, f, indent=1)
+            print(f"extra general knowledge {name}: {m['correct']}/{m['total']}", flush=True)
     for name, home, sleeper in todo:
         ed = os.path.join(out, f"extra_{name}_day{day:02d}")
         if not os.path.exists(ed + ".json"):
