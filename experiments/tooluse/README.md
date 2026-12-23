@@ -753,3 +753,9 @@ The dreamer on day 4 worked through the inbox, but marked the wrong payroll item
 with another worker's passport number and set a runaway's status to "left". Its Hermes notes are full (2,200 characters):
 to add one it removed the new Thursday closing time it had saved that day. All its attempts to save a skill failed
 ("frontmatter is not closed": the line breaks reached Hermes as the two characters \\n; cause to be checked).
+
+**Night 4, seen while it ran (16:50).** All 7 how-to rules and 3 preferences of the day were kept. Of the day's facts in
+long-term memory: right are the new Thursday closing time, the vans (Yossi) and the 8 places in Ashdod. Wrong or missing: the
+on-call list is still Eli's as a fact (the change to Shira is only there as a rule), and the new Rav-Kav price (240) and
+the ministry inspection (10.3) are not there. The log has no row for these three, the same silent loss as the deposit on
+night 3. The deposit still stands at 720, and "deposit: 225" is still there. Left as it is in this run.
