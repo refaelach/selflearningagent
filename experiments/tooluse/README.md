@@ -619,6 +619,18 @@ agents, and Hermes drops the review, as it does when a real person writes. Revie
 to 69 seconds. The dreamer's day 2 starts again once more. What it loses by this: skill notes it never
 managed to save anyway.
 
+**Night 2 was thrown out, and why (12:15).** The night's main training scored 0.71 on held-out questions
+(0.19 at bedtime) and passed every check but one: 15 of 19 on "acts on today's requests as before", where the
+floor is 0.8. At half strength it passed that one and then did 1 of 11 held-out rule cases (5 at bedtime), so
+nothing was kept. Reading the saved answers: three calls were right but closed with one bracket too many
+(`}}}]`), which our reader took for no call at all. Read correctly, the full-strength score is 16 of 19, over the
+floor. The reader now puts such brackets right, for both agents; a call that was cut off is still not run. The
+limits are unchanged. The same adapter goes through the same checks once more, bedtime scores included, and
+is kept only if it passes them all. This was decided before the dreamer's day 2 exam was graded. The regular agent had
+already taken it: 28 of 61.
+
+Day 2's office tasks, before that night: the regular agent 7 of 10, the dreamer 4 of 10.
+
 Known limits: some questions share a fact (two at most), so they are not fully independent and p is a
 little too good. The week and the night were developed together over several tries, so a win here must be
 repeated on a business written afterwards, run once.

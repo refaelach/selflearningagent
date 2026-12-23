@@ -258,3 +258,22 @@ def test_smoke_limits_cut_only_when_set(monkeypatch):
     assert run._limit("CTX_LIMIT_DAY", [1, 2, 3]) == [1, 2, 3]
     monkeypatch.setenv("CTX_LIMIT_DAY", "2")
     assert run._limit("CTX_LIMIT_DAY", [1, 2, 3]) == [1, 2]
+
+
+def test_a_call_closed_with_a_wrong_bracket_is_still_read():
+    from sleepcycle.hermes_format import parse_reply
+    want = {"date": "2027-01-28", "text": "Orly: \"check\" {bonuses} ]"}
+    args = json.dumps(want)
+    good = '[TOOL_CALLS][{"name": "reminder_add", "arguments": ' + args + ', "id": "call00000"}]'
+    for text in (good, '[TOOL_CALLS][{"name": "reminder_add", "arguments": ' + args + "}}]",
+                 '[TOOL_CALLS][{"name": "reminder_add", "arguments": ' + args + "]",
+                 '[TOOL_CALLS][{"name": "reminder_add", "arguments": ' + args + "}}] Done."):
+        msg = parse_reply(text)
+        assert [c["function"]["name"] for c in msg["tool_calls"]] == ["reminder_add"], text
+        assert json.loads(msg["tool_calls"][0]["function"]["arguments"]) == want
+        assert msg["content"] == ("Done." if text.endswith("Done.") else None)
+    two = '[TOOL_CALLS][{"name": "a", "arguments": {"x": 1}}}, {"name": "b", "arguments": {}}]'
+    assert [c["function"]["name"] for c in parse_reply(two)["tool_calls"]] == ["a", "b"]
+    cut = '[TOOL_CALLS][{"name": "email_send", "arguments": {"to": "a@x.co.il", "body": "Hi'
+    assert not parse_reply(cut).get("tool_calls")            # cut off: never run half a call
+    assert not parse_reply(cut + '"').get("tool_calls")

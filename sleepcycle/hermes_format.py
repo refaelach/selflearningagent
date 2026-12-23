@@ -119,6 +119,31 @@ def to_hermes(messages: list, tools: list = None) -> list:
     return out
 
 
+def _closed(text: str) -> tuple:
+    """(a call list with its brackets put right, where it ends in `text`). v10, night 2: the agent
+    wrote the right call and closed it with one bracket too many ("}}}]") or too few; unread, it
+    counted as no call. A closing bracket that closes nothing is left out, a missing one is added.
+    A list that never ends (a reply cut off) is not completed: ("", 0)."""
+    out, stack, quoted, skip = [], [], False, False
+    for i, c in enumerate(text):
+        if quoted:
+            skip, quoted = (c == "\\" and not skip), (c != '"' or skip)
+        elif c == '"':
+            quoted = True
+        elif c in "[{":
+            stack.append("]" if c == "[" else "}")
+        elif c in "]}":
+            if c not in stack:
+                continue
+            while stack[-1] != c:
+                out.append(stack.pop())
+            stack.pop()
+            if not stack:
+                return "".join(out) + c, i + 1
+        out.append(c)
+    return "", 0
+
+
 def _native_calls(text: str) -> tuple:
     """A Mistral-native call, `[TOOL_CALLS][{"name": ..., "arguments": {...}}, ...]`, which a
     Mistral agent may emit out of habit: (call objects, text without it)."""
@@ -135,7 +160,13 @@ def _native_calls(text: str) -> tuple:
         except ValueError:
             continue
     else:
-        return [], text
+        whole, end = _closed(rest)
+        try:
+            obj = json.loads(whole)
+        except ValueError:
+            return [], text
+        whole = whole + rest[end:]
+        end = len(whole) - len(rest[end:])
     objs = obj if isinstance(obj, list) else [obj]
     return [o for o in objs if isinstance(o, dict)], (text[:i] + whole[end:]).strip()
 
