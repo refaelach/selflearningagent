@@ -1358,6 +1358,47 @@ def test_a_night_teaches_and_checks_the_rules_in_the_real_setting(tmp_path):
         assert "THE WHOLE PROMPT" not in json.dumps(sl.replay)     # kept short for later nights
 
 
+def _notes_tool():
+    return {"type": "function", "function": {"name": "memory", "description": "notes", "parameters": {
+        "type": "object", "properties": {"target": {"type": "string"}, "add": {"type": "string"}}}}}
+
+
+def test_what_it_is_told_is_taught_as_a_note_when_it_has_a_notes_tool():
+    from sleepcycle import rulepractice as rp
+    from sleepcycle.hermes_format import call_text
+    tools = _office_tools() + [_notes_tool()]
+    for style in ("hermes", "mistral"):
+        write = lambda args: call_text({"role": "assistant", "content": None, "tool_calls": [  # noqa: E731
+            _call("x", "memory", args)]}, style)
+
+        class Gen:
+            def complete(self, messages, **kw):
+                assert "THE WHOLE PROMPT" in json.dumps(messages)
+                said = messages[-1]["content"]
+                text = ("Hi!" if "hello" in said else write({"add": said}) if "half" in said
+                        else write({"target": "memory", "add": said}))
+                return text, 0, 5
+        day = toolpractice.examples([
+            {"role": "user", "content": "the office is at 8 HaMelacha"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                _call("m1", "memory", {"target": "memory", "add": "office: 8 HaMelacha"})]},
+            {"role": "tool", "tool_call_id": "m1", "content": '{"success": true}'},
+            {"role": "assistant", "content": "Got it."}], "SHORT", tools, style=style)
+        probe = toolpractice.probes(_probe_history(), "SHORT", _office_tools(), style=style)[0]
+        told = [rp.example(rp.with_message(probe, t), "Got it.", t, kind="chat")
+                for t in ("hello", "vans via Moran", "payslips to Galit", "half a note", "lot 6")]
+        top = toolpractice.head("THE WHOLE PROMPT", tools, style)
+        plain, learn, held = toolpractice.note_practice(Gen(), told, top, day, "memory", style)
+        assert [x["prompt"] for x in plain] == ["hello"]
+        assert [x["prompt"] for x in learn] == ["vans via Moran", "lot 6"]
+        assert [x["prompt"] for x in held] == ["payslips to Galit", "half a note"]
+        assert all(toolpractice.notes(x["completion"], "memory") and x["kind"] == "tool"
+                   and '"memory"' in json.dumps(x["messages"]).replace('\\\\"', '"').replace('\\"', '"')
+                   and x["messages"][-1]["content"] == x["prompt"] for x in learn)
+        assert len(toolpractice.noted(Gen(), held, "memory")) == 2
+        assert toolpractice.note_practice(Gen(), told, top, [], "memory", style)[1] == []
+
+
 def test_a_doubled_tool_marker_is_still_read_as_the_call_it_is():
     from sleepcycle.hermes_format import parse_reply
     one = '{"name": "email_send", "arguments": {"to": "fix@x.co.il", "body": "a [b] }"}, "id": "call00000"}'

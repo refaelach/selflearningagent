@@ -281,7 +281,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
 
     # RULE PRACTICE: how-to rules used on new cases with the real tools, by the base model with
     # the notes open. The student learns the action without the notes.
-    howto, rule_train, rule_hold, chat, unknown = [], [], [], [], []
+    howto, rule_train, rule_hold, chat, unknown, note_hold = [], [], [], [], [], []
     prefs = ([(first_id, l) for l in new_prefs]
              + [(longterm.MEMORY_ID, l) for l in old_prefs])[:s.preference_rules]
     if new_howto or old_howto or prefs:
@@ -304,6 +304,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         chat = rulepractice.told(base_gen, howto, behavior_probes[0],
                                  lambda rs: J.claims_action(base_gen, rs, s.micro_batch),
                                  s.micro_batch)
+        if real_head and s.notes_tool:     # told at work, the base model writes these down
+            n_told = len(chat)
+            chat, note_train, note_hold = toolpractice.note_practice(
+                base_gen, chat, real_head, tool_set, s.notes_tool, cfg.tool_format)
+            tool_set = tool_set + note_train
+            log(f"NOTES: the base model writes down {n_told - len(chat)} of {n_told} things it is "
+                f"told -> {len(note_train)} to learn, {len(note_hold)} held out")
         if s.unknown_practice:
             near = [f"{x['topic']}: {x['value']}" for x in reversed(sheet)]
             unknown = rulepractice.not_told(base_gen, near, behavior_probes[0], "\n".join(
@@ -451,6 +458,16 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             report["finishing"]["candidates"].append(
                 {"adapter": str(adapter), "score": b, "kept": ok})
             log(f"stops when done: {b:.3f} (floor {s.stop_floor}) -> {'pass' if ok else 'FAIL'}")
+            if not ok:
+                return False
+        if note_hold:
+            b = len(toolpractice.noted(trainer.generator_with(adapter), note_hold,
+                                       s.notes_tool)) / len(note_hold)
+            ok = b >= s.notes_floor
+            report.setdefault("notes", []).append(
+                {"adapter": str(adapter), "of": len(note_hold), "score": b, "kept": ok})
+            log(f"still writes notes: {b:.3f} of {len(note_hold)} (floor {s.notes_floor}) -> "
+                f"{'pass' if ok else 'FAIL'}")
             if not ok:
                 return False
         if not behave:
@@ -715,19 +732,25 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 max(len(tool_set) + len(rule_set) - len(chat), len(unknown)), s.seed)
             chat += here
         endings = [dict(e, kind="chat") for e in done_train]      # not kept: made fresh each night
-        rules_in, chat_in = rule_set, chat
+        tools_in, rules_in, chat_in = tool_set, rule_set, chat
         if at_work:                        # what is kept for later nights stays short
             third = s.real_setting // 3    # questions not told, questions told, rules
             some = unknown[:third] + here[:third]
             some += rulepractice.keep_old(rule_set, [e["rule"] for e in rule_set],
                                           max(0, s.real_setting - len(some)))
+            # Its own note-taking, on top: with plain replies alone in this setting, v10's agent
+            # stopped writing down what it was told on the day after its first night.
+            noting = [e for e in tool_set if toolpractice.notes(e["completion"], s.notes_tool)]
+            some += noting[-(s.real_setting // 4):]
             moved = {id(e): toolpractice.in_setting(e, at_day["system"], at_day["tools"],
                                                     s.real_setting_chars, s.seed + i,
                                                     cfg.tool_format) for i, e in enumerate(some)}
+            tools_in = [moved.get(id(e), e) for e in tool_set]
             rules_in = [moved.get(id(e), e) for e in rule_set]
             chat_in = [moved.get(id(e), e) for e in chat]
-            log(f"REAL SETTING: {len(moved)} practice case(s) under the agent's own prompt")
-        cons_examples = replay + distilled + tool_set + rules_in + chat_in + endings
+            log(f"REAL SETTING: {len(moved)} practice case(s) under the agent's own prompt, "
+                f"{len(noting[-(s.real_setting // 4):])} of them writing a note")
+        cons_examples = replay + distilled + tools_in + rules_in + chat_in + endings
         cons = train(cons_examples, "consolidated")
         entry = {"examples": len(cons_examples), "recall": None, "retention": None,
                  "drift": None, "kept": False, "tool_examples": len(tool_set),

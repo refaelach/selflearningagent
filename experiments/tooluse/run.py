@@ -424,7 +424,10 @@ def main(argv=None):
         # One dream round for the 24B: its second one was thrown out on v10's night 1 (10 minutes).
         base.sleep, rounds=a.nap_rounds if a.agent == "hermes-3-8b" else 1, dreams_per_round=a.dreams, keep_per_round=a.keep,
         holdout_reworded=True, howto_practice=4, unknown_practice=12, nrem_candidate=False,
-        rehearse=50, real_setting=24))
+        rehearse=50, real_setting=24,
+        # The held-out questions' facts are already taught in other words; learning the questions
+        # too is a second long training (22 of a night's 70 minutes) that changed nothing on night 1.
+        train_on_holdout=False))
     if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
         os.environ["AGENT_MODEL_NAME"] = a.agent
     timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)
@@ -554,9 +557,11 @@ def main(argv=None):
                 shutil.rmtree(before, ignore_errors=True)
             if day in days.EXAM_DAYS:
                 for arm in ARMS:
+                    ed = os.path.join(out, f"exam_{arm}_day{day:02d}")
+                    if f"{arm}-{day}" in state["exams"] and os.path.exists(ed + ".json"):
+                        continue                   # taken before a restart
                     brain.use(sleepers[arm])
                     brain.frozen = True
-                    ed = os.path.join(out, f"exam_{arm}_day{day:02d}")
                     run_exam(out, arm, day, homes[arm], offices[arm], a.port, ed)
                     g = grade_exam(day, ed)
                     state["exams"][f"{arm}-{day}"] = {k: v for k, v in g.items() if k != "rows"}

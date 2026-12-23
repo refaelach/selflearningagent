@@ -514,3 +514,16 @@ undo it: 312 at 0.8 of the strength and 312 at 0.65. Full strength was kept. The
 *Restart, 23 December 01:29 Israel time*, from the dreamer's day 1. The regular agent's day 1 was kept (the
 fixes are in the night) and its exam is taken again. The first try at day 1 is the paragraph above, not
 used in the result. The night's check on held-out calls and rules now allows one lost case in all.
+
+*Second try at night 1: the habits came, the note-taking went.* Night 1 was kept (8 of 11 facts without
+notes, held-out rules 0.6 from 0.2, behaviour 0.94, general knowledge 444 of 570). Evening exam: dreamer 9
+of 12, regular agent 8 of 12 (only dreamer 2, only regular 1, p = 1.0). On day 2 the dreamer was told
+new things and wrote none of them down in its first ten messages; the regular agent had saved three by
+then. The cause is in the lessons: things said in passing were taught as "just reply", and in the real
+setting there were 16 plain replies and not one note. Stopped at message 11 of the dreamer's day 2.
+
+*Fix.* What the base model writes down at work is now taught as writing it down (half of it, the other
+half is held out), some of the day's own notes are studied in the real setting, and the night checks that
+a new adapter still writes notes (at least half of the held-out ones). The last training round, which
+adds the held-out quiz questions, is off: it took 22 of the night's 70 minutes and changed no check on
+night 1. *Third start* from the dreamer's day 1; the regular agent's days 1 and 2 and its day-1 exam stay.

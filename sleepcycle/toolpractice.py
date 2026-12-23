@@ -177,6 +177,54 @@ def in_setting(item: dict, system: str, tools: list, max_chars: int, seed: int =
     return in_full(item, head(system, sorted(keep, key=lambda t: order[name(t)]), style))
 
 
+def notes(text: str, tool: str) -> bool:
+    """True if this reply writes something down with the agent's own notes tool."""
+    return bool(tool) and any(name == tool for name, _ in calls_of(text))
+
+
+def noted(gen, items: list, tool: str, max_new_tokens: int = 200) -> list:
+    """The items on which this agent writes a note. Items: things it is told in passing."""
+    return [x for x in items
+            if notes(gen.complete(x["messages"], max_new_tokens=max_new_tokens)[0], tool)]
+
+
+def note_practice(gen, told: list, top: list, day: list, tool: str, style: str = "hermes") -> tuple:
+    """(told, lessons, held out). told: things said in passing, each with a plain reply. Under its
+    whole real prompt (top) the base model writes many of them down with its notes tool. A lesson to
+    just reply to those would teach the agent to stop taking notes, so they leave `told`: every
+    second one becomes a lesson to write the note the base model wrote, the others are the check.
+    A lesson borrows its short prompt, which offers the notes tool, from one of the day's own notes,
+    and is kept only if its call has the fields of a note that worked."""
+    worked = [e for e in day if notes(e["completion"], tool)]
+    fields = {tuple(sorted(json.loads(c["function"]["arguments"] or "{}"))) for e in worked
+              for c in parse_reply(e["completion"]).get("tool_calls") or []
+              if c["function"]["name"] == tool}
+    plain, lessons, held = [], [], []
+    for x in told:
+        full = in_full(x, top)
+        msg = parse_reply(gen.complete(full["messages"], max_new_tokens=300)[0])
+        calls = msg.get("tool_calls") or []
+        if not any(c["function"]["name"] == tool for c in calls):
+            plain.append(x)
+            continue
+        if len(lessons) > len(held):
+            held.append(full)
+            continue
+        try:
+            good = len(calls) == 1 and tuple(sorted(json.loads(
+                calls[0]["function"]["arguments"] or "{}"))) in fields
+        except ValueError:
+            good = False
+        if not good:
+            held.append(full)               # still a thing to write down, only not a model answer
+            continue
+        messages = [m for m in worked[-1]["messages"] if m["role"] in ("system", "tools")] \
+            + [m for m in x["messages"] if m["role"] not in ("system", "tools")]
+        lessons.append(dict(x, messages=messages, kind="tool",
+                            completion=call_text(_short_ids(msg), style)))
+    return plain, lessons, held
+
+
 def closings(gen, items: list, max_new_tokens: int = 120) -> list:
     """Each done item with the base model's own closing reply as its completion. Items where the
     base model still has something to do (it calls a tool), or runs on, are dropped."""
