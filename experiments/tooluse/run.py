@@ -608,7 +608,7 @@ def main(argv=None):
                           flush=True)
             state["done"] = day
             save_state(out, state)
-        if a.days == state["done"] and os.path.exists(os.path.join(os.path.dirname(
+        if os.environ.get("PILOT_SUPERVISED") and a.days == state["done"] and os.path.exists(os.path.join(os.path.dirname(
                 os.path.abspath(__file__)), "EXTRA")):      # after the week, only when asked for
             import extra
             extra.run(out, a.days, brain, sleepers, homes, offices, a.port, run_exam, grade_exam)
