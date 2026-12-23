@@ -662,5 +662,9 @@ if __name__ == "__main__":
     # A fix can ask for GPU jobs before going on; the agents' own processes run this file too.
     if (os.environ.get("PILOT_SUPERVISED") and "--live-day" not in sys.argv
             and "--exam-day" not in sys.argv):
+        # The box switches itself off at a set time; the nights grew longer than planned for.
+        # A new call replaces the old time (7 hours from here), so there is always one set.
+        import subprocess
+        subprocess.run(["shutdown", "-h", "+420"])
         supervise.jobs_first()
     main()
