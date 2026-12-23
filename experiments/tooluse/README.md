@@ -803,3 +803,10 @@ to be read as the effect of sleep.
 Lost by the dreamer: Thursday closing (it had deleted its note, and the night was thrown out), the inspection date and
 the 8 places in Ashdod. Right though the night's fact log had missed them: the Rav-Kav price (240) and Shira for the
 on-call list, both in its notes.
+
+**Day 5, seen while it ran (19:03).** Office tasks: the regular agent 1 of 4. Asked for the medical group and the inbox, it
+answered "no new messages" and "no new emails" without opening either (both had some). Its notes worked in part again: the new
+parking lot and Oren at Shaham were saved, after failed tries (with and without `target` in the same conversation); the
+new storage code, Sapir and the bank confirmations were not. The dreamer opened both, but only summed them up and did
+nothing about them; it saved all five changes in its notes, and to make room it removed the bank branch and the coffee
+machine. Both searched the sheet for "runaway", got no rows and gave up on the payroll task.
