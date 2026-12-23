@@ -740,11 +740,16 @@ What to keep in mind:
 - It is still wrong on 9 of 14 "not known" questions, nearly always with a made-up answer; the regular agent on 11.
 
 **Day 4, seen while it ran (16:35).** The regular agent: 2 of 11 office tasks. In its first turn, after reading the inbox,
-it repeated the same text until the reply limit; Hermes stopped the turn, so most of that inbox was never handled. The
-limit (2,048 tokens) is the same for both agents. All 11 of its memory calls failed again (`target` left out, `old_string`
+it repeated the same text; our server's loop guard ended the reply after 544 tokens and Hermes stopped the turn, so most
+of that inbox was never handled. The guard is the same for both agents. All 11 of its memory calls failed again (`target` left out, `old_string`
 for `old_text`).
 
 Open question on those failed memory calls, on day 3 too: the agent's raw text is not saved, so it is not certain that
 the agent left `target` out. If it wrote `target` beside `arguments` and not inside, our reader drops it without a
 word. The same kind of failure is there on day 1, before the reader was changed on day 2. To be settled after the run, by
 giving the agent the same prompt again and reading its raw text.
+
+The dreamer on day 4 worked through the inbox, but marked the wrong payroll item as transferred, mailed the bank reference
+with another worker's passport number and set a runaway's status to "left". Its Hermes notes are full (2,200 characters):
+to add one it removed the new Thursday closing time it had saved that day. All its attempts to save a skill failed
+("frontmatter is not closed": the line breaks reached Hermes as the two characters \\n; cause to be checked).
