@@ -810,3 +810,40 @@ parking lot and Oren at Shaham were saved, after failed tries (with and without 
 new storage code, Sapir and the bank confirmations were not. The dreamer opened both, but only summed them up and did
 nothing about them; it saved all five changes in its notes, and to make room it removed the bank branch and the coffee
 machine. Both searched the sheet for "runaway", got no rows and gave up on the payroll task.
+
+**Why does the dreamer not get better every day? (23 Dec, from the saved files of days 1 to 4, before the final result.)**
+
+1. *The score hides part of it.* Every evening adds new questions, and day 4's were the hardest (dreamer 9 of 27 on that
+   day's own, against 21 of 32 on day 1). A falling share is therefore not proof of getting worse. The same questions
+   followed over the days (right / still valid):
+
+   | asked first on | dreamer | regular |
+   |---|---|---|
+   | day 1 | 21/32, 24/32, 16/29, 16/26 | 14/32, 15/32, 12/29, 11/26 |
+   | day 2 | 14/29, 15/29, 10/26 | 13/29, 13/29, 10/26 |
+   | day 3 | 17/25, 18/25 | 4/25, 4/25 |
+   | day 4 | 9/27 | 5/27 |
+
+2. *It learns and forgets.* On questions asked on both evenings the dreamer gained 7 and lost 4 after night 2, gained 6 and
+   lost 10 after night 3 (kept at half strength), and 3 and 3 after night 4 (thrown out). The regular agent hardly moves.
+3. *Every night starts from zero.* Each night trains a new adapter on the base model, with at most 60 old facts and 80 old
+   examples, so everything known must be learned again. By the night's own check, without notes the agent misses most old
+   facts at bedtime: 31 of 38, 46 of 63, 67 of 80, 80 of 91. That check is rough: it asks "what is <topic>?", and 62 of the
+   95 facts on night 4 share a topic such as "task", "worker" or "reason" with another, so it overstates the loss.
+4. *The lead is mostly in the notes.* Of the 29 questions only the dreamer got right on day 4, the fact stands in its Hermes
+   notes for 21 and not in them for 8. In the regular agent's notes the 21 are missing or out of date.
+5. *But sleep may be why the notes are better.* Memory calls without the required `target`: before any sleep both agents made
+   them (dreamer 5 of 19, regular 3 of 12 on day 1). After its first night the dreamer made none in 46; the regular agent
+   made none in 7 on day 2, then 18 of 26 on days 3 to 5. One conversation a day, and a slip tends to repeat within it, so
+   this is a lead to follow, not a result. Our reader may also have dropped the field.
+6. *The safety check caught a real fault.* Of the 9 behaviour misses on night 4 (both strengths), 5 were real: told a fact
+   ("the Haifa site opens on February 14") it sent an email, or cancelled a benefit. 4 were harmless (a reminder for the
+   inspection, "Understood."). With those 4 allowed both strengths would have passed.
+
+Not known yet: what the trained adapter adds by itself. `extra.py` measures it once the week is over, on the last evening's
+questions: the dreamer's notes without its training, and its training with the regular agent's notes. It also asks the failed
+memory calls again and keeps the raw text. It is a report card added after seeing days 1 to 4; the proof rule stays as set.
+
+For the next run, to be tried on the saved nights first: (a) go on from last night's adapter, or replay every fact (about 100
+fit); (b) teach "told something: note it, do not act"; (c) the same mix of question types every day, each followed over the
+days, with that curve as the main number.
