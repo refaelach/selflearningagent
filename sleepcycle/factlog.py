@@ -22,6 +22,10 @@ check 9: "Log retention on kestrel-02 is 7 days" retired "staging is kestrel-02"
     than a deleted fact.
   - TOPIC: an UPDATE must keep fact n's topic (the prompt asks for it). Another topic means a
     wrong number: it goes to the live fact with that topic, or becomes an ADD.
+  - WHICH ONE: when several live facts share a topic (a field manager per city), the line retires
+    the one it names (most words in common), and none when it names none. One new value replaces
+    one old fact. (Tool pilot, night 2: "Shira is the field manager in Holon, Avi moved" also
+    retired the field manager of Beit Shemesh, confirmed with a "yes".)
   - CONFIRM: one short yes/no question per UPDATE, "does this line say the old fact is no longer
     true?". A "no" keeps the old fact and adds the new value.
 
@@ -33,7 +37,7 @@ import re
 
 from .day import Episode
 from .nrem import TEACHER_SYSTEM
-from .organize import CHANGE_WORDS, CONTEXT_LINES, _BULLET, _JUNK_TOPICS, _split, grounded
+from .organize import CHANGE_WORDS, CONTEXT_LINES, _BULLET, _JUNK_TOPICS, _STOP, _split, grounded, tokens
 from .reward import normalize
 
 MAX_UPDATES = 3
@@ -109,6 +113,22 @@ def _yes(reply: str) -> bool:
     return bool(words) and words[0] == "yes"
 
 
+def named_fact(slots: list, i: int, line: str, chosen: bool = True):
+    """The fact with slot i's topic that the line is about: i itself when the topic has one value,
+    else the one that shares most words with the line. None when the line does not tell them apart
+    (chosen=True: the model picked i itself, so i wins a tie)."""
+    topic = normalize(slots[i]["topic"])
+    same = [j for j, sl in enumerate(slots) if sl is not None and normalize(sl["topic"]) == topic]
+    if len({normalize(slots[j]["value"]) for j in same}) < 2:
+        return i
+    words = tokens(line) - _STOP
+    score = {j: len((tokens(slots[j]["value"]) - _STOP) & words) for j in same}
+    best = [j for j in same if score[j] == max(score.values())]
+    if i in best and (chosen or len({normalize(slots[j]["value"]) for j in best}) == 1):
+        return i
+    return best[0] if len({normalize(slots[j]["value"]) for j in best}) == 1 else None
+
+
 def render_sheet(slots: list) -> str:
     live = [f"{i + 1}. {s['topic']}: {s['value']}" for i, s in enumerate(slots) if s is not None]
     return "\n".join(live) or "(empty)"
@@ -144,7 +164,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
     """(episodes with every fact current, log rows), the same contract as organize(). Lines are
     handled one at a time, oldest first, because each answer depends on the sheet the earlier
     lines left. Log rows: kind replaced / unresolved change / refused / no change cue /
-    not confirmed.
+    not confirmed / wrong number / another one.
 
     seed: id of an episode of "note: topic: value" lines (long-term memory from earlier days).
     Its lines go straight onto the sheet with no model call, so today's lines can update them.
@@ -187,7 +207,7 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                 continue
             if not grounded(value, b):
                 continue                                # copied / made up / from context
-            i = n - 1 if n else None
+            i, guessed = n - 1 if n else None, False
             if op == "UPDATE" and (i is None or not 0 <= i < len(slots) or slots[i] is None
                                    or any(j == i for o, j, _, _ in ops if o == "UPDATE")):
                 op = "ADD"                              # no live fact n: keep the value as new
@@ -203,8 +223,19 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                             "to": f"{slots[same[-1]]['topic']}: {slots[same[-1]]['value']}" if same else None})
                 if same:
                     i = same[-1]                        # the live fact with that topic
+                    guessed = True
                 else:
                     op = "ADD"
+            if op == "UPDATE":
+                j = named_fact(slots, i, b, chosen=not guessed)
+                twice = any(o == "UPDATE" and (t, v) == (topic, value) for o, _, t, v in ops)
+                if j is None or twice or any(j == x for o, x, _, _ in ops if o == "UPDATE"):
+                    log.append({"kind": "another one", "episode": episodes[flat[k][0]].id,
+                                "line": flat[k][1], "new": f"{topic}: {value}",
+                                "old": f"{slots[i]['topic']}: {slots[i]['value']}"})
+                    op = "ADD"
+                else:
+                    i = j
             if op == "UPDATE" and not cue:
                 log.append({"kind": "no change cue", "episode": episodes[flat[k][0]].id,
                             "line": flat[k][1], "old": f"{slots[i]['topic']}: {slots[i]['value']}",

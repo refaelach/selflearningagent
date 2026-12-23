@@ -726,6 +726,51 @@ def test_factlog_never_retires_one_fact_twice_and_retires_restated_copies():
     assert [r["kind"] for r in log] == ["replaced", "replaced"]
 
 
+def test_factlog_one_change_retires_only_the_fact_the_line_names():
+    from sleepcycle.factlog import factlog
+
+    class Scripted:
+        def __init__(self, replies):
+            self.replies = list(replies)
+
+        def generate_many(self, system, prompts, **kw):
+            return [self.replies.pop(0) for _ in prompts]
+
+    # tool pilot, night 2: a new manager in Holon also retired the one of Beit Shemesh
+    old = Episode("mem", "note: field manager: Yossi Peretz (beit shemesh, yossi@hagal.co.il)\n"
+                         "note: field manager: Moran Levi (ashdod, moran@hagal.co.il)\n"
+                         "note: field manager: Avi Dahan (holon, avi@hagal.co.il)")
+    line = ("user: From today Shira Azulay (shira@hagal.co.il) is the field manager in Holon. "
+            "Avi moved to the new Haifa project")
+    new = "field manager: Shira Azulay (holon, shira@hagal.co.il)"
+    for reply in (f"UPDATE 1 | {new}", f"UPDATE 1 | {new}\nUPDATE 3 | {new}",
+                  f"UPDATE 3 | {new}\nUPDATE 1 | {new}"):
+        sheet = []
+        _, log = factlog(Scripted([reply, "YES", "YES"]), [old, Episode("e", line)], seed="mem",
+                         sheet=sheet)
+        assert [r["old"][:18] for r in log if r["kind"] == "replaced"] == ["field manager: Avi"]
+        assert [f["value"].split()[0] for f in sheet] == ["Yossi", "Moran", "Shira"]
+    # a wrong number whose topic fits several facts, none of them named: nothing is retired
+    old = Episode("mem", "note: worker: Vikram\nnote: reason: flu\nnote: reason: work accident")
+    sheet = []
+    _, log = factlog(Scripted(["UPDATE 1 | reason: ran away"]),
+                     [old, Episode("e", "user: now Vikram ran away")], seed="mem", sheet=sheet)
+    assert [r["kind"] for r in log] == ["wrong number", "another one", "unresolved change"]
+    assert len(sheet) == 4
+
+
+def test_contacts_take_the_name_that_fits_the_address():
+    from sleepcycle.rulepractice import contacts
+    known = contacts("From today Shira Azulay (shira.azulay@h.co.il) is the manager in Holon\n"
+                     "Yossi Peretz is beit shemesh (yossi.peretz@h.co.il), Moran Levi ashdod "
+                     "(moran.levi@h.co.il)\nEmail 2027-01-25 from Galit Mor <galit@mor-cpa.co.il>\n"
+                     "leaks go to the Fix Team (help@h.co.il)")
+    assert known == {"shira.azulay@h.co.il": "Shira Azulay", "yossi.peretz@h.co.il": "Yossi Peretz",
+                     "moran.levi@h.co.il": "Moran Levi", "galit@mor-cpa.co.il": "Galit Mor",
+                     "help@h.co.il": "Fix Team"}
+    assert contacts("email Moran (moran.levi@h.co.il) a day before", known) == known
+
+
 def test_factlog_does_not_rewrite_a_line_into_a_guessed_fact():
     from sleepcycle.factlog import factlog
 

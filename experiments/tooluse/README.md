@@ -546,3 +546,13 @@ regular agent's, which the base model itself answers with a note only 5 times of
 The gap is smaller than in the live day, where the second try's agent saved nothing: once a note is in
 the conversation, any agent tends to write the next. The check would likely have passed that agent too;
 the lessons, not the check, are what fixed it.
+
+*Third try, night 2, stopped after 5 minutes and rerun.* The dreamer took notes on day 2 (13 facts in 8
+notes; the second try's agent took none). But the night's fact log retired two field managers when only
+one had changed: "From today Shira is the field manager in Holon. Avi moved to Haifa" replaced Avi, and
+also Yossi, who still runs Beit Shemesh. The sheet holds three facts with the topic "field manager", the
+model named two of them, and the yes/no check said yes to both. *Fix:* when several live facts share a
+topic, a line retires only the one it names (most words in common), and one new value replaces one old
+fact. Also, a contact's name is now the one that fits the address ("From today Shira Azulay (shira..." had
+been saved as "From"). Found by reading the night's own fact list, not from an exam answer. Restarted
+from the dreamer's day 2.

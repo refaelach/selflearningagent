@@ -221,7 +221,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     old_prefs, new_prefs = [], []          # how the user wants things written, in their words
     if s.howto_practice and behavior_probes:
         known = rules_known or {}
-        contacts = {**known.get("contacts", {}), **rulepractice.contacts("\n".join(said_today))}
+        contacts = rulepractice.contacts("\n".join(said_today), known.get("contacts"))
         old_howto, gone = rulepractice.standing(base_gen, known.get("rules", []), said_today,
                                                 s.micro_batch)
         new_howto = [l for _, l in rulepractice.howto_rules(

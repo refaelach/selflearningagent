@@ -280,13 +280,25 @@ def standing(judge, old: list, today: list, micro: int = 6) -> tuple:
     return [o for o in old if o not in gone], [o for o in old if o in gone]
 
 
-_CONTACT = re.compile(r"([A-Z][\w'-]+(?: [A-Z][\w'-]+)?)[^()<>@\n,]{0,24}[(<]\s*"
-                      r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s*[)>]")
+_ADDRESS = re.compile(r"([^()<>@\n,]*)[(<]\s*([\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s*[)>]")
+_NAME = re.compile(r"[A-Z][\w'-]+(?: [A-Z][\w'-]+)?")
 
 
-def contacts(text: str) -> dict:
-    """{address: name} for every "Name ... (address)" or "Name <address>" in the text."""
-    return {a.lower(): n for n, a in _CONTACT.findall(text)}
+def contacts(text: str, known: dict = None) -> dict:
+    """{address: name} for every "Name ... (address)" or "Name <address>" in the text, on top of
+    `known`. The name that fits the address wins ("From today Shira Azulay (shira.azulay@..." is
+    Shira Azulay, not From), and a first name never replaces the full name."""
+    out = dict(known or {})
+    for before, address in _ADDRESS.findall(text):
+        address = address.lower()
+        names = [(m.group(), m.end()) for m in _NAME.finditer(before)]
+        user = address.split("@")[0]
+        fits = [n for n, _ in names if any(w in user for w in re.findall(r"[a-z]{2,}", n.lower()))]
+        near = [n for n, end in names if len(before) - end <= 24]
+        name = (fits or near or [None])[-1 if fits else 0]
+        if name and not out.get(address, "").startswith(name + " "):
+            out[address] = name
+    return out
 
 
 def with_message(probe: dict, text: str, extra_system: str = "") -> list:
