@@ -682,3 +682,16 @@ All 61 answer pairs were read by hand; no grade was changed. What to keep in min
 - It still makes things up on 5 of 9 "not known" questions (a phone number, a wifi password, an alarm code); the regular
   agent on 8 of 9.
 - It put extra hours into payroll without asking the field manager first, a rule it was taught.
+
+**Day 3, seen while it ran (14:35).** Nothing was changed in the run for these; they are to be fixed before the
+locked test on a second business.
+- The night's fact log lost a change without a log row: "the deposit went up. from now on its 750 shekels a month per
+  worker". The long-term memory still says 720, so night 3 practises the old amount. The model's reply was not saved, so
+  the cause is not proven; one path in `factlog()` that drops a fact silently is `SAME n` when fact n's value is
+  not in the line. The agent did write 750 in its own Hermes notes.
+- A refused update is kept under the topic it tried to replace: "deposit: 225 shekels a month per worker" (it is the
+  price of a rav kav) has been in long-term memory since night 2.
+- "medical group and inbox, same as usual" was taken for a standing rule.
+- The regular agent saved nothing with its memory tool on day 3: 7 of 7 calls failed because it left out
+  required fields (`target`, `old_text`). The schema it is given is Hermes's own and states them. The dreamer had
+  the same kind of error on day 1 (10 of 19 calls failed); on day 3 most of its calls went through.
