@@ -741,7 +741,7 @@ What to keep in mind:
 
 **Day 4, seen while it ran (16:35).** The regular agent: 2 of 11 office tasks. In its first turn, after reading the inbox,
 it repeated the same text until the reply limit; Hermes stopped the turn, so most of that inbox was never handled. The
-limit (2,048 tokens) is the same for both agents. All 12 of its memory calls failed again (`target` left out, `old_string`
+limit (2,048 tokens) is the same for both agents. All 11 of its memory calls failed again (`target` left out, `old_string`
 for `old_text`).
 
 Open question on those failed memory calls, on day 3 too: the agent's raw text is not saved, so it is not certain that
