@@ -708,7 +708,8 @@ together one fewer than at bedtime, the most the rule allows. General knowledge 
 | 1 | 7 | 7 | 7 |
 | 2 | 4 | 7 | 10 |
 | 3 | 1 | 2 | 6 |
-| together | 12 | 16 | 23 |
+| 4 | 5 | 2 | 11 |
+| together | 17 | 18 | 34 |
 
 Day 3: the regular agent read the inbox and the medical group and updated nothing for them; it got the deposit hold and
 its reminder right. The dreamer did act, but left parts out (it did not write that Sardor needs a family doctor, and set
@@ -759,3 +760,21 @@ long-term memory: right are the new Thursday closing time, the vans (Yossi) and 
 on-call list is still Eli's as a fact (the change to Shira is only there as a rule), and the new Rav-Kav price (240) and
 the ministry inspection (10.3) are not there. The log has no row for these three, the same silent loss as the deposit on
 night 3. The deposit still stands at 720, and "deposit: 225" is still there. Left as it is in this run.
+
+**Night 4 (18:23): thrown out.** The dreamer goes on with the adapter of night 3; the day's facts, rules and examples are
+kept for the next night. Scores of the main training (bedtime / full strength / half strength):
+
+| check | bedtime | full | half | needed |
+|---|---|---|---|---|
+| recall | 0.22 | 0.57 | 0.35 | bedtime |
+| retention | | 0.92 | 0.92 | 0.9 |
+| still writes notes | | 4 of 4 | 4 of 4 | half |
+| stops when done | 1.00 | 0.92 | 0.92 | 0.9 |
+| behaviour | 0.65 (11 of 17) | 0.71 (12 of 17) | 0.76 (13 of 17) | 0.8 (14 of 17) |
+
+Both strengths were better than bedtime on behaviour and still under the fixed floor, half strength by one request. The
+floor was set before the run and is not changed for this night. To settle after the run: whether the floor should be read
+against the bedtime score, as "tools hold" is. No general-knowledge test tonight, since the agent did not change (451 of
+570 stands). The first dream round failed on notes (0 and 1 of 4).
+
+Day 4 office tasks: dreamer 5 of 11, regular 2 of 11 (its first turn was stopped, see above).
