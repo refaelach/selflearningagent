@@ -88,6 +88,9 @@ def _office_clock(day: int) -> str:
 # v10 try the regular agent tried the same refused email over and over for 80 minutes. The largest honest
 # message took about 12 steps. At the limit Hermes asks the agent to sum up and goes on.
 MAX_STEPS = 40
+# Seconds the next message waits for Hermes's background review. Hermes drops a review when a new
+# message comes, as with a real person; reviews that got somewhere took up to 69 s.
+REVIEW_WAIT = 180.0
 
 
 def _agent(port: int, day: int):
@@ -107,7 +110,7 @@ def live_day(port: int, day: int, office_path: str, out_path: str, work: str) ->
         new = res.get("messages", [])
         compressions += len(new) < len(history) + 2
         history = new
-        waited = ctx.wait_for_review()
+        waited = ctx.wait_for_review(REVIEW_WAIT)
         log.append({"turn": i + 1, "user": msg, "reply": ctx._reply(res),
                     "review_wait_s": round(waited, 1)})
         print(f"day {day} turn {i + 1}/{len(days.MESSAGES[day])}", flush=True)

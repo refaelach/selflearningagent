@@ -1736,3 +1736,20 @@ def test_email_takes_a_name_with_the_address(tmp_path):
     assert "error" not in str(ok) and o.state["sent"][-1]["to"] == "orly@hagal-staff.co.il"
     for bad in ("Orly", "Orly <orly>", "a@b.co <", "<>"):
         assert "invalid recipient" in str(o.call("email_send", {"to": bad, "subject": "s", "body": "b"}))
+
+
+def test_a_long_review_does_not_hold_up_the_day(monkeypatch):
+    """Hermes's background review gets a few minutes, then the next message comes."""
+    import threading
+    import time
+    from experiments.context_loss import run as ctx
+    from experiments.tooluse import run
+    assert 69 < run.REVIEW_WAIT <= 180
+    src = open(run.__file__, encoding="utf-8").read()
+    assert "ctx.wait_for_review(REVIEW_WAIT)" in src and "wait_for_review()" not in src
+    end = threading.Event()
+    threading.Thread(target=end.wait, name="bg-review", daemon=True).start()
+    t0 = time.time()
+    ctx.wait_for_review(0.5)
+    end.set()
+    assert 0.4 < time.time() - t0 < 3

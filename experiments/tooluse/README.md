@@ -612,6 +612,13 @@ model server, both agents: a reply that only repeats one piece over and over is 
 is at most 2,048 tokens (the longest honest one so far: 664). The dreamer starts day 2 again; the
 regular agent's day 2 is kept, none of its replies came near either limit.
 
+**What that reply was (10:35).** Not a loop: in the review the dreamer writes more than 14 long skill
+notes in one tool call, which fits in neither limit, and Hermes then asks for it up to four more times.
+The runner waited up to 20 minutes for a review; now the next message comes after 3 minutes at most, both
+agents, and Hermes drops the review, as it does when a real person writes. Reviews that finished took up
+to 69 seconds. The dreamer's day 2 starts again once more. What it loses by this: skill notes it never
+managed to save anyway.
+
 Known limits: some questions share a fact (two at most), so they are not fully independent and p is a
 little too good. The week and the night were developed together over several tries, so a win here must be
 repeated on a business written afterwards, run once.
