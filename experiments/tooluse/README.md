@@ -899,3 +899,18 @@ finished jobs and "I don't have that". Night 5 kept the first and threw out the 
 on without any of that practice. On nights 1 to 3 the main training was kept. The checks let it through: "tools hold" is only
 asked of the main training, nothing asks about things not known, and the behaviour check passed at 22 of 26 although three
 of its four misses were this very fault. This is a fault in the night, found after the exam. The result stands as it is.
+
+**After the week: notes or training? (`extra.py`, the same 112 questions of day 5; two of four parts read so far.)**
+
+| Hermes notes of | training | right | facts + how-to (37) | changed (19) | doing it (18) | preferences (19) | not known (19) |
+|---|---|---|---|---|---|---|---|
+| regular | none | 25 | 13 | 1 | 5 | 3 | 3 |
+| regular | night 5, as kept | 30 | 23 | 4 | 1 | 2 | 0 |
+| dreamer | night 5, as kept | 41 | 23 | 10 | 1 | 7 | 0 |
+| dreamer | none | 48 | 19 | 14 | 4 | 7 | 4 |
+
+On day 5 the dreamer's lead is in its notes. The training that was kept does teach facts and rules (13 to 23 with the
+regular agent's notes, 19 to 23 with the dreamer's), and takes away acting and saying "I don't know". Notes alone against
+notes with training: 12 : 5, p = 0.14, so within chance. The notes were written by the agent while it slept every night;
+whether sleep made them better is not answered here. Not read yet: the dreamer's notes with the main training of night 5
+that was thrown out, and with that of night 3; the memory calls asked again.
