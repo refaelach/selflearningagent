@@ -522,8 +522,27 @@ new things and wrote none of them down in its first ten messages; the regular ag
 then. The cause is in the lessons: things said in passing were taught as "just reply", and in the real
 setting there were 16 plain replies and not one note. Stopped at message 11 of the dreamer's day 2.
 
-*Fix.* What the base model writes down at work is now taught as writing it down (half of it, the other
-half is held out), some of the day's own notes are studied in the real setting, and the night checks that
-a new adapter still writes notes (at least half of the held-out ones). The last training round, which
-adds the held-out quiz questions, is off: it took 22 of the night's 70 minutes and changed no check on
-night 1. *Third start* from the dreamer's day 1; the regular agent's days 1 and 2 and its day-1 exam stay.
+*Fix.* A rule the agent wrote down that day is now taught in new words with the agent's own note as the
+answer, not "just reply", and up to 6 notes are studied in the real setting. The night also checks that a
+new adapter still writes notes, on the very requests on which the agent wrote one that day (the first
+note, and the held-out ones); at least half must stay. Two earlier versions of this check were useless:
+asked cold, or with the day's earlier notes left out, the base model itself wrote 0 of 3. Night 1 ran
+with the second one, so without a working note check. The last training round, which adds the held-out
+quiz questions, is off: it took 22 of the night's 70 minutes and changed no check on night 1. *Third
+start* from the dreamer's day 1; the regular agent's days 1 and 2 and its day-1 exam stay.
+
+*Third try, night 1.* Kept: 4 of 8 held-out facts without notes (0 before), held-out rules 0.6 (0.2),
+held-out calls 0.67 (0), behaviour 0.94, general knowledge 449 of 570 (446 before). Evening exam:
+dreamer 10 of 12, regular agent 8 of 12 (only dreamer 2, only regular 0, p = 0.5). Notes written on the
+13 requests of days 1 and 2 where the agents wrote one (day 2 was new to all three; its requests are the
+regular agent's, which the base model itself answers with a note only 5 times of 7 when replayed):
+
+| agent | day 1 | day 2 |
+|---|---|---|
+| before any sleep | 6 of 6 | 5 of 7 |
+| second try, after night 1 | 5 of 6 | 5 of 7 |
+| third try, after night 1 | 6 of 6 | 7 of 7 |
+
+The gap is smaller than in the live day, where the second try's agent saved nothing: once a note is in
+the conversation, any agent tends to write the next. The check would likely have passed that agent too;
+the lessons, not the check, are what fixed it.
