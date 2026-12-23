@@ -650,6 +650,12 @@ kept or thrown out, stays, and both results are reported. This changes the dream
 the week, after seeing its night fail (its day 2 exam was not graded), so this run cannot be the proof on its
 own: the proof needs the locked code on a business written afterwards. The regular agent is not touched.
 
+**The redo was kept (14:00).** It passed every check at full strength, with the same limits: recall 0.30 at bedtime
+-> 0.85, retention 0.96, stops when done 1.0, notes 4 of 4, acts on today's requests 0.89 (0.78 at bedtime, floor
+0.8), held-out rule cases 5 of 13 (3 at bedtime), held-out tool calls 0 of 5 both before and after. General
+knowledge 448 of 570 (446 before any sleep). The checks were drawn afresh for the redo, so its scores are not
+one-to-one with the first try's. It took 80 minutes.
+
 Day 2's office tasks, before that night: the regular agent 7 of 10, the dreamer 4 of 10.
 
 Known limits: some questions share a fact (two at most), so they are not fully independent and p is a
