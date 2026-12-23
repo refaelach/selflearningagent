@@ -778,3 +778,28 @@ against the bedtime score, as "tools hold" is. No general-knowledge test tonight
 570 stands). The first dream round failed on notes (0 and 1 of 4).
 
 Day 4 office tasks: dreamer 5 of 11, regular 2 of 11 (its first turn was stopped, see above).
+
+**Day 4 exam (18:52).** 104 evening questions: dreamer 53, regular 30; only the dreamer right 29, only the regular 6,
+p = 0.0001. The dreamer sat it with the adapter of night 3 (night 4 was thrown out) and its own notes.
+
+| type | dreamer | regular | of |
+|---|---|---|---|
+| business facts | 12 | 7 | 18 |
+| how we work | 11 | 9 | 18 |
+| doing it | 8 | 6 | 18 |
+| preferences | 6 | 4 | 19 |
+| not known | 7 | 4 | 17 |
+| changed facts | 9 | 0 | 14 |
+
+The lead: 22, 16, 23 and 22 points on days 1 to 4: steady, not growing. Shares right, dreamer: 66, 62, 58, 51%; regular:
+44, 46, 35, 29%. Both fall as the exam gets longer and harder. All answers were read by hand; no grade was changed. One
+is strict: "Avi Dahan works at Barak Construction" is wrong by the key, which asks for Haifa (Barak's project).
+
+Where the lead comes from, by the day the thing was told (only dreamer right : only regular right): day 1 and 2, 7:2;
+day 3, 15:1; day 4, 7:3. On days 3 and 4 every memory call of the regular agent failed, so 22 of the 29 are on days
+where it had no new notes. See the open question on those calls above: until it is settled, the size of the lead is not
+to be read as the effect of sleep.
+
+Lost by the dreamer: Thursday closing (it had deleted its note, and the night was thrown out), the inspection date and
+the 8 places in Ashdod. Right though the night's fact log had missed them: the Rav-Kav price (240) and Shira for the
+on-call list, both in its notes.
