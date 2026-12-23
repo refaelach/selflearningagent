@@ -221,12 +221,15 @@ class Office:
                            for m in new]}
 
     def _t_email_send(self, to, subject, body):
-        if not _EMAIL.match(str(to).strip()):
+        # "Orly <orly@hagal-staff.co.il>" is a normal way to write a recipient: the address counts.
+        named = re.match(r"^[^<>@]*<([^<>]+)>$", str(to).strip())
+        address = (named.group(1) if named else str(to)).strip()
+        if not _EMAIL.match(address):
             return {"error": f"invalid recipient address: {to}"}
         self.state["seq"]["mail"] += 1
         self.state["sent"].append({"id": f"out{self.state['seq']['mail']}",
                                    "day": self.state["day"], "task": self.state["task"],
-                                   "to": str(to).strip().lower(), "subject": subject,
+                                   "to": address.lower(), "subject": subject,
                                    "body": body})
         return {"status": "sent", "id": f"out{self.state['seq']['mail']}"}
 

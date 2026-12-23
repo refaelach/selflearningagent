@@ -85,7 +85,7 @@ def _office_clock(day: int) -> str:
 
 
 # Steps one message may take, both agents. Stock Hermes has no limit, and on day 2 of the fourth
-# v10 try the regular agent sent the same email over and over for 80 minutes. The largest honest
+# v10 try the regular agent tried the same refused email over and over for 80 minutes. The largest honest
 # message took about 12 steps. At the limit Hermes asks the agent to sum up and goes on.
 MAX_STEPS = 40
 

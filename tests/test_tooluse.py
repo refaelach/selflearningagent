@@ -1727,3 +1727,12 @@ def test_both_agents_have_a_step_limit(monkeypatch):
     monkeypatch.setattr(run.ctx, "stock_agent", lambda port, **kw: seen.update(kw))
     run._agent(1, 2)                       # days and exam tasks, both agents, are built here
     assert seen["max_iterations"] == run.MAX_STEPS == 40
+
+
+def test_email_takes_a_name_with_the_address(tmp_path):
+    o = _office(tmp_path)
+    o.start_day(1, days.EVENTS[1])
+    ok = o.call("email_send", {"to": "Orly <Orly@hagal-staff.co.il>", "subject": "s", "body": "b"})
+    assert "error" not in str(ok) and o.state["sent"][-1]["to"] == "orly@hagal-staff.co.il"
+    for bad in ("Orly", "Orly <orly>", "a@b.co <", "<>"):
+        assert "invalid recipient" in str(o.call("email_send", {"to": bad, "subject": "s", "body": "b"}))
