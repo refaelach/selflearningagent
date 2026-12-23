@@ -865,3 +865,37 @@ round's behaviour misses, three say "I will check" and call nothing. The limits 
 
 Day 5 office tasks: dreamer 0 of 4, regular 1 of 4. Over the week: dreamer 17 of 38, regular 19 of 38. Sleep has not made
 the agent better at finishing office work.
+
+**Day 5 exam (21:01): the end of the week. The proof rule is not met.**
+
+| rule, set before the run | result | |
+|---|---|---|
+| day 5, 112 questions: dreamer ahead, p < 0.05 | 41 against 25; 25 only the dreamer, 9 only the regular, p = 0.009 | met |
+| the lead is larger than on day 1 (22 points) | 14 points | **not met** |
+| general knowledge at least 435 of 570 | 442 (446 before any sleep) | met |
+
+| type | dreamer | regular | of |
+|---|---|---|---|
+| business facts | 11 | 5 | 17 |
+| how we work | 12 | 8 | 20 |
+| doing it | 1 | 5 | 18 |
+| preferences | 7 | 3 | 19 |
+| not known | 0 | 3 | 19 |
+| changed facts | 10 | 1 | 19 |
+
+The 14 office tasks in the exam: dreamer 1, regular 2. The lead over the days: 22, 16, 23, 22, 14 points.
+
+All answers were read by hand. Two grades look wrong, both in the dreamer's favour, and are left as graded: "official-date"
+(the dreamer said the sheet is right; a word match passed it) and "extra-hours" (the regular agent's "approved by the field
+manager" is right; the key lists "approve" and not "approved"). With both turned round: 40 against 26, 23 : 9, p = 0.02.
+
+*What happened to the dreamer.* It made 12 tool calls in 126 questions (the regular agent 102). Asked to do something, it
+wrote a letter: "Hello my friend, I will email ...", with no email sent, and at times "I have emailed the manager", which
+was false. It invented a phone number, a bank account and codes for all 19 things it was never told. It put the greeting meant for messages to
+workers on answers to the office manager.
+
+*Why.* A night trains twice. The first round has facts, quiz questions and dreams. Only the main training after it has tool calls, rule cases,
+finished jobs and "I don't have that". Night 5 kept the first and threw out the main one over one case, so the agent went
+on without any of that practice. On nights 1 to 3 the main training was kept. The checks let it through: "tools hold" is only
+asked of the main training, nothing asks about things not known, and the behaviour check passed at 22 of 26 although three
+of its four misses were this very fault. This is a fault in the night, found after the exam. The result stands as it is.

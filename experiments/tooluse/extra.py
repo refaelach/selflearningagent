@@ -3,16 +3,22 @@
 The last evening's exam once more, in the two mixes the pilot itself never runs:
   notes_only     the dreamer's home (its Hermes notes) on the agent as it was before any sleep
   training_only  the regular agent's home on the dreamer's trained adapter
+and the dreamer's home on two of its other trainings (OTHER).
 Same questions, office and grading as the pilot's own exam. A report card: nothing here is learned
 from, and the pilot's own result files are not touched.
 
 Also: the moments where the regular agent's memory call failed for a missing `target`, asked again
 with the raw text kept, to see if the agent left it out or our reader dropped it.
 """
+import copy
 import json
 import os
 
 MIXES = (("notes_only", "dreamer", "hermes"), ("training_only", "hermes", "dreamer"))
+# Added after seeing the day-5 exam (dreamer 0 of 19 on "not known", 12 tool calls in 126 questions):
+# night 5 kept its first round, which has no tool, rule or "not told" practice in it. The dreamer's
+# home on two other trainings: the main one of night 5 that was thrown out, and the one of night 3.
+OTHER = (("night5_main", "nap4/consolidated"), ("night3", "nap2/adapter"))
 
 
 def dropped(text: str) -> list:
@@ -68,10 +74,19 @@ def reread(brain, sleeper, out: str, days_=(3, 4, 5), most: int = 15) -> list:
 def run(out: str, day: int, brain, sleepers: dict, homes: dict, offices: dict, port: int,
         run_exam, grade_exam) -> dict:
     res = {}
-    for name, home, trained in MIXES:
+    todo = [(name, home, sleepers[trained]) for name, home, trained in MIXES]
+    for name, path in OTHER:
+        path = os.path.join(out, "naps", "dreamer", path)
+        if not os.path.exists(os.path.join(path, "adapter_model.safetensors")):
+            print(f"extra {name}: not run, {path} is not here", flush=True)
+            continue
+        sl = copy.copy(sleepers["dreamer"])
+        sl.adapter = path
+        todo.append((name, "dreamer", sl))
+    for name, home, sleeper in todo:
         ed = os.path.join(out, f"extra_{name}_day{day:02d}")
         if not os.path.exists(ed + ".json"):
-            brain.use(sleepers[trained])
+            brain.use(sleeper)
             brain.frozen = True
             run_exam(out, home, day, homes[home], offices[home], port, ed)
             with open(ed + ".json", "w", encoding="utf-8") as f:

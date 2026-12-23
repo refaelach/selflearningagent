@@ -33,6 +33,22 @@ def test_the_two_mixes_swap_notes_and_training(tmp_path, monkeypatch):
     assert len(seen) == 2
 
 
+def test_the_dreamers_notes_on_its_other_trainings(tmp_path, monkeypatch):
+    import types
+    brain, seen = _Brain(), []
+    monkeypatch.setattr(extra, "reread", lambda *a, **k: [])
+    there = tmp_path / "naps" / "dreamer" / "nap2" / "adapter"
+    there.mkdir(parents=True)
+    (there / "adapter_model.safetensors").write_text("x")
+    own = types.SimpleNamespace(adapter="kept")
+    two = {"hermes": "H", "dreamer": "D"}
+    res = extra.run(str(tmp_path), 5, brain, {"hermes": "plain", "dreamer": own}, two, two, 1,
+                    lambda *a: seen.append((a[1], brain.sleeper)),
+                    lambda day, ed: {"correct": 1, "total": 2, "by_process": {}, "rows": []})
+    assert set(res) == {"notes_only", "training_only", "night3"}      # the other is not on disk
+    assert seen[-1][0] == "dreamer" and seen[-1][1].adapter == str(there) and own.adapter == "kept"
+
+
 def test_finds_memory_calls_without_a_target():
     call = lambda name, **a: {"role": "assistant", "tool_calls": [
         {"function": {"name": name, "arguments": json.dumps(a)}}]}
