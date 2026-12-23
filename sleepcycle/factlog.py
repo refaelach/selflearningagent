@@ -127,6 +127,23 @@ NONE
 
 Now the new line above. Write only the lines in these forms."""
 
+# The part of a line the first answer left out is asked about once more. Pilot v10 lost "the deposit
+# went up. from now on its 750 shekels", "now its 240 shekels" and "the inspection is on march 10" that
+# way, with no trace: the old amount was then practised every night.
+MISSED_PROMPT = """
+
+(You answered this once already: {reply}
+That left out what this part of the line says: "{part}"
+If it gives something on the sheet another value, write the UPDATE; if it states something the sheet
+does not have, write the ADD; only if it states no fact at all, write NONE.)"""
+
+# An UPDATE that was refused leaves its value under the topic it tried to replace ("deposit: 225
+# shekels", the price of a bus card): ask what the value is about.
+TOPIC_PROMPT = """New line: {line}
+
+On a list, what is "{value}" in this line? Write its label, two to five words, by what the line says it
+is. If "{topic}" is the right label, write that. Write only the label."""
+
 _OP = re.compile(r"^(UPDATE|ADD|SAME)\b\s*(\d+)?\s*(?:\|\s*(.*))?$", re.I)
 
 
@@ -187,6 +204,20 @@ def new_amount(old: str, new: str) -> bool:
     unit = number.sub(" ", old).lower().split()
     return (len(a) == len(b) == 1 and a != b and bool(unit)
             and unit == number.sub(" ", new).lower().split())
+
+
+def left_out(line: str, values: list) -> list:
+    """The sentences of a line that say something checkable (a number, an address, a change) and hold
+    none of the values its facts have."""
+    parts = [p.strip() for p in re.split(r"(?<=[.!?;])\s+(?=\S)|\n", line) if p.strip()]
+    said = [tokens(v) - _STOP for v in values]
+    out = []
+    for p in parts:
+        has = re.search(r"\d|@", p) or CHANGE_WORDS.search(p)
+        if has and not p.endswith("?") and len(p.split()) >= 4 \
+                and not any(v & (tokens(p) - _STOP) for v in said):
+            out.append(p)
+    return out
 
 
 def render_sheet(slots: list) -> str:
@@ -253,6 +284,20 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
         if trace is not None:
             trace.append({"step": "log", "prompt": prompt, "reply": reply})
         cue = bool(CUE_WORDS.search(b))
+        said = [v for op, n, _, v in parse_ops(reply) if op != "SAME" and grounded(v, b)]
+        said += [slots[n - 1]["value"] for op, n, _, _ in parse_ops(reply)
+                 if op == "SAME" and 0 < n <= len(slots) and slots[n - 1] is not None
+                 and grounded(slots[n - 1]["value"], b)]
+        for part in left_out(b, said)[:2]:
+            ask = prompt + MISSED_PROMPT.format(part=part, reply=" / ".join(reply.split("\n")[:4]))
+            more = judge.generate_many(TEACHER_SYSTEM, [ask], max_new_tokens=120 + think)[0]
+            if trace is not None:
+                trace.append({"step": "missed", "prompt": ask, "reply": more})
+            new = [x for x in more.splitlines() if parse_ops(x) and x not in reply.splitlines()
+                   and parse_ops(x)[0][0] != "SAME" and grounded(parse_ops(x)[0][3], part)]
+            log.append({"kind": "asked again", "episode": episodes[flat[k][0]].id, "line": flat[k][1],
+                        "part": part, "first": reply, "then": more})
+            reply = "\n".join([reply] + new)
         ops = []                                        # (op, slot index, topic, value)
         weak = []        # ADD only because an UPDATE was refused: its topic is the model's guess
         for op, n, topic, value in parse_ops(reply):
@@ -348,6 +393,10 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
                     ops[j] = ("ADD", None, topic, value)
                     weak[j] = True
         updates, adds = 0, []
+        # value -> the topic it could not replace (not when it is one more next to that fact)
+        refused = {tuple(r["new"].split(": ", 1)): normalize(r["old"].split(": ", 1)[0])
+                   for r in log if r.get("line") == flat[k][1]
+                   and r["kind"] in ("not confirmed", "no change cue")}
         for (op, i, topic, value), w in zip(ops, weak):
             if op == "UPDATE" and slots[i] is not None:
                 old = slots[i]
@@ -367,7 +416,17 @@ def factlog(judge, episodes: list, micro: int = 1, trace=None, think: int = 0,
         if CHANGE_WORDS.search(b) and adds and not updates:
             log.append({"kind": "unresolved change", "episode": episodes[flat[k][0]].id,
                         "line": flat[k][1], "facts": [f"{t}: {v}" for t, v, _ in adds]})
+        # The value of a refused update that the line also states under its own topic is not kept twice.
+        free = {normalize(v) for _, v, w in adds if not w}
+        adds = [x for x in adds if not (x[2] and normalize(x[1]) in free)]
         for t, v, w in adds:
+            if w and refused.get((t, v)) == normalize(t):
+                name = judge.generate_many(TEACHER_SYSTEM, [TOPIC_PROMPT.format(
+                    line=b, value=v, topic=t)], max_new_tokens=12)[0].strip().splitlines()
+                name = _BULLET.sub("", name[0]).strip(" .\"'`*:").lower() if name else ""
+                if name and ":" not in name and len(name.split()) <= 8 \
+                        and name not in _JUNK_TOPICS and normalize(name) != normalize(v):
+                    t = name
             slots.append({"topic": t, "value": v, "line": k, "weak": w})
             line_facts[k].append(len(slots) - 1)
 

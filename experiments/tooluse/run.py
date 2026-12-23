@@ -396,6 +396,22 @@ def night_inputs(hist: list, day: int, tools: list, style: str = "hermes") -> tu
     return text, toolpractice.examples(hist, system, tl, style=style) + done, probes
 
 
+def pilot_sleep(sleep, rounds: int = 1, dreams: int = 60, keep: int = 15):
+    """The pilot's settings for a night."""
+    return dataclasses.replace(
+        # One dream round for the 24B: its second one was thrown out on v10's night 1 (10 minutes).
+        sleep, rounds=rounds, dreams_per_round=dreams, keep_per_round=keep,
+        holdout_reworded=True, howto_practice=3, unknown_practice=36, nrem_candidate=False,
+        rehearse=50, real_setting=24,
+        # v11 (README): whole jobs, nothing smaller than the main training, a fair bar for the small
+        # checks, and three times the practice in saying "I don't have that", with a check of its own.
+        job_rules=12, howto_replay_cap=72, rem_candidate=False, one_slip=True, unknown_hold=10,
+        unknown_real=12,
+        # The held-out questions' facts are already taught in other words; learning the questions
+        # too is a second long training (22 of a night's 70 minutes) that changed nothing on night 1.
+        train_on_holdout=False)
+
+
 def save_state(out: str, state: dict) -> None:
     tmp = os.path.join(out, "state.json.tmp")
     with open(tmp, "w") as f:
@@ -445,14 +461,8 @@ def main(argv=None):
     from sleepcycle.server import Brain, serve
     base = AGENTS[a.agent]
     org = dataclasses.replace(ORGANIZERS[a.organizer], method="factlog")
-    cfg = dataclasses.replace(base, organizer=org, sleep=dataclasses.replace(
-        # One dream round for the 24B: its second one was thrown out on v10's night 1 (10 minutes).
-        base.sleep, rounds=a.nap_rounds if a.agent == "hermes-3-8b" else 1, dreams_per_round=a.dreams, keep_per_round=a.keep,
-        holdout_reworded=True, howto_practice=4, unknown_practice=12, nrem_candidate=False,
-        rehearse=50, real_setting=24,
-        # The held-out questions' facts are already taught in other words; learning the questions
-        # too is a second long training (22 of a night's 70 minutes) that changed nothing on night 1.
-        train_on_holdout=False))
+    cfg = dataclasses.replace(base, organizer=org, sleep=pilot_sleep(
+        base.sleep, a.nap_rounds if a.agent == "hermes-3-8b" else 1, a.dreams, a.keep))
     if a.agent != "hermes-3-8b":             # the 8B pilots ran as "local-agent"
         os.environ["AGENT_MODEL_NAME"] = a.agent
     timeout = a.request_timeout if a.request_timeout >= 0 else (3600 if cfg.load_4bit else 0)
@@ -668,8 +678,8 @@ if __name__ == "__main__":
     if (os.environ.get("PILOT_SUPERVISED") and "--live-day" not in sys.argv
             and "--exam-day" not in sys.argv):
         # The box switches itself off at a set time; the nights grew longer than planned for.
-        # A new call replaces the old time: 10 hours from this restart. There is always one set.
+        # A new call replaces the old time: 18 hours from this restart. There is always one set.
         import subprocess
-        subprocess.run(["shutdown", "-h", "+600"])
+        subprocess.run(["shutdown", "-h", "+1080"])
         supervise.jobs_first()
     main()

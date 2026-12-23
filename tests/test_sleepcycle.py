@@ -795,7 +795,7 @@ def test_factlog_picks_by_meaning_when_the_words_do_not_say_which_fact_changed()
     names, kinds, _ = run("ADD | field manager: Shira", "NONE", "NONE")
     assert names == ["Yossi", "Moran", "Avi", "Shira"] and kinds == []
     # picked, but the last question says the old fact still holds
-    names, kinds, _ = run("UPDATE 1 | field manager: Shira", "2", "2", "NO")
+    names, kinds, _ = run("UPDATE 1 | field manager: Shira", "2", "2", "NO", "field manager")
     assert names == ["Yossi", "Moran", "Avi", "Shira"] and kinds == ["not confirmed"]
 
 
@@ -828,7 +828,42 @@ def test_factlog_reads_the_last_line_of_a_reasoned_pick_and_a_plain_new_price():
         return [f["value"] for f in sheet]
     up = "UPDATE 1 | mattress price: 195 shekels"
     assert sheet_after("a mattress costs 195 shekels already", up, "YES") == ["195 shekels"]
-    assert sheet_after("a big mattress costs 195 shekels", up, "NO") == ["180 shekels", "195 shekels"]
+    assert sheet_after("a big mattress costs 195 shekels", up, "NO", "big mattress") == ["180 shekels", "195 shekels"]
+
+
+def test_factlog_asks_again_about_a_part_it_left_out():
+    """Pilot v10: "the deposit went up" got SAME, and the old amount was practised every night."""
+    from sleepcycle.factlog import factlog
+
+    class Says:
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        def generate_many(self, system, prompts, **kw):
+            return [self.replies.pop(0) for _ in prompts]
+
+    def after(line, *replies, notes="note: deposit: 720 shekels a month"):
+        judge, sheet = Says(*replies), []
+        _, log = factlog(judge, [Episode("m", notes), Episode("d", line)], seed="m", sheet=sheet)
+        assert judge.replies == []
+        return [f"{f['topic']}: {f['value']}" for f in sheet], [r["kind"] for r in log]
+    up = "UPDATE 1 | deposit: 750 shekels a month"
+    line = "the deposit went up. from now on its 750 shekels a month per worker"
+    assert after(line, "SAME 1", up, "YES") == (["deposit: 750 shekels a month"],
+                                                ["asked again", "replaced"])
+    facts, _ = after("the inspection is on march 10. theres place for 8 workers in the flat",
+                     "ADD | places in the flat: 8 workers", "ADD | inspection: march 10")
+    assert facts[1:] == ["places in the flat: 8 workers", "inspection: march 10"]
+    assert after("the coffee machine is fixed now", "NONE", "NONE")[0] == [
+        "deposit: 720 shekels a month"]
+    # nothing is asked when every part is there, or when there is nothing to hold on to
+    assert "asked again" not in after("the new code is 5520", "ADD | code: 5520")[1]
+    assert after("thanks, have a good one", "NONE")[1] == []
+    # a refused update does not keep the topic of the fact it could not replace
+    facts, kinds = after("the monthly bus card is 225 shekels", "UPDATE 1 | deposit: 225 shekels",
+                         "monthly bus card")
+    assert facts == ["deposit: 720 shekels a month", "monthly bus card: 225 shekels"]
+    assert kinds == ["no change cue"]
 
 
 def test_contacts_take_the_name_that_fits_the_address():

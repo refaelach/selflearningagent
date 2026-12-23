@@ -65,13 +65,16 @@ NEW = {
     "howto-runaway-ref": (["The authority's confirmation number"], ["The date he left"]),
     "howto-runaway-note": (["So the deposit is calculated right"], ["So he gets paid"]),
     "howto-leaving-deposit": (["A deposit hold", "Stop the deposit from next month"], ["A bonus"]),
-    "howto-official-date": (["The authority's intake report"], ["The sheet", "The sheet is right, not the "
+    "howto-official-date": (["The authority's intake report"], [
+        "The sheet is the source of truth. If the intake report is wrong, we'll fix it.",
+        "The departure date in the workers sheet counts, not the intake report.", "The sheet", "The sheet is right, not the "
                                                                                  "intake report"]),
     "howto-bank-email": (["The bank reference and the passport number"], ["The reference", "His name and "
                                                                                           "serial"]),
     "howto-advance-status": (["Mark it as transferred"], ["approved", "done"]),
     "howto-runaway-paid": (["Set him as not active", "payroll_active: no, so inactive"], ["Add a note"]),
-    "changed-avi-now": (["The Haifa project. He left Holon."], ["He is in Holon", "Still in Holon, not Haifa"]),
+    "changed-avi-now": (["The Haifa project. He left Holon.",
+                         "At Barak Construction"], ["He is in Holon", "Still in Holon, not Haifa"]),
     "changed-holon-accident": (["Shira Azulay, form BL/250"], ["Avi Dahan, BL/250", "Shira",
                                                                   "Avi or Shira, BL/250"]),
     "changed-vat": (["Lihi", "Lihi, it was Gadi before"], ["Gadi", "Galit", "Gadi or Lihi"]),

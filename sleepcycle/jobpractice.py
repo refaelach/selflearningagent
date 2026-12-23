@@ -1,0 +1,256 @@
+"""Whole jobs, from the message to the last step (night.py).
+
+Until v10 a practice case was one step: message -> the first tool call. Two things went wrong. A
+sensible first step ("look the worker up") was judged not to be what the rule asks for, so the rules
+with several steps (a worker runs away, a work accident, an advance the bank confirmed) got no lesson
+at all on night 5. And where the first step did pass, the next lesson was "done": it taught the agent
+to stop after one step of five.
+
+Here the base model, with the notes open, does the whole job. The tools are stand-ins: a tool that only
+confirms answers with its own real reply, the new values filled in; a tool that looks something up is
+played by the base model. The base model then checks the job against the rule. Every step of a good job
+is one lesson, without the notes. No answer key: only the user's own rule is used.
+
+News also reaches the agent inside a tool's reply (a group chat it was asked to read), so every second
+job starts there, with the reading call the agent itself made that day.
+"""
+import json
+import re
+
+from .hermes_format import call_text, parse_reply, to_prompt
+from .nrem import TEACHER_SYSTEM, generate_batched
+from .rulepractice import (ABOUT, CASES_PROMPT, _TODAY, _named, _short, _shown, _today, _tool_lines,
+                           example, said_yes, valid_calls, with_message)
+from .toolpractice import MAX_CHARS, _swap, calls_of
+
+JOB_SYSTEM = """
+
+What you know about how things are done here (oldest first; if two lines disagree, the later wins):
+<notes>
+{notes}
+</notes>
+Do the whole job now with your tools, the way the notes say: one step after the other, until everything
+the notes ask for in this case is done. Look up first what you need and do not have. Do nothing that
+neither the notes nor the message ask for, and nothing twice. Use only names, addresses and numbers from
+the notes, the message or a tool's reply. The tools in your list are connected and work. When all of it
+is done, tell your user in one short sentence what you did."""
+
+JOB_AGAIN = """{req}
+
+(Your tools work: {names}. What holds here: {fact}{people}
+Do all of that for this case, step by step. If a detail is missing, look it up.)"""
+
+SIM_PROMPT = """An assistant practises office work with stand-in tools. You write what a tool answers.
+
+The situation: {case}
+{before}
+The tool: {tool}
+{example}The assistant now calls it with: {args}
+
+Write the tool's answer to this call as one JSON object{same}. It worked. The values fit the call and the
+situation; make up what is missing, for one record at most, and keep it short. Write only the JSON."""
+
+JOB_CHECK = """{today}How things are done:
+{fact}
+
+New message:
+{request}
+
+What the agent did, in order:
+{steps}
+
+What it told the user at the end:
+{words}
+
+What those tools do:
+{tools}
+
+Names, addresses and numbers were already checked, and the wording is up to the agent. Looking something
+up on the way is fine. Did the agent do the job the way the rule says?
+WRONG if a step the rule asks for in this case is missing, if it used another system or wrote to another
+person than the rule says, if it only looked things up when the rule says to write something down or tell
+someone, if it got a detail or a day of the message wrong,
+or if it changed or sent something that neither the rule nor the message asks for. Otherwise RIGHT.
+Answer RIGHT or WRONG only."""
+
+
+def _lists(v) -> bool:
+    if isinstance(v, dict):
+        return any(_lists(x) for x in v.values())
+    return isinstance(v, list)
+
+
+def _json(text: str):
+    text = text or ""
+    a, b = text.find("{"), text.rfind("}")
+    try:
+        out = json.loads(text[a:b + 1]) if 0 <= a < b else None
+    except ValueError:
+        return None
+    return out if isinstance(out, dict) and out and "error" not in out else None
+
+
+def reply_of(gen, call: dict, specs: list, templates: dict, case: str, before: str) -> tuple:
+    """(what the tool answers, does it look something up). None when no sound answer was written."""
+    name = call["function"]["name"]
+    args = json.loads(call["function"].get("arguments") or "{}")
+    seen = templates.get(name)
+    if seen and not _lists(seen[1]):
+        old, reply = seen
+        return _swap(reply, {str(v): args[k] for k, v in old.items() if k in args}), False
+    shown = ""
+    if seen:
+        shown = (f"Earlier it was called with {json.dumps(seen[0], ensure_ascii=False)} and answered\n"
+                 f"{json.dumps(seen[1], ensure_ascii=False)[:900]}\n")
+    out = _json(gen.generate_many(TEACHER_SYSTEM, [SIM_PROMPT.format(
+        case=case, before=f"So far:\n{before}\n" if before else "", tool=_tool_lines([call], specs),
+        example=shown, args=json.dumps(args, ensure_ascii=False),
+        same=" with the same fields as before" if seen else "")], max_new_tokens=300)[0])
+    if out is None or seen and not set(out) & set(seen[1]):
+        return None, False
+    return out, _lists(out)
+
+
+def feeds(exs: list) -> list:
+    """The day's requests to read what other people wrote: calls with no arguments, answered with a list
+    of items. [(what the user asked, [(call, reply, list key, text key)])]; the text key is the one long
+    text of an item, "" where an item has none or several (an email has a subject and a body)."""
+    out = {}
+    for e in exs:
+        calls = parse_reply(e.get("completion") or "").get("tool_calls") or []
+        for c, r in zip(calls, e.get("replies") or []):
+            try:
+                args, reply = json.loads(c["function"].get("arguments") or "{}"), json.loads(r)
+            except ValueError:
+                continue
+            if args or not isinstance(reply, dict) or not e.get("prompt"):
+                continue
+            key = next((k for k, v in reply.items() if isinstance(v, list)
+                        and all(isinstance(x, dict) for x in v)), None)
+            if key is None:
+                continue
+            long = {k for it in reply[key] for k, v in it.items()
+                    if isinstance(v, str) and len(v.split()) >= 4}
+            out.setdefault(e["prompt"], {})[c["function"]["name"]] = (
+                c, reply, key, long.pop() if len(long) == 1 else "")
+    return [(asked, list(xs.values())) for asked, xs in out.items() if any(x[3] for x in xs.values())]
+
+
+def arrives(feed: tuple, case: str, style: str) -> tuple:
+    """(what the user asked, the messages after it): the case is what one reading tool shows; the others
+    the user asked for show nothing new."""
+    asked, reads = feed
+    at = next(j for j, x in enumerate(reads) if x[3])
+    msg = _short({"tool_calls": [x[0] for x in reads]})
+    shown = [dict(reply, **{key: [dict(reply[key][0], **{field: case})] if j == at else []})
+             for j, (_, reply, key, field) in enumerate(reads)]
+    return asked, to_prompt([{"role": "user", "content": ""}, msg] + [
+        {"role": "tool", "tool_call_id": c["id"], "content": json.dumps(r, ensure_ascii=False)}
+        for c, r in zip(msg["tool_calls"], shown)], None, style)[1:]
+
+
+def walk(gen, start: list, case: str, specs: list, known: str, templates: dict, style: str,
+         most: int) -> dict:
+    """The base model does one job. {"steps": [(messages so far, call text, looks up)], "tail", "words",
+    "made", "shown", "why"}; why is "" when the job came to an end."""
+    tail, steps, made, shown = [], [], [], []
+    job = lambda why, words="": {"steps": steps, "tail": tail, "words": words,  # noqa: E731
+                                 "made": made, "shown": shown, "why": why}
+    while True:
+        text, _, n = gen.complete(start + tail, max_new_tokens=300)
+        msg = parse_reply(text)
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            words = (msg.get("content") or "").strip()
+            return job("" if steps and words and n < 300 else "no call", words)
+        if len(steps) >= most:
+            return job("never ended")
+        why = valid_calls(calls, specs, known)
+        now = calls_of(call_text(_short(msg), style))
+        if why or any(c in made for c in now):
+            return job(why or "did a step twice")
+        msg = _short(msg)
+        replies, looks = [], True
+        for c in msg["tool_calls"]:
+            r, look = reply_of(gen, c, specs, templates, case, "\n".join(shown))
+            if r is None:
+                return job("no reply for the tool")
+            replies.append(json.dumps(r, ensure_ascii=False))
+            looks = looks and look
+        steps.append((list(tail), call_text(msg, style), looks))
+        made += now
+        shown.append(_shown(msg))
+        known += "\n" + "\n".join(replies)
+        tail = tail + to_prompt([{"role": "user", "content": ""}, msg] + [
+            {"role": "tool", "tool_call_id": c["id"], "content": r}
+            for c, r in zip(msg["tool_calls"], replies)], None, style)[1:]
+
+
+def build(gen, rules: list, probe: dict, notes: str, style: str, templates: dict, n: int = 4,
+          most: int = 6, micro: int = 6, people: dict = None, reads: list = (),
+          max_chars: int = MAX_CHARS) -> tuple:
+    """rules: [(episode_id, line)] -> (lessons, held-out steps, held-out endings, log). The last good
+    job of each rule with two or more is held out: its first step that does something, and its end."""
+    from .consolidate import _requests
+    if not rules or n <= 0:
+        return [], [], [], []
+    about = _TODAY.sub("", probe.get("about") or "").strip()
+    about = ABOUT.format(about=about) if about else ""
+    specs = probe.get("specs") or []
+    names = ", ".join((x.get("function") or x).get("name", "") for x in specs)
+    outs = generate_batched(gen, TEACHER_SYSTEM, [CASES_PROMPT.format(about=about, fact=f, n=n)
+                                                  for _, f in rules], micro, max_new_tokens=240)
+    cases = [(i, req) for i, req in _requests(list(range(len(rules))), outs, n)]
+    rows = [{"rule": rules[i][1], "case": req, "action": "", "fate": "", "job": True}
+            for i, req in cases]
+    good, left = {}, list(range(len(cases)))
+    for attempt in (1, 2):              # what failed is tried once more with the rule pointed at
+        ended = []
+        for k in left:
+            i, req = cases[k]
+            fact = rules[i][1]
+            asked = req if attempt == 1 else JOB_AGAIN.format(
+                req=req, names=names, fact=fact, people=_named(fact, people or {}))
+            job = walk(gen, with_message(probe, asked, JOB_SYSTEM.format(notes=notes)), req, specs,
+                       notes + "\n" + req, templates, style, most)
+            rows[k].update(action="\n".join(job["shown"]) or job["words"][:300], words=job["words"][:300],
+                           steps=len(job["steps"]), attempt=attempt,
+                           fate=job["why"] or "not what the rule says")
+            if not job["why"]:
+                ended.append((k, job))
+        said = generate_batched(gen, TEACHER_SYSTEM, [JOB_CHECK.format(
+            today=_today(probe["messages"]), fact=rules[cases[k][0]][1], request=cases[k][1],
+            steps="\n".join(job["shown"]), words=job["words"][:400], tools=_tool_lines(
+                [{"function": {"name": name}} for name, _ in job["made"]], specs))
+            for k, job in ended], micro, max_new_tokens=4) if ended else []
+        for (k, job), v in zip(ended, said):
+            if said_yes(v, "RIGHT"):
+                rows[k]["fate"] = "learned"
+                good.setdefault(cases[k][0], []).append((k, job))
+        left = [k for k in left if rows[k]["fate"] != "learned"]
+    # Lessons of a rule are listed last step first: old practice is kept from the end of the list
+    # (rulepractice.keep_old), so what a later night still has of a job begins at its beginning.
+    lessons, held, ends = [], [], []
+    reads, turn = list(reads), 0
+    for i, jobs in sorted(good.items()):
+        jobs.sort(key=lambda x: x[0])
+        out = jobs[-1][0] if len(jobs) > 1 else None
+        for k, job in jobs:
+            req, extra = cases[k][1], {"rule": rules[i][1], "job": True}
+            start = with_message(probe, req)
+            if reads and turn % 2:
+                asked, first = arrives(reads[(turn // 2) % len(reads)], req, style)
+                start = with_message(probe, asked) + first
+                rows[k]["arrived"] = True
+            turn += 1
+            mine = [example(start + tail, done, req, **extra) for tail, done, _ in job["steps"]]
+            end = example(start + job["tail"], job["words"], req, **extra)
+            if k == out:
+                rows[k]["fate"] = "held out"
+                acts = next((j for j, x in enumerate(job["steps"]) if not x[2]), 0)
+                held.append(mine[acts])
+                ends.append(dict(end, kind="done", made=job["made"]))
+            else:
+                lessons += [e for e in [end] + mine[::-1] if sum(len(m["content"]) for m in e["messages"])
+                            + len(e["completion"]) <= max_chars]
+    return lessons, held, ends, rows

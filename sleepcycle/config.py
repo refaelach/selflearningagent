@@ -113,6 +113,10 @@ class SleepConfig:
     # used on this many new made-up cases with the real tools; one per rule is held out and gates
     # the night. Only when the night is given behaviour probes (they carry the tools). 0 = off.
     howto_practice: int = 0
+    # Whole jobs instead of one step (jobpractice.py): the base model does each how-to case to the end
+    # with stand-in tools, on up to this many rules a night, at most this many steps. 0 = off.
+    job_rules: int = 0
+    job_steps: int = 6
     howto_rules: int = 16             # at most this many rules a night, today's first
     howto_replay_cap: int = 48        # old practice cases kept, spread over the rules that stand
     # Preferences ("answer me in under 30 words", "sign emails so") in the user's own words: each
@@ -124,6 +128,12 @@ class SleepConfig:
     # "Not told" practice: up to this many questions a night, close to a known fact but not
     # answered by the notes; the lesson is the base model's own "I don't know that". 0 = off.
     unknown_practice: int = 0
+    # This many more are held out: a kept adapter must not make up an answer to them at least
+    # unknown_floor of the time, under the agent's real prompt. unknown_real of the lessons are
+    # studied in the real setting too (besides real_setting's third).
+    unknown_hold: int = 0
+    unknown_floor: float = 0.6
+    unknown_real: int = 0
     # Finishing (toolpractice.closings): after a job's last tool reply the lesson is a short closing
     # reply, for up to this many of today's jobs and rule-practice cases a night (0 = off). A kept
     # adapter must end held-out finished jobs with a plain reply, under the agent's real prompt, at
@@ -147,6 +157,10 @@ class SleepConfig:
     # act as the base model does (plain reply vs which tool) at least this often. Only when the
     # night is given behaviour probes. Gates every candidate, like general-answer retention.
     behavior_floor: float = 0.8
+    # True = a small check (stops, behaviour, not known) is also passed with one slip, or by doing at
+    # least as well as the agent did at bedtime. Pilot v10 threw out nights 4 and 5 without it: 12 of
+    # 17 against a bar of 80% where the agent at bedtime had 11, and 8 of 9 against 90%.
+    one_slip: bool = False
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per
@@ -162,6 +176,10 @@ class SleepConfig:
     # False = never try the quiz-only adapter. The quiz pairs are in every later try anyway, and in
     # the pilot this try took about 12 of a night's 60 minutes.
     nrem_candidate: bool = True
+    # False = the dreams are not trained on their own first: they go straight into the night's main
+    # training, and nothing smaller can be kept in its place. Pilot v10's night 5 kept only the small
+    # dream round when the main training failed a check, and lost most of what the agent could do.
+    rem_candidate: bool = True
     # False = the paper's "removing Dreaming" ablation: NREM consolidation (+ distillation) only.
     dream: bool = True
     organize: bool = True          # memory organizer: newest value wins before sleeping

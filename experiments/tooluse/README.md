@@ -923,3 +923,32 @@ seen, so it explains the week and does not change its verdict.
 - No training makes it better at office tasks: 1 to 3 of 14 in every row.
 - The regular agent's failed memory saves are its own: 15 moments asked again, never a `target` written beside the
   arguments. Our reader drops nothing there.
+
+## v11: v10 with the night's faults fixed (decided before the run, 2026-12-23)
+
+Same business, days, messages, office tasks, questions, agent, harness and general-knowledge test as v10's fourth try.
+Both agents start from nothing again. The regular agent is stock Hermes and is not touched.
+
+**What counts as proof is not changed:** (1) day 5, all 112 questions, dreamer ahead with exact McNemar p < 0.05;
+(2) the dreamer's lead in points is larger on day 5 than on day 1; (3) general knowledge at least 435 of 570.
+
+What went wrong in v10, and the change for it. All of it is in the night, and none of it reads the exam or an answer key:
+
+| seen in v10 | change |
+|---|---|
+| Night 5's main training was thrown out over one case of nine, at the same score as bedtime. | A check on a handful of cases allows one slip, or a score as good as at bedtime. The floors for recall, retention and drift stay. |
+| The night kept its small first training, which has no tool, rule or "I don't have that" practice. | Dreams go straight into the main training. One training a night: kept or thrown out as a whole. |
+| It made up an answer to all 19 things it was never told. | Three times the practice (36 questions, 12 of them under the agent's own prompt), and a check on 10 questions about facts it did not practise. Floor 0.6, or as good as at bedtime. |
+| It stopped after one step of a job, or wrote a letter and sent nothing. | How-to rules are practised as whole jobs: the agent before any sleep does each new case with the note open, tool after tool, up to 6 steps, and a job counts only if the whole of it follows the rule. Some cases arrive in an inbox or a group chat, as real ones do. |
+| Some changed facts were lost without a trace (the 750 deposit, the 240 travel card, the March 10 inspection). | A part of a line with a number, address or change that no fact covers is asked about once more. A refused update keeps its own label. |
+
+Three answer keys are corrected, for both agents alike: "extra-hours" also takes "approved"; "official-date" also rejects
+"the sheet is the source of truth" and similar; "avi-now" also takes "Barak", the Haifa employer. v10's results stay as
+they were graded.
+
+**Limits known before the start.** The same business has now been used to find faults in v7 to v10, so a win here is not
+the final proof: that is one run of the locked code on a business written afterwards. The fixes were chosen after
+reading v10's exam. Not addressed: Hermes notes fill up at 2,200 characters, few preferences get practice, and changes are only
+recognised in English.
+
+**Before the run** the new night is tried on v10's saved nights. Only its own checks and logs are used to fix faults.

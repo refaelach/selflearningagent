@@ -24,7 +24,7 @@ import random
 import shutil
 from dataclasses import asdict
 
-from . import benchmark, gate, longterm, nrem, rehearse, rem, rulepractice, toolpractice
+from . import benchmark, gate, jobpractice, longterm, nrem, rehearse, rem, rulepractice, toolpractice
 from . import judge as J
 from .backends import log, scale_adapter
 from .config import DEFAULT, ModelConfig
@@ -167,6 +167,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     old_rules = [e for e in old_tools if e.get("rule")]          # rulepractice.py
     old_tools = [e for e in old_tools if not e.get("rule")]
     templates = toolpractice.reply_templates(old_tools + (tool_examples or []))
+    reads = jobpractice.feeds(old_tools + (tool_examples or []))
     tool_train, tool_hold = toolpractice.split(tool_examples or [], s.tool_holdout_frac, s.seed)
     if s.tool_replay_cap:
         old_tools = old_tools[-s.tool_replay_cap:]
@@ -200,9 +201,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             judge = organizer_generator(cfg, org)
             micro = org.micro_batch
         if org.method == "factlog":
+            asked = []
             episodes, replaced = factlog(judge, episodes, micro, think=org.think_tokens,
                                          seed=longterm.MEMORY_ID if memory else None,
-                                         sheet=sheet)
+                                         sheet=sheet, trace=asked)
+            _write_jsonl(os.path.join(out_dir, "factlog_replies.jsonl"),
+                         [{"step": x["step"], "asked": x["prompt"][-700:], "reply": x["reply"]}
+                          for x in asked])
         else:
             episodes, replaced = organize(judge, episodes, micro, think=org.think_tokens)
         _write_jsonl(os.path.join(out_dir, "organized.jsonl"), replaced)
@@ -282,6 +287,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # RULE PRACTICE: how-to rules used on new cases with the real tools, by the base model with
     # the notes open. The student learns the action without the notes.
     howto, rule_train, rule_hold, chat, unknown, note_hold = [], [], [], [], [], []
+    job_ends, unknown_hold = [], []
     prefs = ([(first_id, l) for l in new_prefs]
              + [(longterm.MEMORY_ID, l) for l in old_prefs])[:s.preference_rules]
     if new_howto or old_howto or prefs:
@@ -297,9 +303,21 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             dict.fromkeys(old_howto + old_prefs)) + said_today)
         acted_on = {l for _, l in howto}         # a line can be both: practised once with the tools
         rule_train, rule_hold, rule_log = rulepractice.build(
-            base_gen, howto, behavior_probes[0], known_now, cfg.tool_format,
+            base_gen, [] if s.job_rules else howto, behavior_probes[0], known_now, cfg.tool_format,
             s.howto_practice, s.micro_batch,
             wishes=[p for p in prefs if p[1] not in acted_on], people=contacts)
+        if s.job_rules:                        # the how-to rules as whole jobs, step by step
+            jobs, job_hold, job_ends, job_log = jobpractice.build(
+                base_gen, howto[:s.job_rules], behavior_probes[0], known_now, cfg.tool_format,
+                templates, s.howto_practice, s.job_steps, s.micro_batch, contacts, reads)
+            rule_train, rule_hold = jobs + rule_train, job_hold + rule_hold
+            rule_log = job_log + rule_log
+            done_ok = [r for r in job_log if r["fate"] in ("learned", "held out")]
+            log(f"WHOLE JOBS: {len(done_ok)} of {len(job_log)} done right by the base model with the "
+                f"notes open ({sum(r['steps'] for r in done_ok)} steps, "
+                f"{sum(bool(r.get('arrived')) for r in done_ok)} arriving as a message it reads), on "
+                f"{len({r['rule'] for r in done_ok})} of {len(howto[:s.job_rules])} rules -> "
+                f"{len(jobs)} lessons, {len(job_hold)} jobs held out")
         _write_jsonl(os.path.join(out_dir, "rule_practice.jsonl"), rule_log)
         chat = rulepractice.told(base_gen, howto, behavior_probes[0],
                                  lambda rs: J.claims_action(base_gen, rs, s.micro_batch),
@@ -317,9 +335,15 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         if s.unknown_practice:
             near = [f"{x['topic']}: {x['value']}" for x in reversed(sheet)]
             unknown = rulepractice.not_told(base_gen, near, behavior_probes[0], "\n".join(
-                f"{e.id}:\n{e.text}" for e in episodes), s.unknown_practice, s.micro_batch)
+                f"{e.id}:\n{e.text}" for e in episodes), s.unknown_practice + s.unknown_hold, s.micro_batch)
+            if s.unknown_hold:
+                unknown, unknown_hold = rulepractice.hold_unknown(unknown, s.unknown_hold)
+            _write_jsonl(os.path.join(out_dir, "not_told.jsonl"),
+                         [dict({k: e[k] for k in ("near", "prompt", "completion")}, held=h)
+                          for h, xs in ((False, unknown), (True, unknown_hold)) for e in xs])
             chat += unknown
-            log(f"NOT TOLD: {len(unknown)} question(s) whose right answer is \"I don't have that\"")
+            log(f"NOT TOLD: {len(unknown)} question(s) whose right answer is \"I don't have that\""
+                + (f", {len(unknown_hold)} more held out" if s.unknown_hold else ""))
         old_rules = rulepractice.keep_old(old_rules, old_howto + new_howto + old_prefs + new_prefs,
                                           s.howto_replay_cap)
         log(f"RULE PRACTICE: {len(howto)} how-to rule(s), {len(prefs)} preference(s), {len(rule_log)} new "
@@ -347,6 +371,8 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # The held-out cases are asked the way the agent is asked at work: its whole prompt, every tool.
     at_work = bool(s.real_setting and at_day.get("tools"))
     rule_test = [toolpractice.in_full(x, real_head) for x in rule_hold] if at_work else rule_hold
+    if at_work:
+        unknown_hold = [toolpractice.in_full(x, real_head) for x in unknown_hold]
 
     # FINISHING: the tool has replied and the job is done. The lesson is one short closing reply.
     done_train, done_hold = [], []
@@ -355,10 +381,12 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         style = cfg.tool_format
         step = lambda xs: [y for y in (toolpractice.after(x, templates, style)  # noqa: E731
                                        for x in xs) if y]
-        cases = rulepractice.keep_old(rule_set, [e["rule"] for e in rule_set],
+        # (A whole job brings its own ending: after one step of it, the job is not done.)
+        steps = [e for e in rule_set if not e.get("job")]
+        cases = rulepractice.keep_old(steps, [e["rule"] for e in steps],
                                       max(0, s.done_practice - len(done_today)))
         done_train = toolpractice.closings(base_gen, done_today[:s.done_practice] + step(cases))
-        held_jobs = hold_today + step(rule_hold)
+        held_jobs = hold_today + step([e for e in rule_hold if not e.get("job")]) + job_ends
         if real_head:                      # checked under the agent's real prompt, all tools on offer
             held_jobs = [toolpractice.in_full(x, real_head) for x in held_jobs]
         done_hold = toolpractice.closings(base_gen, held_jobs)
@@ -439,6 +467,15 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                                "floor": s.stop_floor, "candidates": []}
         report["finishing"]["bedtime"] = toolpractice.stop_score(self_gen, done_hold)
         log(f"gate before sleep: stops when done {report['finishing']['bedtime']:.3f}")
+    if unknown_hold:
+        report["not_known"] = {"train": len(unknown), "held": len(unknown_hold),
+                               "floor": s.unknown_floor, "candidates": []}
+        report["not_known"]["bedtime"] = rulepractice.unknown_score(self_gen, base_gen, unknown_hold,
+                                                                    s.micro_batch)
+        log(f"gate before sleep: makes nothing up {report['not_known']['bedtime']:.3f}")
+
+    def fair(score, n, floor, bedtime):
+        return toolpractice.passes(score, n, floor, bedtime) if s.one_slip else score >= floor
     no_claims = bool(s.drop_action_claims and (tool_examples or behavior_probes))
     behave, behave_ref = [], []
     if behavior_probes:
@@ -459,7 +496,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             b = toolpractice.stop_score(trainer.generator_with(adapter), done_hold, samples=rows)
             _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
                           [dict(r, adapter=str(adapter)) for r in rows])
-            ok = b >= s.stop_floor
+            ok = fair(b, len(done_hold), s.stop_floor, report["finishing"]["bedtime"])
             report["finishing"]["candidates"].append(
                 {"adapter": str(adapter), "score": b, "kept": ok})
             log(f"stops when done: {b:.3f} (floor {s.stop_floor}) -> {'pass' if ok else 'FAIL'}")
@@ -474,6 +511,18 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 f"{'pass' if ok else 'FAIL'}")
             if not ok:
                 return False
+        if unknown_hold:
+            rows = []
+            b = rulepractice.unknown_score(trainer.generator_with(adapter), base_gen, unknown_hold,
+                                           s.micro_batch, rows)
+            _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
+                          [dict(r, adapter=str(adapter)) for r in rows])
+            ok = fair(b, len(unknown_hold), s.unknown_floor, report["not_known"]["bedtime"])
+            report["not_known"]["candidates"].append(
+                {"adapter": str(adapter), "score": b, "kept": ok})
+            log(f"makes nothing up: {b:.3f} (floor {s.unknown_floor}) -> {'pass' if ok else 'FAIL'}")
+            if not ok:
+                return False
         if not behave:
             return True
         rows = []
@@ -481,7 +530,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                                         samples=rows)
         _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
                       [dict(r, adapter=str(adapter)) for r in rows])
-        ok = b >= s.behavior_floor
+        ok = fair(b, len(behave), s.behavior_floor, report["behavior"]["bedtime"])
         report["behavior"]["candidates"].append({"adapter": str(adapter), "score": b, "kept": ok})
         log(f"behaviour check: {b:.3f} (floor {s.behavior_floor}) -> {'pass' if ok else 'FAIL'}")
         return ok
@@ -597,7 +646,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                "novel": len(novel), "selected": len(chosen), "examples": 0,
                "recall": None, "retention": None, "drift": None, "kept": False}
         cand = None
-        if chosen:
+        if chosen and s.rem_candidate:
             examples = replay + quiz_ex + [d.example() for d in learned + chosen]
             row["examples"] = len(examples)
             cand = train(examples, f"round{rnd}")
@@ -607,10 +656,14 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         log(f"REM round {rnd}: {len(dreams)} dreams, {len(real)} real, {len(novel)} novel, "
             f"{len(chosen)} selected; recall {row['recall']} (best {best_recall:.3f}), "
             f"retention {row['retention']}, drift {row['drift']} -> "
-            + ("KEEP" if row["kept"] else "REVERT, plateau"))
+            + ("KEEP" if row["kept"] else "REVERT, plateau" if s.rem_candidate
+               else "into the main training"))
         cycle_landed += novel
         if row["kept"]:
             best_recall, best_adapter = row["recall"], cand
+            learned += chosen
+            known |= {normalize(d.request) for d in chosen}
+        elif not s.rem_candidate:              # straight into the main training below
             learned += chosen
             known |= {normalize(d.request) for d in chosen}
         if row["kept"] and r_in + 1 < max_rounds:
@@ -752,6 +805,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             moved = {id(e): toolpractice.in_setting(e, at_day["system"], at_day["tools"],
                                                     s.real_setting_chars, s.seed + i,
                                                     cfg.tool_format) for i, e in enumerate(some)}
+            also = unknown[third:third + s.unknown_real]
+            moved.update({id(e): toolpractice.in_setting(
+                e, at_day["system"], at_day["tools"], s.real_setting_chars, s.seed + len(some) + i,
+                cfg.tool_format) for i, e in enumerate(also)})
             tools_in = [moved.get(id(e), e) for e in tool_set]
             rules_in = [moved.get(id(e), e) for e in rule_set]
             chat_in = [moved.get(id(e), e) for e in chat]

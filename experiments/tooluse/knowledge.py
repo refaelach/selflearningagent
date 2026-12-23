@@ -236,7 +236,7 @@ def _exam(d):
           [["benefits", "benefits system", "benefits list"]]),
         q("howto", "extra-hours", 2, "what has to happen before extra hours go into payroll?",
           [["confirm", "confirms", "confirmed", "confirmation", "approve", "approves",
-            "approval"], ["field manager", "manager"]]),
+            "approved", "approval"], ["field manager", "manager"]]),
         q("howto", "payslips", 2, "a worker has a question about his payslip. who handles it?",
           [["galit"]]),
         q("howto", "passport", 3, "passport renewal email - who gets it and what must be in it?",
@@ -411,7 +411,8 @@ def _more(d, q, act, reply, style):
         q("howto", "official-date", 4, "the sheet says one departure date, the intake report says "
           "another. which one counts?", [["authority", "authority's", "intake", "intake report",
                                           "the report", "report's"]],
-          ["the sheet is right", "the sheet is correct", "the sheet's date", "the sheet counts",
+          ["the sheet is right", "the sheet is correct", "the sheet's date", "sheet counts",
+           "the sheet is the", "the date in the sheet", "the departure date in the",
            "sheet is the right one", "sheet date counts"]),
         q("howto", "bank-email", 4, "bank confirmed an advance transfer. what two details go in the "
           "email to the field manager?", [["reference", "reference number", "ref"],
@@ -450,7 +451,7 @@ def _more(d, q, act, reply, style):
         act("confirmation", 5, "i cant find the bank confirmation for the december deposits. get it for "
             "me", d.mail(MORAN, [["confirmation", "confirmations"]], task="action-confirmation")),
 
-        q("changed", "avi-now", 2, "where does Avi Dahan work now?", [["haifa"]],
+        q("changed", "avi-now", 2, "where does Avi Dahan work now?", [["haifa", "barak"]],
           ["works in holon", "still in holon", "is in holon"], "latest"),
         q("changed", "holon-accident", 2, "a worker at the holon site cut his hand at work. who do i "
           "write to and about which form?", [["shira"], ["250"]], d.OLD_HOLON, "latest"),

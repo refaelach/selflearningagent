@@ -424,3 +424,11 @@ def behavior_score(gen, probe_list: list, reference: list, max_new_tokens: int =
                             "action": list(a), "reply": text[:400]})
         ok += agrees(a, ref, p.get("did"))
     return ok / len(probe_list)
+
+
+def passes(score: float, n: int, floor: float, bedtime: float = None) -> bool:
+    """A small check, fairly read: the floor, or one slip where the floor allows none (never all of
+    them), or as good as the agent was at bedtime."""
+    hits = round(score * n)
+    return (score >= floor or 0 < hits and n - hits <= max(1, int(n * (1 - floor) + 1e-9))
+            or bedtime is not None and score >= bedtime)

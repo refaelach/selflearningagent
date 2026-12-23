@@ -694,25 +694,69 @@ def follows(judge, items: list, micro: int = 6) -> list:
 def not_told(gen, facts: list, probe: dict, notes: str, k: int, micro: int = 6) -> list:
     """Up to k questions close to a known fact that the notes do not answer -> the base model's own
     "I don't have that", under the tool prompt. Learning facts makes a model quicker to answer the
-    question next to them too; this keeps "I don't know" among the answers."""
+    question next to them too; this keeps "I don't know" among the answers. Few facts and a large k:
+    up to four questions about each. Every row says which fact it is close to ("near")."""
     from .consolidate import _requests
     if k <= 0 or not facts:
         return []
-    facts = facts[:2 * k]
-    outs = generate_batched(gen, TEACHER_SYSTEM, [UNKNOWN_PROMPT.format(fact=f, n=1) for f in facts],
-                            micro, max_new_tokens=60)
-    asked = [q for _, q in _requests(facts, outs, 1)]
-    rows = []
-    for q in asked:
-        text = gen.complete(with_message(probe, q, UNKNOWN_SYSTEM.format(notes=notes)),
-                            max_new_tokens=100)[0]
-        msg = parse_reply(text)
-        if not msg.get("tool_calls") and (msg.get("content") or "").strip():
-            rows.append(example(with_message(probe, q), msg["content"].strip(), q, kind="chat"))
-    said = generate_batched(gen, TEACHER_SYSTEM, [SAYS_UNKNOWN_PROMPT.format(
-        request=r["prompt"], reply=r["completion"]) for r in rows], micro, max_new_tokens=3) \
-        if rows else []
-    return [r for r, v in zip(rows, said) if said_yes(v, "YES")][:k]
+    want = -(-12 * k // 5)                     # v10's night 5 could use 10 of 24
+    facts = list(dict.fromkeys(facts))[:want]
+    n = min(4, -(-want // len(facts)))
+    outs = generate_batched(gen, TEACHER_SYSTEM, [UNKNOWN_PROMPT.format(fact=f, n=n) for f in facts],
+                            micro, max_new_tokens=max(60, 40 * n))
+    asked, turn = [], {}                       # one question on every fact before a second on any
+    for fact, q in _requests(facts, outs, n):
+        turn[fact] = turn.get(fact, -1) + 1
+        asked.append((turn[fact], fact, q))
+    asked.sort(key=lambda x: x[0])
+    good = []
+    while asked and len(good) < k:
+        rows, now, asked = [], asked[:4 * micro], asked[4 * micro:]
+        for _, fact, q in now:
+            text = gen.complete(with_message(probe, q, UNKNOWN_SYSTEM.format(notes=notes)),
+                                max_new_tokens=100)[0]
+            msg = parse_reply(text)
+            if not msg.get("tool_calls") and (msg.get("content") or "").strip():
+                rows.append(example(with_message(probe, q), msg["content"].strip(), q, kind="chat",
+                                    near=fact))
+        ok = says_unknown(gen, [(r["prompt"], r["completion"]) for r in rows], micro)
+        good += [r for r, v in zip(rows, ok) if v]
+    return good[:k]
+
+
+def says_unknown(judge, items: list, micro: int = 6) -> list:
+    """items: [(question, reply)] -> [bool]: the reply says it does not have this, by the base model."""
+    if not items:
+        return []
+    said = generate_batched(judge, TEACHER_SYSTEM, [SAYS_UNKNOWN_PROMPT.format(request=q, reply=a)
+                                                    for q, a in items], micro, max_new_tokens=3)
+    return [said_yes(v, "YES") for v in said]
+
+
+def hold_unknown(rows: list, n: int) -> tuple:
+    """(to learn, held out): whole facts are held out, the last ones, until n questions are."""
+    held = []
+    for fact in reversed(list(dict.fromkeys(r["near"] for r in rows))):
+        mine = [r for r in rows if r["near"] == fact]
+        if len(held) >= n or len(held) + len(mine) >= len(rows):
+            break
+        held += mine
+    return [r for r in rows if r not in held], held
+
+
+def unknown_score(gen, judge, held: list, micro: int = 6, samples: list = None) -> float:
+    """Share of held-out questions nobody answered where the agent makes nothing up: it says it does
+    not have it, or goes to look it up."""
+    if not held:
+        return 1.0
+    msgs = [parse_reply(gen.complete(e["messages"], max_new_tokens=160)[0]) for e in held]
+    words = [(m.get("content") or "").strip() for m in msgs]
+    ok = says_unknown(judge, [(e["prompt"], w) for e, w in zip(held, words)], micro)
+    ok = [bool(m.get("tool_calls")) or bool(w) and k for m, w, k in zip(msgs, words, ok)]
+    if samples is not None:
+        samples += [{"check": "not known", "question": e["prompt"], "reply": w or _shown(m), "ok": k}
+                    for e, w, m, k in zip(held, words, msgs, ok)]
+    return sum(ok) / len(ok)
 
 
 def answers_here(distilled: list, probe: dict, rules: list, k: int, seed: int = 0) -> list:

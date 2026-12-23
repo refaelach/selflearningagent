@@ -883,7 +883,8 @@ REPLIES = {
     "business-license": (["by 30.6", "June 30"], ["July 30"]),
     "howto-flat-problem": (["fix@hagal-staff.co.il"], ["Moran, the field manager"]),
     "howto-ravkav-where": (["In the benefits system"], ["in the sheet"]),
-    "howto-extra-hours": (["The field manager has to confirm them first"], ["Nothing, just add them"]),
+    "howto-extra-hours": (["The field manager has to confirm them first",
+                           "They must be approved by the field manager."], ["Nothing, just add them"]),
     "howto-payslips": (["Galit does"], ["You do"]),
     "howto-passport": (["Email visas@hagal-staff.co.il with the passport number"], ["Galit"]),
     "howto-no-advance": (["First check in payroll if it's marked transferred"], ["Email the bank"]),
@@ -1037,7 +1038,7 @@ def _rule_gen(memory=None, damaged=False):
                 return "Dear bank"
             if "Does the reply follow the rule" in p:
                 return "YES" if "Signed, the team" in p else "NO"
-            if "Write 1 short questions your user might ask" in p:
+            if "short questions your user might ask" in p:
                 return "When does the clinic close?" if "clinic" in p else "Who owns the bank?"
             if "Answer A or B only" in p:
                 return "B" if ELI_RULE in p and SHIRA_RULE in p else "A"
