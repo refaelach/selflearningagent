@@ -220,8 +220,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
     # ---- Google ----
 
     def google_of(e: dict) -> dict:
-        return {"status": e["google"], "email": e["google_email"],
-                "can": hire.works_with_google(e), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], "")}
+        checking = "on" in (e["google"], e["their_calendar"]) and office.google.look(e["id"])
+        return {"status": e["google"], "email": e["google_email"], "checking": checking,
+                "can": hire.works_with_google(e), "down": office.google.down.get(e["id"], []), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], ""),
+                "like": hire.address((e["profile"] or e["answers"]).get("name", ""), e["company_email"]),
+                "theirs": {"status": e["their_calendar"], "email": e["their_email"]}}
     said = {}                                  # what went wrong while connecting: the page says it once
 
     def way_back(request) -> str:
@@ -235,8 +238,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if e["status"] != "working":
             raise ValueError("This can't be done right now.")
         if what == "disconnect":
-            return office.disconnected(e["id"])
-        return {"go": office.google.begin(e["id"], account["id"], way_back(request))}
+            return office.disconnected(e["id"], body.get("whose") == "theirs")
+        return {"go": office.google.begin(e["id"], account["id"], way_back(request), body.get("whose") == "theirs",
+                                          "email" if body.get("then") == "email" else "tools")}
 
     def google_app(request, body, account, e):
         """For us, once: the product's own Google app, through a link that ends when it has been used."""
@@ -255,7 +259,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 office.connected(begun, code)
         except GoogleError as x:
             said[begun[0]] = str(x)
-        return RedirectResponse(f"/#/e/{begun[0]}/tools", 303)
+        return RedirectResponse(f"/#/e/{begun[0]}/{begun[-1]}", 303)
 
     def answer(request, body, account, e):
         """Yes or no to something the employee wants to do outside."""

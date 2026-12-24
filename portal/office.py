@@ -152,6 +152,7 @@ class Office:
     def let_go(self, eid: str) -> None:
         """Removes the employee and everything it was told."""
         self.google.disconnect(eid)
+        self.google.disconnect(eid, person=True)
         with self.lock(eid):
             self.building.close_desk(eid)
             self.store.remove(eid)
@@ -334,9 +335,9 @@ class Office:
         self.google.check(begun[0])
         self.new_tools(begun[0])
 
-    def disconnected(self, eid: str) -> None:
+    def disconnected(self, eid: str, person: bool = False) -> None:
         """Google is closed at once, also in the middle of an answer."""
-        self.google.disconnect(eid)
+        self.google.disconnect(eid, person)
         self.new_tools(eid)
 
     def new_tools(self, eid: str) -> None:

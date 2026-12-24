@@ -1,5 +1,6 @@
 """The real Hermes with Google connected: it finds the tools at the gate, and an email waits for a person. Needs
 HERMES_PYTHON (Hermes with its `mcp` extra); skipped without it."""
+import asyncio
 import json
 import os
 import threading
@@ -57,10 +58,10 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
         chat = next(r for r in reversed(fake.requests) if r.get("tools"))
         assert {t["name"] for t in chat["tools"]} == {
             "memory", "session_search", "todo_list", "skill_view", "skills_list",
-            *(f"mcp__google__{n}" for n in ("search_threads", "get_thread", "create_draft", "send_message", "list_events",
-                                            "get_event", "create_event", "delete_event"))}
+            *(f"mcp__google__{n}" for n in asyncio.run(o.google.tools(eid)))}
         system = "\n".join(b["text"] for b in chat["system"])
-        assert "# Email and calendar" in system and "connected to Google as maya@carmel.example: email and the calendar." in system
+        assert "# Google" in system and "own Google account, noa@carmel.example: email, the calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts." in system
+        assert len(asyncio.run(o.google.tools(eid))) == 22
         press(False)
         assert "NOT done" in call("send_message", **LETTER)["text"] and theirs.did("send_message") == []
         press(True)

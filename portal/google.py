@@ -1,11 +1,14 @@
-"""An employee's Google account: email and calendar, through Google's own MCP servers for Workspace.
+"""Google, for an employee: email, calendar, files, tasks and contacts, through Google's own MCP servers for Workspace.
 
-    Hermes  ->  this gate (127.0.0.1)  ->  gmailmcp.googleapis.com, calendarmcp.googleapis.com
+Every employee has a Google account of its own, with its own address, like anyone who works there. Besides that, the
+person it works for can connect their calendar: only the calendar, for the employee to look after.
+
+    Hermes  ->  this gate (127.0.0.1)  ->  gmailmcp.googleapis.com, drivemcp.googleapis.com, ...
 
 Hermes never gets the Google keys: it only knows the gate, by a key that is worth nothing elsewhere. The gate
-decides what goes through. Reading and drafts do. What other people would notice (an email, a meeting) waits until
-a person here presses yes on exactly those words, whatever the employee was told or talked into. A tool that is not
-named below does not exist for the employee, so a new one at Google changes nothing here."""
+decides what goes through (portal/google_apps.py). Reading and drafts do. What other people would notice (an email, a
+meeting, a shared file) waits until a person here presses yes on exactly those words, whatever the employee was told or
+talked into. A tool that is not named there does not exist for the employee, so a new one at Google changes nothing."""
 import asyncio
 import base64
 import concurrent.futures
@@ -22,29 +25,13 @@ import urllib.request
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from portal.google_apps import ABOUT, ASK, FIELDS, FILE, KNOWN, SCOPE, SCOPES, SERVERS, card, file_reaches_out, note, plain, readable, reaches_out
+
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN = "https://oauth2.googleapis.com/token"
 REVOKE = "https://oauth2.googleapis.com/revoke"
-SERVERS = {"mail": "https://gmailmcp.googleapis.com/mcp/v1", "calendar": "https://calendarmcp.googleapis.com/mcp/v1"}
-SCOPE = "https://www.googleapis.com/auth/"
-SCOPES = {"mail": ["gmail.modify"],
-          "calendar": ["calendar.events", "calendar.calendarlist.readonly", "calendar.events.freebusy"]}
-
-# Goes through at once: it reads, or stays inside the person's own mailbox.
-FREE = {"mail": {"search_threads", "get_thread", "get_message", "list_labels", "list_drafts", "get_draft", "create_draft",
-                 "update_draft"},
-        "calendar": {"list_calendars", "list_events", "search_events", "get_event", "suggest_time"}}
-# Waits for a person. Google's `reply` and `forward` are left out: they name a message by its number, so nobody
-# could see on the page what would go out. send_message says it all, and can answer in the same thread.
-ASK = {"mail": {"send_message"}, "calendar": {"create_event", "update_event", "delete_event", "respond_to_event"}}
-# And of those, only the fields a person can check on the page: no "send draft 17", no web page with something hidden in it.
-FIELDS = {"send_message": ("to", "cc", "bcc", "subject", "body", "replyThreadId"),
-          "create_event": ("summary", "startTime", "endTime", "allDay", "timeZone", "attendees", "location", "description",
-                           "addGoogleMeetUrl", "recurrenceData", "calendarId"),
-          "update_event": ("eventId", "calendarId", "summary", "startTime", "endTime", "allDay", "timeZone", "addedAttendees",
-                           "removedAttendeeEmails", "location", "description", "addGoogleMeetUrl"),
-          "delete_event": ("eventId", "calendarId"),
-          "respond_to_event": ("eventId", "calendarId", "responseStatus", "responseComment")}
+PERSON = "+person"                         # after an employee's id: the connection to the person's calendar
+PERSON_SCOPES = {"calendar": SCOPES["calendar"]}
 WAIT = 600                                  # seconds a question stays open
 MOST = 60_000                               # letters of one answer from Google that the employee gets
 
@@ -53,6 +40,16 @@ MOST = 60_000                               # letters of one answer from Google 
 GONE = "The connection to Google has ended. A person has to connect it again on the Tools page."
 BIG = "The files are too big for one email."
 NONE = "There is no such tool."
+EMPTY = "Google sent no file."
+MISSING = "This file was not found. It was NOT done."
+FETCHES = "Comments, people's names as links, and pictures or data from web addresses can't be put into a file here. It was NOT done."
+UNSEEN = ("Others made this file or can open it, so here you can only insert, replace and format text (in a sheet: write into "
+          "cells). It was NOT done. For more, make a new file.")
+OFFICE = {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",      # not every machine knows these
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+          "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx", "text/csv": ".csv"}
+KINDS = {end: kind for kind, end in OFFICE.items()}
+LARGE = 25_000_000                          # bytes of one file from Drive
 
 
 class GoogleError(ValueError):
@@ -74,30 +71,6 @@ def post(url: str, form: dict) -> dict:
         return {"error": f"offline: {type(e).__name__}"}
 
 
-def plain(v) -> str:
-    """Any value as words a person can read, with nothing left out."""
-    if isinstance(v, bool):
-        return "yes" if v else "no"
-    if isinstance(v, list):
-        return ", ".join(map(plain, v))
-    if isinstance(v, dict):
-        return " ".join(plain(x) if f in ("email", "dateTime", "date", "timeZone") else f"{f}: {plain(x)}" for f, x in v.items())
-    return str(v)
-
-
-def card(tool: str, args: dict, about: dict = None) -> dict:
-    """What the person sees before saying yes: everything that would go out, nothing left unsaid."""
-    lines, text = [], ""
-    for name, v in args.items():
-        if v in (None, "", [], {}):
-            continue
-        if name in ("body", "description") and isinstance(v, str):
-            text += ("\n\n" if text else "") + v
-        else:
-            lines.append([name, plain(v)])
-    return {"tool": tool, "lines": lines, "text": text, **({"about": about} if about else {})}
-
-
 class Google:
     def __init__(self, store, settings, folder):
         self.store, self.settings, self.folder = store, settings, folder
@@ -105,7 +78,8 @@ class Google:
         self.lock = threading.Lock()
         self.begun, self.tokens, self.lists = {}, {}, {}   # sign-ins under way; keys for an hour; Google's tools
         self.keys, self.talks, self.open = {}, {}, {}      # gate key -> employee; employee -> its answer; questions
-        self.trouble = {}                                  # employee -> why Google does not work, for the Tools page
+        self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
+        self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did
         self.waiting = concurrent.futures.ThreadPoolExecutor(64, "ask")    # each open question holds one thread
         self.port, self.server = 0, None
 
@@ -139,15 +113,16 @@ class Google:
             raise GoogleError("The client ID ends with .apps.googleusercontent.com, and the secret is next to it.")
         self.store.set_google_app(self._seal({"id": cid, "secret": secret, "word": self.settings.google_setup}))
 
-    def begin(self, eid: str, account: str, back: str) -> str:
-        """-> the address at Google where the person says yes."""
+    def begin(self, eid: str, account: str, back: str, person: bool = False, then: str = "tools") -> str:
+        """-> the address at Google where someone says yes. person: for the calendar of the person, not for the
+        employee's own account. then: the page to come back to."""
         state, proof = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
         with self.lock:
             self.begun = {s: b for s, b in self.begun.items() if b[4] > time.time()}
-            self.begun[state] = (eid, account, back, proof, time.time() + 900)
+            self.begun[state] = (eid, account, back, proof, time.time() + 900, person, then)
         return AUTH + "?" + urllib.parse.urlencode({
             "client_id": self.client()["id"], "redirect_uri": back, "response_type": "code", "state": state,
-            "scope": " ".join(["openid", "email", *(SCOPE + s for some in SCOPES.values() for s in some)]),
+            "scope": " ".join(["openid", "email", *dict.fromkeys(SCOPE + s for some in (PERSON_SCOPES if person else SCOPES).values() for s in some)]),
             "access_type": "offline", "prompt": "consent select_account", "code_challenge_method": "S256",
             "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(proof.encode()).digest()).decode().rstrip("=")})
 
@@ -158,7 +133,8 @@ class Google:
         return b if b and b[1] == account and b[4] > time.time() else None
 
     def finish(self, begun: tuple, code: str) -> None:
-        eid, account, back, proof, _ = begun
+        eid, account, back, proof, _, person, _ = begun
+        key = eid + PERSON if person else eid
         app = self.client()
         got = post(TOKEN, {"grant_type": "authorization_code", "code": code, "redirect_uri": back, "code_verifier": proof,
                            "client_id": app.get("id", ""), "client_secret": app.get("secret", "")})
@@ -167,16 +143,16 @@ class Google:
             raise GoogleError("Google didn't accept the client secret. Please check it and try again."
                               if got.get("error") == "invalid_client" else "Google didn't connect. Please try again.")
         given = set(got.get("scope", "").split())
-        can = [w for w, some in SCOPES.items() if all(SCOPE + s in given for s in some)]
+        can = [w for w, some in (PERSON_SCOPES if person else SCOPES).items() if all(SCOPE + s in given for s in some)]
         if not can:
-            raise GoogleError("Email and calendar were not ticked at Google. Please connect again and tick them.")
+            raise GoogleError("Nothing was ticked at Google. Please connect again and tick the boxes.")
         try:                                       # straight from Google over TLS, so the signature adds nothing
             part = got["id_token"].split(".")[1]
             email = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["email"]
         except (KeyError, IndexError, ValueError):
             email = ""
-        old = self.store.connection(eid)
-        self.store.connect(eid, email, can, self._seal({"refresh": got["refresh_token"], **app}))
+        old = self.store.connection(key)
+        self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app}))
         self.forget(eid)
         self._revoke(old)
 
@@ -187,15 +163,42 @@ class Google:
         except Exception as e:
             print(f"google {eid}: {e!r}"[:400], flush=True)
 
-    def connected(self, eid: str) -> bool:
-        c = self.store.connection(eid) if self.on else None
-        return bool(c and c["status"] == "on")
+    def look(self, eid: str) -> bool:
+        """For the Tools page: asks Google again when it refused last time, or when we don't know yet. -> still asking?"""
+        with self.lock:
+            have = self.lists.get(eid)
+            if eid in self.looking:
+                return True
+            if have and (eid not in self.trouble or have[1] > time.time()) or time.time() < self.looked.get(eid, 0) + 30:
+                return False
+            self.looking.add(eid)
+            self.looked[eid] = time.time()
 
-    def disconnect(self, eid: str) -> None:
-        c = self.store.connection(eid)
-        self.store.disconnect(eid)
+        def run():
+            self.check(eid)
+            with self.lock:
+                self.looking.discard(eid)
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    def connected(self, eid: str) -> bool:
+        return self.on and any(c and c["status"] == "on" for c in map(self.store.connection, (eid, eid + PERSON)))
+
+    def disconnect(self, eid: str, person: bool = False) -> None:
+        key = eid + PERSON if person else eid
+        c = self.store.connection(key)
+        self.store.disconnect(key)
         self.forget(eid)
         self._revoke(c)
+
+    def calendars(self, eid: str) -> dict:
+        """{address: connection}: its own calendar, and the one it looks after."""
+        out = {}
+        for key in (eid + PERSON, eid):            # the same account twice: then it is its own
+            c = self.store.connection(key)
+            if c and c["status"] == "on" and "calendar" in c["can"]:
+                out[c["email"] or ("own" if key == eid else "theirs")] = key
+        return dict(reversed(out.items()))
 
     def _revoke(self, c: dict) -> None:
         """Google takes back everything a person gave our app at once, so not while a colleague uses the same mailbox."""
@@ -205,28 +208,30 @@ class Google:
     def forget(self, eid: str) -> None:
         with self.lock:
             self.tokens.pop(eid, None)
+            self.tokens.pop(eid + PERSON, None)
             self.lists.pop(eid, None)
             self.trouble.pop(eid, None)
+            self.down.pop(eid, None)
 
-    def token(self, eid: str) -> str:
+    def token(self, key_of: str) -> str:
         with self.lock:
-            have = self.tokens.get(eid)
+            have = self.tokens.get(key_of)
         if have and have[1] > time.time() + 60:
             return have[0]
-        c = self.store.connection(eid)
+        c = self.store.connection(key_of)
         key = self._open(c["secret"]) if c and c["status"] == "on" else {}
         if not key:
             raise GoogleError(GONE)
         got = post(TOKEN, {"grant_type": "refresh_token", "refresh_token": key["refresh"],
                            "client_id": key["id"], "client_secret": key["secret"]})
         if not got.get("access_token"):
-            print(f"google {eid}: {got.get('error')}", flush=True)
+            print(f"google {key_of}: {got.get('error')}", flush=True)
             if got.get("error") in ("invalid_grant", "invalid_client", "unauthorized_client"):
-                self.store.connection_status(eid, "ended")
+                self.store.connection_status(key_of, "ended")
                 raise GoogleError(GONE)
             raise GoogleError("Google can't be reached right now.")
         with self.lock:
-            self.tokens[eid] = (got["access_token"], time.time() + int(got.get("expires_in", 3600)))
+            self.tokens[key_of] = (got["access_token"], time.time() + int(got.get("expires_in", 3600)))
         return got["access_token"]
 
     # ---- asking a person ----
@@ -273,7 +278,7 @@ class Google:
     async def _ask(self, eid: str, what: dict):
         return await asyncio.get_running_loop().run_in_executor(self.waiting, self.ask, eid, what)
 
-    async def _session(self, eid: str, server: str, do, refused: list):
+    async def _session(self, eid: str, key: str, server: str, do, refused: list):
         import httpx2
         from mcp import Client
         from mcp.client.streamable_http import streamable_http_client
@@ -300,14 +305,14 @@ class Google:
             await r.aread()
             if r.status_code == 401:
                 with self.lock:
-                    self.tokens.pop(eid, None)
+                    self.tokens.pop(key, None)
             try:
                 got = r.json()
                 refused.append(str((got[0] if isinstance(got, list) else got)["error"]["message"])[:500])
             except (ValueError, KeyError, TypeError, IndexError):
                 refused.append(f"{server}: {r.status_code}")
 
-        token = await asyncio.to_thread(self.token, eid)
+        token = await asyncio.to_thread(self.token, key)
         async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=httpx2.Timeout(60, read=120),
                                       event_hooks={"response": [no]}) as http:
             async with Client(streamable_http_client(SERVERS[server], http_client=http), elicitation_callback=form) as c:
@@ -319,7 +324,11 @@ class Google:
             have = self.lists.get(eid)
         if have and have[1] > time.time():
             return have[0]
-        out, refused, last, c = {}, [], None, self.store.connection(eid)
+        own = self.store.connection(eid)
+        can = [(a, eid) for a in SERVERS if a in own["can"]] if own and own["status"] == "on" else []
+        calendars = self.calendars(eid)
+        can += [("calendar", key) for key in calendars.values() if key != eid]
+        out, down, why = {}, [], []
 
         async def every(client):
             got, cursor = [], None
@@ -328,32 +337,44 @@ class Google:
                 got += page.tools
                 if not (cursor := page.next_cursor):
                     return got
-        for server in (c["can"] if c and c["status"] == "on" else []):
+
+        async def one(server, key):
+            refused = []
             try:                                   # email may work while the calendar is not switched on yet
-                theirs = await self._session(eid, server, every, refused)
+                return await self._session(eid, key, server, every, refused)
             except GoogleError:
                 raise
             except Exception as e:
-                last = e
-                continue
-            known = FREE[server] | ASK[server]
-            if other := sorted(t.name for t in theirs if t.name not in known):
+                print(f"google {key} {server}: {e!r} {refused}"[:600], flush=True)
+                down.append(server if key == eid else "theirs")
+                why.extend(refused)
+        ended = None
+        for key in dict.fromkeys(key for _, key in can):      # the key once, not once for every app
+            try:
+                await asyncio.to_thread(self.token, key)
+            except GoogleError as e:
+                ended, can = e, [(a, k) for a, k in can if k != key]
+        if ended and not can:
+            raise ended
+        for (server, key), theirs in zip(can, await asyncio.gather(*(one(*c) for c in can))):
+            if other := sorted(t.name for t in theirs or [] if t.name not in KNOWN[server]):
                 print(f"google {server}: not offered: {', '.join(other)}", flush=True)
-            for t in theirs:
-                if t.name in known:
-                    out[t.name] = (server, self._ours(t))
-        if last:
-            print(f"google {eid}: {last!r} {refused}"[:600], flush=True)
-            self.trouble[eid] = refused[0] if refused else "Google can't be reached right now."
-            if not out:
-                raise GoogleError("Google refuses: " + self.trouble[eid])
-        else:
-            self.trouble.pop(eid, None)
+            for t in theirs or []:
+                if t.name in KNOWN[server] and (t.name != "download_file_content" or self.settings.computer):
+                    out[t.name] = (server, self._ours(t, list(calendars) if server == "calendar" else []))
         with self.lock:
-            self.lists[eid] = (out, time.time() + (30 if last else 600))
+            self.down[eid] = down
+            if down:
+                self.trouble[eid] = why[0] if why else "Google can't be reached right now."
+            else:
+                self.trouble.pop(eid, None)
+            if out or not can:
+                self.lists[eid] = (out, time.time() + (30 if down else 600))
+        if down and not out:
+            raise GoogleError("Google refuses: " + self.trouble[eid])
         return out
 
-    def _ours(self, tool):
+    def _ours(self, tool, whose: list = ()):
         """Files go by name: the employee can't type out what is in one."""
         from mcp_types import Tool
         schema = json.loads(json.dumps(tool.input_schema))
@@ -361,22 +382,28 @@ class Google:
         files = props.pop("attachments", None) is not None and tool.name in ASK["mail"]
         if tool.name in FIELDS:
             props = schema["properties"] = {f: p for f, p in props.items() if f in FIELDS[tool.name]}
-        used = json.dumps(props)
         defs = schema.pop("$defs", {})
         if guest := defs.get("Attendee"):
             guest["properties"] = {f: p for f, p in guest["properties"].items() if f in ("email", "displayName", "optionalAttendee")}
-        if defs := {n: d for n, d in defs.items() if f'"#/$defs/{n}"' in used}:
-            schema["$defs"] = defs
+        used, before = {}, None                    # also what is only named inside another one
+        while used != before:
+            before, seen = used, json.dumps([props, used])
+            used = {n: d for n, d in defs.items() if f'"#/$defs/{n}"' in seen}
+        if used:
+            schema["$defs"] = used
         if files and self.settings.computer:
             props["files"] = {"type": "array", "items": {"type": "string"},
                               "description": "Names of files in the company's folder to send along."}
-        schema["required"] = [r for r in schema.get("required", []) if r in props]
-        note = " The person here is shown this and has to press yes first; you don't ask for it yourself." if self.asks(tool.name) else ""
-        return Tool(name=tool.name, description=(tool.description or "")[:3000] + note, input_schema=schema)
-
-    @staticmethod
-    def asks(name: str) -> bool:
-        return any(name in some for some in ASK.values())
+        if tool.name == "create_file" and self.settings.computer:
+            props["file"] = {"type": "string", "description": "Instead of textContent: the name of a file in the company's folder to put "
+                             "in Drive. Word, Excel and PowerPoint files become Google files, unless disableConversionToGoogleType is true."}
+        if whose:
+            props["whose"] = {"type": "string", "enum": whose, "description": "Whose calendar. " + " ".join(
+                f"{w}: {'your own.' if n == 0 and len(whose) > 1 else 'of the person you look after it for.' if n else 'the only one.'}"
+                for n, w in enumerate(whose))}
+        schema["required"] = [r for r in schema.get("required", []) if r in props] + (["whose"] if len(whose) > 1 else [])
+        about = ABOUT.get(tool.name) or (tool.description or "")[:4500]
+        return Tool(name=tool.name, description=about + note(tool.name), input_schema=schema)
 
     async def use(self, eid: str, name: str, args: dict) -> tuple:
         """-> (the answer in text, did it go wrong)"""
@@ -386,25 +413,84 @@ class Google:
         server, tool = have[name]
         if extra := sorted(set(args) - set(tool.input_schema.get("properties", {}))):
             return f"Unknown: {', '.join(extra)}.", True
-        send = dict(args)
+        send, key = dict(args), eid
+        if server == "calendar":
+            calendars, whose = self.calendars(eid), send.pop("whose", None)
+            if whose not in calendars and (whose or len(calendars) != 1):
+                return f"Say whose calendar: {' or '.join(calendars)}.", True
+            key = calendars[whose] if whose else next(iter(calendars.values()))
         if files := send.pop("files", None):
             send["attachments"] = await asyncio.to_thread(self._files, eid, files)
-        if self.asks(name):
-            about = None
+        if (name in FILE or name == "create_file") and reaches_out(args):
+            return FETCHES, True
+        if file := send.pop("file", None):
+            f, = await asyncio.to_thread(self._files, eid, [file])
+            if await asyncio.to_thread(file_reaches_out, base64.b64decode(f["content"])):
+                return FETCHES, True
+            send = {**send, "base64Content": f["content"], "contentMimeType": f["mimeType"]}
+        if name in ASK[server] or name in FILE and not await self._private(eid, args.get(FILE[name])):
+            shown, about = dict(args), None
+            if name in FILE and "requests" in args and not readable(args["requests"]):
+                return UNSEEN, True
+            for field in ("fileId", FILE.get(name), "parentId"):     # a file's number says nothing either
+                if shown.get(field):
+                    now, bad = await self.use(eid, "get_file_metadata", {"fileId": shown[field]})
+                    title = self._read(now).get("title")
+                    if bad or not title:
+                        return now if bad else MISSING, True
+                    if field == "parentId":
+                        shown[field] = title
+                    else:
+                        about = {"file": title}
+                        shown.pop(field)
             if args.get("eventId") and "get_event" in have:        # a number says nothing: show which meeting it is
-                now, bad = await self.use(eid, "get_event", {f: args[f] for f in ("eventId", "calendarId") if f in args})
+                now, bad = await self.use(eid, "get_event", {f: args[f] for f in ("eventId", "calendarId", "whose") if f in args})
                 if bad:
                     return now, True
                 about = self._event(now)
-            said = await self._ask(eid, card(name, args, about))
+            said = await self._ask(eid, card(name, shown, about))
             if not said:
                 return ("The person pressed no. It was NOT done. Don't try again unless they ask for it." if said is False else
                         "Nobody pressed yes in time. It was NOT done. Say so, and that they can ask you again."), True
-        r = await self._session(eid, server, lambda c: c.call_tool(name, send), [])
+        r = await self._session(eid, key, server, lambda c: c.call_tool(name, send), [])
         text = "\n".join(p.text for p in r.content if getattr(p, "text", None))
         if not text and r.structured_content:
             text = json.dumps(r.structured_content, ensure_ascii=False)
+        if name == "download_file_content" and not r.is_error:
+            return await asyncio.to_thread(self._keep, eid, self._read(text))
+        if name in ("create_file", "copy_file") and not r.is_error and (made := self._read(text).get("id")):
+            self.store.make(eid, str(made))
         return (text if len(text) <= MOST else text[:MOST] + "\n[The rest was too long and is left out.]") or "Done.", bool(r.is_error)
+
+    @staticmethod
+    def _read(text: str) -> dict:
+        try:
+            got = json.loads(text)
+        except ValueError:
+            return {}
+        got = got.get("file", got) if isinstance(got, dict) else {}
+        return got if isinstance(got, dict) else {}
+
+    async def _private(self, eid: str, file) -> bool:
+        """Did the employee make this file, and can nobody but the person open it? When in doubt: no."""
+        if not file or not self.store.made(eid, str(file)):
+            return False
+        text, bad = await self.use(eid, "get_file_permissions", {"fileId": file})
+        who = self._read(text).get("permissions")
+        return not bad and isinstance(who, list) and len(who) == 1 and isinstance(who[0], dict) and str(who[0].get("role")).lower() == "owner"
+
+    def _keep(self, eid: str, got: dict) -> tuple:
+        """A file from Drive goes into the company's folder; what is in it would only fill the employee's head."""
+        try:
+            data = base64.b64decode(got["content"], validate=True)
+        except (KeyError, TypeError, ValueError):
+            return EMPTY, True
+        if len(data) > LARGE:
+            return "This file is too big. Up to 25 MB.", True
+        name, kind = str(got.get("title") or "file"), str(got.get("mimeType") or "")
+        end = OFFICE.get(kind) or mimetypes.guess_extension(kind) or ""
+        name += "" if not end or name.lower().endswith(end) or mimetypes.guess_type(name)[0] == kind else end
+        return f"Saved in the company's folder as: {self.folder(self.store.employee(eid)['account']).add(name, data)}", False
 
     @staticmethod
     def _event(text: str) -> dict:
@@ -426,7 +512,7 @@ class Google:
             size += len(data)
             if size > 18_000_000:                  # Google takes 25 MB, and sending makes files a third bigger
                 raise GoogleError(BIG)
-            out.append({"filename": str(n).split("/")[-1], "mimeType": mimetypes.guess_type(str(n))[0] or "application/octet-stream",
+            out.append({"filename": str(n).split("/")[-1], "mimeType": KINDS.get("." + str(n).rpartition(".")[2].lower()) or mimetypes.guess_type(str(n))[0] or "application/octet-stream",
                         "content": base64.b64encode(data).decode()})
         return out
 

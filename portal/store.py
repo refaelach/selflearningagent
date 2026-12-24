@@ -31,6 +31,7 @@ create table if not exists usage(
 create table if not exists connections(
   employee text primary key references employees(id), email text not null, can text not null, secret text not null,
   status text not null default 'on', created real);
+create table if not exists made(employee text not null, file text not null, primary key(employee, file));
 create table if not exists asks(
   id integer primary key autoincrement, employee text not null, message integer not null, what text not null,
   status text not null default 'open', created real, answered real);
@@ -146,8 +147,10 @@ class Store:
         return eid
 
     # An employee always comes with what its whole company knows.
-    WHO = ("select e.*, a.shared, a.company, c.email as google_email, c.can, c.status as google "
-           "from employees e join accounts a on a.id=e.account left join connections c on c.employee=e.id ")
+    WHO = ("select e.*, a.shared, a.company, a.email as company_email, c.email as google_email, c.can, c.status as google, "
+           "t.email as their_email, t.status as their_calendar "
+           "from employees e join accounts a on a.id=e.account left join connections c on c.employee=e.id "
+           "left join connections t on t.employee=e.id||'+person' ")
 
     def employees(self, account: str = None) -> list:
         if account is None:
@@ -169,8 +172,9 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
+            self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from employees where id=?", (eid,))
 
     # ---- Google ----
@@ -196,6 +200,13 @@ class Store:
 
     def disconnect(self, eid: str) -> None:
         self._do("delete from connections where employee=?", eid)
+
+    def make(self, eid: str, file: str) -> None:
+        """A file in Google Drive that this employee made."""
+        self._do("insert or ignore into made values(?,?)", eid, file)
+
+    def made(self, eid: str, file: str) -> bool:
+        return bool(self._one("select 1 as x from made where employee=? and file=?", eid, file))
 
     # What an employee wanted to do outside, and what the person answered. Kept: it is the record of who said yes.
     ASKED = "select id, message, what, status, answered from asks where employee=? "

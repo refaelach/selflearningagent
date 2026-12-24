@@ -87,15 +87,20 @@ A web page where a company tells about itself once (three questions), then hires
 9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
    and forth: 20 of 20). Texts: `portal/static/he.js` (a test finds a missing one).
 
-**Google** (`portal/google.py`): email and calendar, through Google's own MCP servers for Workspace. Each employee is
-connected by a person on the Tools page, who only signs in at Google. There is one Google app for the whole product: we enter
-it once, on a page with a one-time link (`PORTAL_GOOGLE_SETUP`). Until then customers see email and calendar as coming soon. Hermes never gets the Google keys: it talks to
-a gate in the portal, on this machine only. Reading and drafts go through. Sending an email, and adding, changing or
-cancelling a meeting, wait until someone presses yes in the chat on exactly what will go out; the gate holds the call, so
-it does not depend on what the employee was told or read in an email. Tools that are not on our list do not exist for the
-employee (no delete, no filters, no `reply` or `forward`, which name a message only by its number). The keys are locked
-with `PORTAL_KEY`. Tested against a stand-in (`tests/fake_google.py`), also with the real Hermes. **Not yet tried with
-real Google.**
+**Google** (`portal/google.py`, `portal/google_apps.py`): email, calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts, through
+Google's own MCP servers for Workspace. An employee has a Google account of its own (a normal user that the company adds in
+Google Admin), connected right after hiring or on the Tools page. Besides that the person it works for can connect their
+calendar, and only that. They only sign in at Google. There is one Google app for the whole product: we enter
+it once, on a page with a one-time link (`PORTAL_GOOGLE_SETUP`). Until then customers see email and calendar as coming soon.
+Hermes never gets the Google keys: it talks to a gate in the portal, on this machine only. Reading, drafts, tasks and new files
+(private until shared) go through, and so do changes in a file that the employee made and nobody else can open. Sending an email,
+adding, changing or cancelling a meeting, sharing, moving or renaming a file, and changing any other file wait until someone
+presses yes in the chat on exactly what will go out; the gate holds the call, so it does not depend on what the employee was told
+or read in an email. Nothing that makes Google open a web address by itself gets into a file. Tools that are not on our list do
+not exist for the employee (no delete, no filters, no `reply` or `forward`, which name a message only by its number). The keys are
+locked with `PORTAL_KEY`. Tested against a stand-in (`tests/fake_google.py`), also with the real Hermes. With real Google: email
+and calendar were connected and used on 24 December 2026; **the other apps, and an employee's own account, not yet.** Not there
+yet: Google Chat, and new email waking the employee up by itself.
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
 `HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open

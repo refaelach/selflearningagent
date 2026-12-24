@@ -159,12 +159,12 @@ def files(e: dict, settings, work: str) -> dict:
     """Every file Hermes needs for this employee: {path in its home: text}."""
     p = e["profile"]
     return {
-        "SOUL.md": k.soul(p, bool(settings.computer), works_with_google(e)),
+        "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e))),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", []), bool(settings.computer),
-                                    works_with_google(e), e.get("google_email") or ""),
+                                    works_with_google(e), e.get("google_email") or "", looks_after(e)),
         **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
-        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e))),
+        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e))),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
     }
 
@@ -193,6 +193,22 @@ def computer(settings, eid: str, account: str) -> dict:
 def works_with_google(e: dict) -> list:
     """["mail", "calendar"], or less; [] when Google is not connected (any more)."""
     return e.get("can") or [] if e.get("google") == "on" else []
+
+
+def looks_after(e: dict) -> str:
+    """Whose calendar this employee looks after, besides its own; "" when nobody's."""
+    return (e.get("their_email") or "the person you work for") if e.get("their_calendar") == "on" else ""
+
+
+# Where anyone can have an address: a company can't give out new ones there.
+ANYONES = re.compile(r"@((gmail|googlemail|outlook|hotmail|live|msn|yahoo|icloud|me|aol|proton|protonmail|gmx|walla)\.[a-z.]+|bezeqint\.net|"
+                     r"012\.net\.il|netvision\.net\.il)$", re.I)
+
+
+def address(name: str, email: str) -> str:
+    """noa@company.com, for someone new at the company of this email; "" when we can't tell."""
+    latin = next((p.split()[0] for some in PEOPLE.values() for p in some if name in p.split()), name).lower()
+    return f"{latin}@{email.split('@')[-1]}" if re.fullmatch("[a-z]+", latin) and not ANYONES.search(email) else ""
 
 
 def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", google: bool = False) -> str:
