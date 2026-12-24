@@ -450,6 +450,8 @@ class Office:
     def connected(self, begun: tuple, code: str) -> None:
         self.google.finish(begun, code)
         self.google.check(begun[0])
+        if "+" not in begun[0]:
+            self.google.name_files(begun[0])
         self.new_tools(begun[0])
 
     def disconnected(self, eid: str, person: bool = False) -> None:
