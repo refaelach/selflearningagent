@@ -30,8 +30,8 @@ FREE = {"mail": {"search_threads", "get_thread", "get_message", "list_labels", "
 # Waits for a person. Google's `reply` and `forward` are left out: they name a message by its number, so nobody
 # could see on the page what would go out. send_message says it all, and can answer in the same thread.
 ASK = {"mail": {"send_message"}, "calendar": {"create_event", "update_event", "delete_event", "respond_to_event"},
-       "drive": {"share_file", "copy_file", "update_file"}, "docs": set(), "sheets": set(), "slides": set(), "tasks": set(), "contacts": set()}
-# Changes inside a file. At once in a file the employee made and nobody else can open; otherwise a person sees it first.
+       "drive": {"share_file", "stop_sharing", "copy_file", "update_file"}, "docs": set(), "sheets": set(), "slides": set(), "tasks": set(), "contacts": set()}
+# Changes inside a file. At once in a file the employee made and only the person here can open too; otherwise a person sees it first.
 EDITS = {"docs": {"update_doc": "documentId"}, "slides": {"update_presentation": "presentationId"},
          "sheets": {"update_values": "spreadsheetId", "append_values": "spreadsheetId", "update_formulas": "spreadsheetId",
                     "update_spreadsheet": "spreadsheetId"}}
@@ -50,7 +50,7 @@ FIELDS = {"send_message": ("to", "cc", "bcc", "subject", "body", "replyThreadId"
           "search_files": ("query", "orderBy", "pageSize", "pageToken", "includeRichMetadata"),
           "list_recent_files": ("orderBy", "pageSize", "pageToken"), "get_file_metadata": ("fileId", "includeRichMetadata"),
           "create_file": ("title", "textContent", "contentMimeType", "disableConversionToGoogleType"),   # no folder: a new file is private
-          "share_file": ("fileId", "emailAddress", "permissionId", "role"), "copy_file": ("fileId", "title"),
+          "share_file": ("fileId", "emailAddress", "role"), "copy_file": ("fileId", "title"),
           "update_file": ("fileId", "title", "parentId"), "download_file_content": ("fileId", "exportMimeType"),
           "update_doc": ("documentId", "requests"), "update_presentation": ("presentationId", "requests"),
           "update_spreadsheet": ("spreadsheetId", "requests"), "get_spreadsheet": ("spreadsheetId", "ranges", "includeGridData"),
@@ -64,7 +64,7 @@ ABOUT = {
                   "insert text, replace text and format it. For a new document use create_file, it is much easier.",
     "update_presentation": "Changes a Google Slides presentation. `requests` is a list " + BATCH.format("Slides") + "In a file "
                            "that others made or can open you can only insert text, replace text and format it.",
-    "update_spreadsheet": "Changes the build of a Google Sheet that you made and nobody else can open: tabs, columns, formats, charts. `requests` is a list "
+    "update_spreadsheet": "Changes the build of a Google Sheet that you made and only the person here can open too: tabs, columns, formats, charts. `requests` is a list "
                           + BATCH.format("Sheets") + "To write into cells use update_values, append_values or update_formulas.",
     "create_file": "Makes a new file in Google Drive. It is private until it is shared. For a Google Doc send textContent with "
                    "contentMimeType text/markdown (or text/html); for a Google Sheet send text/csv. An empty Doc, Sheet, presentation or "
@@ -74,10 +74,16 @@ ABOUT = {
                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet. Everyone in the company sees that folder.",
     "search_contacts": "Looks for a person in the contacts: name, email, phone. More than one that fits: ask which.",
     "search_directory_people": "Looks for a colleague in the company's Google directory. More than one that fits: ask which.",
-    "share_file": "Gives someone access to a file in Google Drive. Either emailAddress, or permissionId \"anyoneWithLink\" for everyone "
-                  "who has the link. role: reader, commenter or writer."}
+    "share_file": "Gives one person access to a file in Google Drive, by their email address. After that the file's link works for them. "
+                  "role: reader, commenter or writer. A file can't be opened to everyone who has the link: that is never the way to make a "
+                  "link work for someone.",
+    "stop_sharing": "Takes away access to a file in Google Drive. who: the email address of the person, or anyoneWithLink when the file is "
+                    "open to everyone who has the link."}
+OPEN = "anyoneWithLink"
+# Google's server has no tool for this one, so it is ours.
+STOP = {"type": "object", "properties": {"fileId": {"type": "string"}, "who": {"type": "string"}}, "required": ["fileId", "who"]}
 SEEN = " The person here is shown this and has to press yes first; you don't ask for it yourself."
-MAYBE = (" In a file that you made and nobody else can open it is done at once. In any other file the person here is shown it and has "
+MAYBE = (" In a file that you made and that at most the person here can open too it is done at once. In any other file the person here is shown it and has "
          "to press yes first; you don't ask for it yourself.")
 
 READABLE = {"insertText", "replaceAllText", "createParagraphBullets", "deleteParagraphBullets", "updateParagraphStyle", "updateTextStyle",
@@ -89,7 +95,13 @@ FORMULA = re.compile(r"\bIMPORT(XML|HTML|DATA|FEED|RANGE)\b|\b(IMAGE|WEBSERVICE)
 ELSEWHERE = re.compile(r"<Relationship\b(?=[^>]*External)(?=[^>]*/(image|video|audio|media|oleObject|externalLink\w*|attachedTemplate|frame)\b)[^>]*>", re.I)
 
 
+HERS = {"share_file": " With the person here, for a file that you made, it is done at once. For anyone else",
+        "stop_sharing": " For a file that you made it is done at once. For any other file"}
+
+
 def note(tool: str) -> str:
+    if tool in HERS:
+        return HERS[tool] + " the person here is shown it and has to press yes first; you don't ask for it yourself."
     return SEEN if any(tool in some for some in ASK.values()) else MAYBE if tool in FILE else ""
 
 

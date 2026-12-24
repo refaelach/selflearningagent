@@ -20,7 +20,7 @@ FILE, ROWS = {"fileId": TEXT}, {"type": "array", "items": {"type": "array", "ite
 DRIVE = {"search_files": {"query": TEXT}, "get_file_metadata": FILE, "get_file_permissions": FILE, "read_file_content": FILE,
          "download_file_content": {**FILE, "exportMimeType": TEXT},
          "create_file": {"title": TEXT, "textContent": TEXT, "base64Content": TEXT, "contentMimeType": TEXT, "parentId": TEXT},
-         "share_file": {**FILE, "emailAddress": TEXT, "role": TEXT, "chatSpaceId": TEXT}, "update_file": {**FILE, "title": TEXT, "parentId": TEXT},
+         "share_file": {**FILE, "emailAddress": TEXT, "permissionId": TEXT, "role": TEXT, "chatSpaceId": TEXT}, "update_file": {**FILE, "title": TEXT, "parentId": TEXT},
          "trash_file": FILE}
 DOCS = {"update_doc": {"documentId": TEXT, "requests": {"type": "array", "items": {"$ref": "#/$defs/Request"}}, "writeControl": TEXT}}
 SHEETS = {"get_values": {"spreadsheetId": TEXT, "range": TEXT}, "update_values": {"spreadsheetId": TEXT, "range": TEXT, "values": ROWS},
@@ -60,6 +60,7 @@ class FakeGoogle:
         monkeypatch.setattr(google, "AUTH", self.url + "/auth")
         monkeypatch.setattr(google, "TOKEN", self.url + "/token")
         monkeypatch.setattr(google, "REVOKE", self.url + "/revoke")
+        monkeypatch.setattr(google, "DRIVE", self.url + "/drive/files")
         monkeypatch.setattr(google, "SERVERS", {n: f"{self.url}/{n}" for n in APPS})
         return self
 
@@ -68,7 +69,7 @@ class FakeGoogle:
 
     def app(self):
         from starlette.applications import Starlette
-        from starlette.responses import JSONResponse, RedirectResponse
+        from starlette.responses import JSONResponse, RedirectResponse, Response
         from starlette.routing import Mount, Route
 
         async def token(request):
@@ -92,6 +93,20 @@ class FakeGoogle:
         async def revoke(request):
             self.forms.append({"revoke": (await request.form())["token"]})
             return JSONResponse({})
+
+        def rights(request):
+            return self.files.get(request.path_params["file"], {}).get("who")
+
+        async def who(request):
+            have = rights(request)
+            if have is None:
+                return JSONResponse({"error": {"message": "File not found: x."}}, 404)
+            return JSONResponse({"permissions": [{"id": f"p{n}", "type": "user", **p} for n, p in enumerate(have)]})
+
+        async def close(request):
+            have, gone = rights(request), request.path_params["one"]
+            have[:] = [p for n, p in enumerate(have) if p.get("id", f"p{n}") != gone]
+            return Response(status_code=204)
         self.parts = {n: self.mcp(n, tools) for n, tools in APPS.items()}
 
         import contextlib
@@ -103,6 +118,7 @@ class FakeGoogle:
                     await all_of_them.enter_async_context(part.router.lifespan_context(app))
                 yield
         return Starlette(lifespan=life, routes=[Route("/auth", auth), Route("/token", token, methods=["POST"]), Route("/revoke", revoke, methods=["POST"]),
+                                                Route("/drive/files/{file}/permissions", who), Route("/drive/files/{file}/permissions/{one}", close, methods=["DELETE"]),
                                                 *(Mount("/" + n, self.door(n, a)) for n, a in self.parts.items())])
 
     def door(self, name, app):
@@ -127,7 +143,7 @@ class FakeGoogle:
 
         async def called(ctx, params):
             a = params.arguments or {}
-            if self.asks and params.name == "send_message":
+            if self.asks and params.name in ("send_message", "share_file"):
                 got = (params.input_responses or {}).get("ok")
                 if not got:
                     return InputRequiredResult(request_state="state-1", input_requests={"ok": ElicitRequest(params=ElicitRequestFormParams(

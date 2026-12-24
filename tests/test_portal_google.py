@@ -163,7 +163,7 @@ def test_the_tools_are_ours_to_choose(o, eid):
     have = asyncio.run(o.google.tools(eid))
     assert set(have) == {"search_threads", "get_thread", "create_draft", "send_message", "list_events", "get_event",
                          "create_event", "delete_event", "search_files", "get_file_metadata", "get_file_permissions",
-                         "read_file_content", "download_file_content", "create_file", "share_file", "update_file", "update_doc",
+                         "read_file_content", "download_file_content", "create_file", "share_file", "stop_sharing", "update_file", "update_doc",
                          "get_values", "update_values", "read_presentation", "list_tasks", "create_task", "search_contacts"}
     assert set(have["update_doc"][1].input_schema["$defs"]) == {"Request", "Insert"}       # also what is only named inside another one
     assert set(have["share_file"][1].input_schema["properties"]) == {"fileId", "emailAddress", "role"}
@@ -241,12 +241,11 @@ def test_a_meeting_is_shown_by_name(o, eid, fake):
 
 def test_googles_own_question_reaches_the_person(o, eid, fake):
     fake.asks = True
-    p = Person(o, eid, True, True)
-    assert not use(o, eid, "send_message", **LETTER)[1]
-    assert p.seen[1]["what"]["text"] == "Allow sending to someone outside your organization?"
+    p = Person(o, eid, True)
+    assert not use(o, eid, "send_message", **LETTER)[1] and len(p.seen) == 1        # one yes on our card is enough
     assert fake.did("said") == [{"state": "state-1", "action": "accept", "content": {"approval_choice": "ALLOW_ONCE"}}]
-    Person(o, eid, True, False)
-    assert use(o, eid, "send_message", **LETTER)[1] and len(fake.did("send_message")) == 1
+    Person(o, eid, False)
+    assert use(o, eid, "send_message", **LETTER)[1] and len(fake.did("send_message")) == 1 and len(fake.did("said")) == 1
 
 
 # ---- her own account, and the calendar she looks after ----
@@ -308,9 +307,37 @@ def test_a_file_of_her_own(o, eid, fake):
     p = Person(o, eid, True, False)
     assert not use(o, eid, "share_file", fileId="f2", emailAddress="dana@medline.example", role="reader")[1]
     assert p.seen[0]["what"] == {"tool": "share_file", "about": {"file": "Orders"}, "text": "", "lines": [
-        ["emailAddress", "dana@medline.example"], ["role", "reader"]]}
+        ["emailAddress", "dana@medline.example"], ["role", "reader"], ["outside", "yes"]]}
     text, bad = use(o, eid, "update_values", spreadsheetId="f2", range="A1", values=[["y"]])        # now others see it: she asks
     assert bad and "NOT done" in text and len(fake.did("update_values")) == 1
+
+
+def test_a_file_for_the_person_she_works_for(o, eid, fake):
+    """Shared with them at once, and only with them: never with everyone who has the link."""
+    connect(o, eid, person=True)
+    fake.asks = True
+    use(o, eid, "create_file", title="Petty cash", textContent=CSV, contentMimeType="text/csv")
+    assert not use(o, eid, "share_file", fileId="f2", emailAddress=THEIRS.title(), role="writer")[1]
+    assert not use(o, eid, "update_values", spreadsheetId="f2", range="A1", values=[["x"]])[1] and o.store.asks(eid) == []
+    assert use(o, eid, "share_file", fileId="f2", permissionId="anyoneWithLink", role="writer") == ("Unknown: permissionId.", True)
+    p = Person(o, eid, False, False)
+    assert use(o, eid, "share_file", fileId="f2", emailAddress="lee@carmel.example", role="writer")[1]             # a colleague: a yes first
+    assert ["outside", "yes"] not in p.seen[0]["what"]["lines"]
+    assert use(o, eid, "share_file", fileId="f1", emailAddress=THEIRS, role="reader")[1] and len(p.seen) == 2      # not her file
+    assert len(fake.did("share_file")) == 1 and len(fake.files["f2"]["who"]) == 2
+
+
+def test_she_can_close_a_file(o, eid, fake):
+    use(o, eid, "create_file", title="Petty cash", textContent=CSV, contentMimeType="text/csv")
+    fake.files["f2"]["who"] += [{"id": "anyoneWithLink", "type": "anyone", "role": "writer"}, {"role": "reader", "emailAddress": THEIRS}]
+    assert not use(o, eid, "stop_sharing", fileId="f2", who="anyoneWithLink")[1]
+    assert [p.get("emailAddress") for p in fake.files["f2"]["who"]] == [HERS, THEIRS] and o.store.asks(eid) == []
+    assert use(o, eid, "stop_sharing", fileId="f2", who="anyoneWithLink")[1]                                       # it says so when there is nothing to close
+    assert not use(o, eid, "stop_sharing", fileId="f2", who=THEIRS)[1] and fake.files["f2"]["who"] == [fake.me]
+    assert use(o, eid, "stop_sharing", fileId="f2", who=HERS)[1] and fake.files["f2"]["who"] == [fake.me]
+    p = Person(o, eid, False)                                                                                      # a file of someone else: a yes first
+    assert "NOT done" in use(o, eid, "stop_sharing", fileId="f1", who=THEIRS)[0]
+    assert p.seen[0]["what"] == {"tool": "stop_sharing", "about": {"file": "Price list"}, "text": "", "lines": [["who", THEIRS]]}
 
 
 def test_a_file_of_someone_else(o, eid, fake):

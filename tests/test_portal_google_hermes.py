@@ -61,7 +61,7 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
             *(f"mcp__google__{n}" for n in asyncio.run(o.google.tools(eid)))}
         system = "\n".join(b["text"] for b in chat["system"])
         assert "# Google" in system and "own Google account, noa@carmel.example: email, the calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts." in system
-        assert len(asyncio.run(o.google.tools(eid))) == 22
+        assert len(asyncio.run(o.google.tools(eid))) == 23
         press(False)
         assert "NOT done" in call("send_message", **LETTER)["text"] and theirs.did("send_message") == []
         press(True)

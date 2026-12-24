@@ -406,18 +406,32 @@ const channels = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Chann
 
 // ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
 const side = x => (x.match(/[A-Za-zא-ת]/) || [''])[0] >= 'א' ? 'rtl' : 'ltr';
-const inline = x => x.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map(p => /^\*\*.+\*\*$/.test(p) ? h('b', {}, p.slice(2, -2)) : /^`.+`$/.test(p) ? p.slice(1, -1) : p);
+// A link says where it goes: a file at Google by what it is, everything else by its whole address.
+const FILES = { spreadsheets: 'Open in Google Sheets', document: 'Open in Google Docs', presentation: 'Open in Google Slides' };
+const web = (url, name) => {
+  let u; try { u = new URL(url); } catch { return name ? `${name} (${url})` : url; }
+  const google = /^(docs|drive)\.google\.com$/.test(u.hostname) && u.protocol === 'https:';
+  return h('a', { href: u.href, target: '_blank', rel: 'noopener noreferrer', title: u.href }, google ? h('bdi', {}, name || t(FILES[u.pathname.split('/')[1]] || 'Open in Google Drive')) : [name && name !== url && h('bdi', {}, name + ' '), h('bdi', { dir: 'ltr' }, url)]);
+};
+const inline = (x, whole) => x.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"'*`]*[^\s<>"'*`.,;:!?)\]])/).map(p => {
+  if (/^\*\*.+\*\*$/.test(p)) return h('b', {}, inline(p.slice(2, -2), whole));
+  if (/^`.+`$/.test(p)) return p.slice(1, -1);
+  const m = !whole && (/^\[(.+)\]\((https?:.+)\)$/.exec(p) || /^https?:\/\//.test(p) && [0, '', p]);
+  return m ? web(m[2], m[1]) : p;
+});
 const copy = from => h('button.copy', { type: 'button', onclick: async ev => {
   const b = ev.currentTarget;
   try { await navigator.clipboard.writeText(from()); b.textContent = t('Copied'); setTimeout(() => { b.textContent = t('Copy'); }, 1500); } catch { toast(t('The browser didn’t allow copying.')); }
 } }, t('Copy'));
-function rich(text) {
+// What gets copied: a link that shows as a name is of no use on paper.
+const words = y => [...y.querySelectorAll('a')].filter(a => !a.innerText.includes('://')).reduce((s, a) => s.replace(a.innerText, () => a.href), y.innerText);
+function rich(text, whole) {              // whole: text to copy and send keeps every address as it is
   const L = text.split('\n'), out = [], cells = x => x.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
-  const table = (top, rows) => h('.wide', {}, h('table', { dir: side(text) }, h('thead', {}, h('tr', {}, cells(top).map(c => h('th', {}, inline(c))))),
-    h('tbody', {}, rows.filter(r => !/^[\s:|+-]+$/.test(r)).map(r => h('tr', {}, cells(r).map(c => h('td', {}, inline(c))))))));
+  const table = (top, rows) => h('.wide', {}, h('table', { dir: side(text) }, h('thead', {}, h('tr', {}, cells(top).map(c => h('th', {}, inline(c, whole))))),
+    h('tbody', {}, rows.filter(r => !/^[\s:|+-]+$/.test(r)).map(r => h('tr', {}, cells(r).map(c => h('td', {}, inline(c, whole))))))));
   const bars = x => /^\s*[-*•>]|^\s*$/.test(x) && !/^\s*:?-+:?\s*\|[\s:|-]*$/.test(x) ? 0 : (x.match(/\|/g) || []).length;
   const run = (re, i) => { let j = i; while (j < L.length && re.test(L[j])) j++; return j; };
-  const draft = body => { const d = h('.draft', {}, rich(body)); d.append(copy(() => [...d.children].slice(0, -1).map(x => x.innerText).join('\n\n'))); return d; };
+  const draft = body => { const d = h('.draft', {}, rich(body, true)); d.append(copy(() => [...d.children].slice(0, -1).map(x => x.innerText).join('\n\n'))); return d; };
   const rule = /^\s*([-*_])\1{2,}\s*$/, two = L.filter(x => rule.test(x)).length >= 2;
   for (let i = 0, j; i < L.length; i = j) {
     const x = L[i]; j = i + 1;
@@ -438,10 +452,10 @@ function rich(text) {
     }
     else if (/^\s*([-*•]|\d+[.)])\s/.test(x)) {
       const n = x.match(/^\s*(\d+)[.)]\s/); j = run(/^\s*([-*•]|\d+[.)])\s/, i);
-      out.push(h(n ? 'ol' : 'ul', { dir: side(x), ...(n && { start: +n[1] }) }, L.slice(i, j).map(y => h('li', {}, inline(y.replace(/^\s*([-*•]|\d+[.)])\s+/, ''))))));
+      out.push(h(n ? 'ol' : 'ul', { dir: side(x), ...(n && { start: +n[1] }) }, L.slice(i, j).map(y => h('li', {}, inline(y.replace(/^\s*([-*•]|\d+[.)])\s+/, ''), whole)))));
     }
     else if (/^#+ /.test(x)) out.push(h('p', { dir: 'auto' }, h('b', {}, x.replace(/^#+ /, '').replace(/\*\*/g, ''))));
-    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !(bars(L[j]) && bars(L[j]) === bars(L[j + 1] || '')) && !rule.test(L[j])) j++; out.push(h('p', { dir: 'auto' }, inline(L.slice(i, j).join('\n')))); }
+    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !(bars(L[j]) && bars(L[j]) === bars(L[j + 1] || '')) && !rule.test(L[j])) j++; out.push(h('p', { dir: 'auto' }, inline(L.slice(i, j).join('\n'), whole))); }
   }
   return out;
 }
@@ -451,14 +465,14 @@ const STARTS = ['What can you take off my plate this week?', 'Write a message to
 // What {name} wants to do outside. Everything that will go out is on the card; nothing happens before a yes.
 const ASKS = { send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
   delete_event: ['Cancel this meeting?', 'Cancel the meeting'], respond_to_event: ['Send this answer to the invitation?', 'Send'], google: ['Google asks', 'Yes'],
-  share_file: ['Share this file?', 'Share'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
+  share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
   update_spreadsheet: ['Change this sheet?', 'Change'] };
 const WHAT = { to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
   attendees: 'Invited', addedAttendees: 'Also invited', removedAttendeeEmails: 'No longer invited', location: 'Where', timeZone: 'Time zone', allDay: 'All day',
-  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', permissionId: 'With', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also' };
+  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also' };
 const VALUES = { yes: 'Yes', no: 'No', accepted: 'Coming', declined: 'Not coming', tentative: 'Maybe', reader: 'Read', commenter: 'Read and comment', writer: 'Read and change', anyoneWithLink: 'Everyone who has the link' };
-const NUMBERS = { eventId: 1, replyThreadId: 'Answers an email in the same conversation' };   // of no use to a person
+const NUMBERS = { eventId: 1, outside: 'Outside the company', replyThreadId: 'Answers an email in the same conversation' };   // of no use to a person
 const when = x => {                              // as it was written, with a time zone only when it is not the one here
   const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d:\d\d)(?::[\d.]+)?(Z|[+-]\d\d:\d\d)?)?( .+)?$/.exec(x);
   if (!m) return x;
@@ -491,7 +505,7 @@ async function chat(e, paper) {
     if (m.status === 'typing') b.replaceChildren(dots());
     else if (m.status === 'failed' || !m.text) b.replaceChildren(t(m.text) || t('This answer was lost. Please ask again.'));
     else if (m.who === 'person') b.textContent = m.text;
-    else { const x = rich(m.text); b.replaceChildren(...x, ...(m.files || []).map(f => h('p.file', {}, link(f))), ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(y => y.innerText).join('\n\n'))])); }
+    else { const x = rich(m.text); b.replaceChildren(...x, ...(m.files || []).map(f => h('p.file', {}, link(f))), ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(words).join('\n\n'))])); }
     return b;
   };
   const bubble = m => {

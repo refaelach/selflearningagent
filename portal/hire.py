@@ -169,8 +169,8 @@ def files(e: dict, settings, work: str) -> dict:
     }
 
 
-CHAT = ("You are writing in the chat on the company's own page. It shows paragraphs, short lists, tables and bold, and "
-        "nothing else. Text that is meant to be copied and sent, such as an email, goes in lines that start with "
+CHAT = ("You are writing in the chat on the company's own page. It shows paragraphs, short lists, tables, bold and "
+        "links that can be pressed, and nothing else. Text that is meant to be copied and sent, such as an email, goes in lines that start with "
         "\"> \": the page puts a copy button on it. Most answers need no formatting at all.")
 
 
