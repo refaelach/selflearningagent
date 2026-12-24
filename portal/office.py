@@ -11,6 +11,7 @@ from portal.brain import Brain, BrainError
 from portal.runtime import Building, DeskError
 from portal.settings import Settings
 from portal.store import Store
+from sleepcycle.config import EMPLOYEE_TEST_MODELS
 
 CARRY = 6                          # messages of the last conversation that the next day starts with
 
@@ -20,9 +21,22 @@ class Office:
         self.settings = settings
         self.store = Store(settings.data / "portal.db")
         self.store.after_restart()
-        self.brain = brain or Brain(settings, self.store.used)
-        self.building = building or Building(settings)
+        self.brain = brain or Brain(settings, self.store.used, self.settings_of)
+        self.building = building or Building(settings, self.settings_of)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
+
+    def settings_of(self, eid: str) -> Settings:
+        return self.settings.on(self.store.model_of(eid))
+
+    def put_on(self, email: str, model: str) -> None:
+        """One company on another model, for a test; "" puts it back on the usual one."""
+        if model and model not in EMPLOYEE_TEST_MODELS:
+            raise ValueError("This model has not been approved.")
+        for e in self.store.employees(self.store.put_on(email, model)):
+            with self.lock(e["id"]):
+                desk = self.building.new_model(e["id"])
+                if e["status"] == "working":
+                    desk.write(self.store.employee(e["id"]))
 
     def lock(self, eid: str) -> threading.Lock:
         """Held while an employee answers, and for the moment a night puts its result in place."""

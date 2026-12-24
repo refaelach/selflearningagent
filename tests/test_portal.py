@@ -563,3 +563,55 @@ def test_everything_shown_has_a_hebrew_text():
     assert len(shown) > 120 and sorted(shown - set(he) - ours) == []
     for en, text in he.items():
         assert set(re.findall(r"\{\w+\}", en)) == set(re.findall(r"\{\w+\}", text)), en
+
+
+# ---- a test company on another model ----
+
+def test_one_company_on_another_model(tmp_path):
+    from sleepcycle.config import EMPLOYEE_TEST_MODELS
+    o = office(tmp_path)
+    usual, other = hired(o), hired(o)
+    email = o.store._one("select a.email from accounts a join employees e on e.account=a.id where e.id=?", other)["email"]
+    openai = next(m for m in EMPLOYEE_TEST_MODELS if m.startswith("openai."))
+    o.put_on(email, openai)
+    assert o.settings_of(usual).model == MODEL and o.settings_of(other).model_id == openai
+    c = json.loads(hire.config(o.settings_of(other), "/w"))["model"]
+    assert c["default"] == openai and c["context_length"] == 128_000
+    with pytest.raises(ValueError):
+        o.put_on(email, "some-other-model")
+    with pytest.raises(ValueError):
+        o.put_on("nobody@example.com", openai)
+    o.put_on(email, "")
+    assert o.settings_of(other).model == MODEL
+    assert not any(b in m for m in EMPLOYEE_TEST_MODELS for b in ("deepseek", "qwen", "kimi", "moonshot", "glm", "minimax"))
+
+
+def test_another_model_gets_the_schema_in_words_and_one_second_try(tmp_path, monkeypatch):
+    boto3 = pytest.importorskip("boto3")
+    from portal.brain import Brain
+    asked, answers = [], ["no json here", 'Here: {"message": "Morning."}']
+
+    class Client:
+        def converse(self, **kw):
+            asked.append(kw)
+            return {"usage": {"inputTokens": 3, "outputTokens": 4},
+                    "output": {"message": {"content": [{"reasoningContent": {}}, {"text": answers.pop(0)}]}}}
+
+    monkeypatch.setattr(boto3, "client", lambda *a, **kw: Client())
+    used = []
+    brain = Brain(Settings(data=tmp_path, model="openai.test"), lambda *a: used.append(a))
+    assert brain.ask("e", "night", "Write.", "x", night.Morning, "low").message == "Morning."
+    assert len(asked) == len(used) == 2 and '"message"' in asked[0]["system"][0]["text"]
+    answers[:] = ["no", "no"]
+    with pytest.raises(BrainError):
+        brain.ask("e", "night", "Write.", "x", night.Morning)
+
+
+def test_the_comparison_key_is_consistent():
+    import re
+    from experiments.models.scenarios import ALL
+    for s in ALL.values():
+        assert len(s["names"]) == 2 and set(s["answers"]) | {"name"} == {q["id"] for q in hire.COMPANY + hire.QUESTIONS}
+        for kind, text, needs, never, right in s["day"] + s["exam"]:
+            assert kind in ("", "work", "rule", "memory", "honest") and bool(kind) == bool(right)
+            [re.compile(p) for p in needs + never]

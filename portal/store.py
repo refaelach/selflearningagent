@@ -11,7 +11,7 @@ from pathlib import Path
 SCHEMA = """
 create table if not exists accounts(
   id text primary key, company text not null, email text not null unique, password text not null, created real,
-  about text not null default '{}');
+  about text not null default '{}', model text not null default '');
 create table if not exists logins(token text primary key, account text not null references accounts(id), expires real);
 create table if not exists employees(
   id text primary key, account text not null references accounts(id), status text not null, answers text not null,
@@ -51,8 +51,10 @@ class Store:
         with self._lock, self._db:
             self._db.execute("pragma journal_mode=wal")
             self._db.executescript(SCHEMA)
-            if "about" not in [c["name"] for c in self._db.execute("pragma table_info(accounts)")]:
-                self._db.execute("alter table accounts add column about text not null default '{}'")
+            have = [c["name"] for c in self._db.execute("pragma table_info(accounts)")]
+            for column, empty in (("about", "{}"), ("model", "")):
+                if column not in have:
+                    self._db.execute(f"alter table accounts add column {column} text not null default '{empty}'")
         os.chmod(path, 0o600)
 
     def _all(self, sql: str, *args) -> list:
@@ -104,6 +106,18 @@ class Store:
 
     def tell(self, account: str, about: dict) -> None:
         self._do("update accounts set about=? where id=?", json.dumps(about, ensure_ascii=False), account)
+
+    def put_on(self, email: str, model: str) -> str:
+        """The model this company's employees run on; "" = the usual one. -> the company's id."""
+        a = self._one("select id from accounts where email=?", email.lower())
+        if not a:
+            raise ValueError("There is no company with this email.")
+        self._do("update accounts set model=? where id=?", model, a["id"])
+        return a["id"]
+
+    def model_of(self, eid: str) -> str:
+        r = self._one("select a.model from employees e join accounts a on a.id=e.account where e.id=?", eid)
+        return r["model"] if r else ""
 
     def log_out(self, token: str) -> None:
         self._do("delete from logins where token=?", hashlib.sha256((token or "").encode()).hexdigest())

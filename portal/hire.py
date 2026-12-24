@@ -137,23 +137,23 @@ def write(brain, employee: str, answers: dict) -> tuple:
     return profile, items
 
 
-def files(e: dict, model_id: str, region: str, work: str) -> dict:
+def files(e: dict, settings, work: str) -> dict:
     """Every file Hermes needs for this employee: {path in its home: text}."""
     p = e["profile"]
     return {
         "SOUL.md": k.soul(p),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"]),
-        "config.yaml": config(model_id, region, work, p.get("tz", "")),
+        "config.yaml": config(settings, work, p.get("tz", "")),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
     }
 
 
-def config(model_id: str, region: str, work: str, tz: str = "") -> str:
+def config(settings, work: str, tz: str = "") -> str:
     """Hermes settings, as JSON (which is also YAML). Everything not named here is Hermes's default."""
     return json.dumps({
-        "model": {"default": model_id, "provider": "bedrock", "context_length": 1000000,
-                  "base_url": f"https://bedrock-runtime.{region}.amazonaws.com"},
-        "bedrock": {"region": region},
+        "model": {"default": settings.model_id, "provider": "bedrock", "context_length": settings.window,
+                  "base_url": f"https://bedrock-runtime.{settings.region}.amazonaws.com"},
+        "bedrock": {"region": settings.region},
         "timezone": tz,
         "terminal": {"cwd": work},
         # What an employee may use: remember, look up old conversations, keep a to-do list, write down

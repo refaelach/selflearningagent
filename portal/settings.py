@@ -1,6 +1,6 @@
 """Everything the portal is told from outside, read once from the environment."""
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sleepcycle.config import EMPLOYEE_MODEL
@@ -35,10 +35,23 @@ class Settings:
         if any(b in self.model.lower() for b in BANNED):
             raise ValueError("this model is not allowed in any role")
 
+    def on(self, model: str) -> "Settings":
+        """The same settings with another model; "" = no change."""
+        return replace(self, model=model) if model else self
+
+    @property
+    def claude(self) -> bool:
+        return not self.model.startswith("openai.")
+
     @property
     def model_id(self) -> str:
-        """The id Amazon Bedrock knows it by: the worldwide endpoint, 10% cheaper than a regional one."""
-        return self.model if "anthropic." in self.model else f"global.anthropic.{self.model}"
+        """The id Amazon Bedrock knows it by. Claude: the worldwide endpoint, 10% cheaper than a regional one."""
+        return self.model if not self.claude or "anthropic." in self.model else f"global.anthropic.{self.model}"
+
+    @property
+    def window(self) -> int:
+        """How much the model can read at once, in tokens."""
+        return 1_000_000 if self.claude else 128_000
 
     def missing(self) -> str:
         """What still has to be set before an employee can work, in plain words; "" = nothing."""

@@ -40,7 +40,7 @@ class Desk:
         for d in (work, self.home / "memories"):
             d.mkdir(parents=True, exist_ok=True)
         os.chmod(self.home, 0o700)
-        for path, text in hire.files(e, self.settings.model_id, self.settings.region, str(work)).items():
+        for path, text in hire.files(e, self.settings, str(work)).items():
             tmp = self.home / (path + ".new")
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, self.home / path)
@@ -179,13 +179,14 @@ class Desk:
 class Building:
     """All the desks."""
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, settings_of=None):
         self.settings, self.desks, self.lock = settings, {}, threading.Lock()
+        self.settings_of = settings_of or (lambda eid: settings)
 
     def desk(self, eid: str) -> Desk:
         with self.lock:
             if eid not in self.desks:
-                self.desks[eid] = Desk(self.settings.data / "employees" / eid, self.settings)
+                self.desks[eid] = Desk(self.settings.data / "employees" / eid, self.settings_of(eid))
             return self.desks[eid]
 
     def close_desk(self, eid: str) -> None:
@@ -194,6 +195,13 @@ class Building:
         shutil.rmtree(d.home, ignore_errors=True)
         with self.lock:
             self.desks.pop(eid, None)
+
+    def new_model(self, eid: str) -> Desk:
+        """Off, and its next start is on the model its company has now."""
+        d = self.desk(eid)
+        d.stop()
+        d.settings = self.settings_of(eid)
+        return d
 
     def stop_idle(self, busy=lambda eid: False) -> None:
         for eid, d in list(self.desks.items()):

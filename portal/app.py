@@ -174,7 +174,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if not e["profile"]:
             return []
         home = office.building.desk(e["id"]).home
-        got = hire.files(e, settings.model_id, settings.region, str(home / "work"))
+        got = hire.files(e, settings, str(home / "work"))
         notes = office.building.desk(e["id"]).notebook()
         return [{"name": "SOUL.md", "about": "Who they are", "text": got["SOUL.md"]},
                 {"name": "AGENTS.md", "about": "Their handbook, read every morning", "text": got["work/AGENTS.md"]},
@@ -216,6 +216,10 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return [{**{f: n[f] for f in ("id", "status", "started", "ended", "report")}, "can_undo": n["id"] == last}
                 for n in got[:60]]
 
+    def model(request, body, account, e):
+        """Puts one test company on another model, to compare."""
+        office.put_on(str(body.get("email", "")), str(body.get("model", "")))
+
     def index(request):
         return FileResponse(STATIC / "index.html", headers={**HEADERS, "Cache-Control": "no-cache"})
 
@@ -238,6 +242,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
         Route(one + "/messages", api(messages)),
         Route(one + "/chat", api(chat), methods=["POST"]),
+        Route("/staff/model", api(model, staff=True), methods=["POST"]),
         Route(staff + "/nights", api(nights, staff=True)),
         Route(staff + "/nights_on", api(switch, staff=True), methods=["POST"]),
         Route(staff + "/sleep", api(lambda r, b, a, e: {"id": office.sleep(e["id"])}, staff=True), methods=["POST"]),
