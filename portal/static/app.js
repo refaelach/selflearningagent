@@ -214,17 +214,22 @@ async function employee(id, tab) {
   await (ready ? { chat, know, tools, channels }[tab] : review)(e, paper);
 }
 // Someone new gets a computer, opens the company's folder and reads about the company. A line is ticked when it has happened.
-const LAPTOP = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect x="22" y="2" width="156" height="82" rx="8" fill="#f1f1ef" stroke="#1c1c1c" stroke-width="2"/><path d="M6 84h188v5q0 9-9 9H15q-9 0-9-9z" fill="#d9d9d6" stroke="#1c1c1c" stroke-width="2"/></svg>';
+function mac(e, company) {                       // a new laptop: it opens, signs them in, opens the folder, takes notes
+  const bars = n => Array.from({ length: n }, () => h('i'));
+  return h('.mac', { ariaHidden: 'true' }, h('.lid', {}, h('.screen', {},
+    h('.scene.sign-in', {}, face(e.face), h('b', { dir: 'auto' }, e.name), h('span', { dir: 'auto' }, company)),
+    h('.scene.work', {}, h('.window', {}, h('.bar', {}, ...bars(3), h('span', { dir: 'auto' }, company)), h('.inside', {}, h('.folder', {}, h('i'), h('i')), h('.notes', {}, ...bars(5)))))),
+    h('.notch')), h('.base'));
+}
 function firstDay(e) {
   const company = me.account.company, steps = ['Getting a computer', 'Opening the company’s folder', 'Getting to know {company}'];
-  const lines = steps.map(x => h('li', {}, h('span.mark'), t(x, { ...e, company }))), list = h('ol.steps', { ariaLive: 'polite' }, lines);
-  const laptop = h('.laptop', { ariaHidden: 'true' }, h('span', { dir: 'auto' }, company)), wait = dots();
-  laptop.insertAdjacentHTML('afterbegin', LAPTOP);
-  let at = 0;
-  const draw = () => { lines.forEach((li, n) => { li.className = n < at ? 'done' : n > at ? 'later' : ''; }); lines[at] ? lines[at].firstChild.append(wait) : wait.remove(); laptop.classList.toggle('here', at > 0); };
-  show(h(`.full.moving.c${e.face}`, {}, h('h1', {}, t('{name}’s first day', e)), list, h('.seat', {}, face(e.face), laptop)));
+  const lines = steps.map(x => h('li', {}, h('span.mark'), t(x, { ...e, company }))), wait = dots(), stage = h('.stage', {}, face(e.face), mac(e, company));
+  let at = 0, since = 0;
+  const draw = () => { since = Date.now(); lines.forEach((li, n) => { li.className = n < at ? 'done' : n > at ? 'later' : ''; }); lines[at] ? lines[at].firstChild.append(wait) : wait.remove(); stage.className = 'stage at' + at; };
+  show(h(`.full.moving.c${e.face}`, {}, h('h1', {}, t('{name}’s first day', e)), h('ol.steps', { ariaLive: 'polite' }, lines), stage));
   draw();
   every(1500, async () => {
+    if (at === 1 && Date.now() - since < 4500) return;       // time to see who signs in
     const now = await api('employees/' + e.id), written = now.status !== 'writing';
     if (at > 2 || (written && (now.status === 'failed' || !now.has_computer))) { route(); return false; }
     if (at < 2 ? now.has_computer : written) { at++; draw(); }
