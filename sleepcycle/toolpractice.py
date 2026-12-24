@@ -322,17 +322,22 @@ def _norm_v(v):
     return v
 
 
-def score(gen, held: list, max_new_tokens: int = 256, also=None) -> float:
+def score(gen, held: list, max_new_tokens: int = 256, also=None, samples: list = None) -> float:
     """Share of held-out steps where the agent now makes the same calls (names, and arguments
     up to case and spacing; free-text arguments such as an email body are not compared).
-    also(item, reply) -> bool: one more thing a right step must pass."""
+    also(item, reply) -> bool: one more thing a right step must pass.
+    samples: if a list is given, every case with the agent's reply is appended to it."""
     if not held:
         return 1.0
     ok = 0
     for ex in held:
         text, _, _ = gen.complete(ex["messages"], max_new_tokens=max_new_tokens)
-        ok += bool(_same(calls_of(text), calls_of(ex["completion"]))
-                   and (also is None or also(ex, text)))
+        good = bool(_same(calls_of(text), calls_of(ex["completion"]))
+                    and (also is None or also(ex, text)))
+        ok += good
+        if samples is not None:
+            samples.append({"rule": ex.get("rule"), "prompt": ex.get("prompt"), "expected": ex["completion"],
+                            "reply": text, "ok": good})
     return ok / len(held)
 
 

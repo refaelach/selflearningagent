@@ -223,11 +223,13 @@ def split_fact(text: str) -> tuple:
 
 
 def on_sheet(value: str, line: str, slots: list) -> bool:
-    """The value stands on the sheet word for word and the line names it by part of it: "ask Shira from
-    now on", where the sheet has "Shira Azulay (Holon, shira@...)"."""
-    name = tokens(re.split(r"[(<,]", value)[0]) - _STOP
+    """The value, or the name it begins with, stands on the sheet and the line names it by part of it:
+    "ask Shira from now on", where the sheet has "Shira Azulay (Holon, shira@...)"."""
+    first = lambda v: re.split(r"[(<,]", v)[0]                                  # noqa: E731
+    name = tokens(first(value)) - _STOP
     return bool(name & tokens(line)) and any(
-        sl is not None and normalize(sl["value"]) == normalize(value) for sl in slots)
+        sl is not None and normalize(value) in (normalize(sl["value"]), normalize(first(sl["value"])))
+        for sl in slots)
 
 
 def left_out(line: str, values: list) -> list:

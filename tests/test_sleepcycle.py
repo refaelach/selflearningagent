@@ -789,6 +789,7 @@ def test_factlog_keeps_changes_said_by_name_in_long_labels_or_with_another_artic
     line = "Omer gave the keys to Noa. from now on ask her"
     assert run(notes, line, "UPDATE 1 | keys: Noa Bar (haifa, noa@x.com)", "NONE", "YES") == [
         "north branch: Noa Bar (haifa, noa@x.com)", "keys: Noa Bar (haifa, noa@x.com)"]
+    assert run(notes, line, "UPDATE 1 | keys: Noa Bar", "NONE", "YES")[-1] == "keys: Noa Bar"
     # ... but a detail that stands nowhere is still made up
     assert run(notes, line, "UPDATE 1 | keys: Noa Bar (eilat branch, second floor)",
                "NONE")[0].startswith("keys: Omer")
@@ -1245,7 +1246,7 @@ def test_rehearsal_prompts_are_not_the_gate_or_the_report_card():
     card = {q["question"] for q in quiz.load_key(os.path.join(
         os.path.dirname(EXP), "remember_yesterday", "retention_key.json"))}
     p = set(rehearse.PROMPTS)
-    assert len(p) == len(rehearse.PROMPTS) == 50
+    assert len(p) == len(rehearse.PROMPTS) == 100
     assert not p & set(gate.RETENTION_PROMPTS) and not p & card
 
 

@@ -1054,7 +1054,9 @@ def _rule_gen(memory=None, damaged=False):
                 return "just so you know, " + ("flats go to fix" if FLAT_RULE in p else "on call")
             if "short questions someone might ask you later" in p:
                 return "who do I write to about it?"
-            if "Answer RIGHT or WRONG" in p:
+            if p.startswith("The steps an assistant did"):
+                return "NO"
+            if "RIGHT or WRONG" in p:
                 return "WRONG" if "flat leak case number 4" in p else "RIGHT"
             return super()._one(system, p)
 

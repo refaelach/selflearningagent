@@ -355,6 +355,8 @@ def valid_calls(calls: list, specs: list, known: str) -> str:
         return "too many calls"
     low = known.lower()
     numbers = set(re.findall(r"\d+", known))
+    dated = re.search(r"\b20\d\d-\d\d-\d\d", known)       # today's year is known
+    code = re.compile(r"[a-z]+(?:_[a-z0-9]+)+")          # "sick_days": a word only a system uses
     for c in calls:
         f = c["function"]
         spec = by.get(f["name"])
@@ -383,6 +385,11 @@ def valid_calls(calls: list, specs: list, known: str) -> str:
             if isinstance(v, str) and (set(re.findall(r"\d{5,}", v)) - numbers
                                        or k.endswith("_id") and v.lower() not in low):
                 return "made-up number"
+            if isinstance(v, str) and dated and set(re.findall(r"(?<!\d)20\d\d(?!\d)", v)) - numbers:
+                return "made-up year"
+            if isinstance(v, str) and code.fullmatch(v) and v not in known \
+                    and v not in json.dumps(spec):
+                return "made-up option"
     return ""
 
 
@@ -630,7 +637,7 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, n: int = 4, mic
             text = gen.complete(with_message(probe, asked, extra), max_new_tokens=300)[0]
             msg = parse_reply(text)
             why = valid_calls(msg.get("tool_calls") or [], probe.get("specs") or [],
-                              notes + "\n" + req)
+                              f"{notes}\n{req}\n{_today(probe['messages'])}")
             rows[k].update(action=_shown(msg) or text[:300], fate=why or "not what the rule says",
                            attempt=attempt)
             if not why:

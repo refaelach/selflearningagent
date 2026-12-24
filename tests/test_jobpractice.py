@@ -34,7 +34,8 @@ class Clerk:
             return 'Here: {"rows": [{"serial": 2041, "name": "Omar"}], "count": 1}'
         if "RIGHT or WRONG" in p:
             self.seen.append(p)
-            return "RIGHT" if "email_send" in p.split("What it told")[0] else "WRONG"
+            ok = "email_send" in p.split("What it told")[0]
+            return "NEEDED: tell Eli\nDONE: " + ("told him\nVERDICT: RIGHT" if ok else "not told\nVERDICT: WRONG")
         return "NO"
 
     def complete(self, messages, max_new_tokens=0, temperature=0.0):
@@ -207,3 +208,24 @@ def test_a_line_that_ends_in_a_colon_goes_with_its_steps():
     from sleepcycle.rulepractice import whole_lines
     assert whole_lines("hi\n\nwhen a van breaks down we do this:\ncall Omer, then email Noa\nbye\nand:") == [
         "hi", "when a van breaks down we do this: call Omer, then email Noa", "bye", "and:"]
+
+
+def test_a_verdict_is_read_from_its_line_and_made_up_options_are_caught():
+    assert jp.verdict("NEEDED: x\n**VERDICT:** RIGHT\n\nNothing is WRONG here.")
+    assert not jp.verdict("DONE: nothing RIGHT\nVERDICT: WRONG") and not jp.verdict("") and jp.verdict("RIGHT")
+    why = lambda known, **a: rp.valid_calls([_call("1", name, a)], _office_tools(), known)  # noqa: E731
+    name = "workers_update"
+    known = "worker 2041, today is 2027-01-28"
+    assert why(known, serial=2041, field="claims_contact", value="Oren") == "made-up option"
+    assert why(known, serial=2041, field="case_type", value="work_accident") == ""
+    assert why(known, serial=2041, field="departure_date", value="2023-01-28") == "made-up year"
+    assert why(known, serial=2041, field="departure_date", value="2027-01-28") == ""
+
+
+def test_a_job_that_ends_with_more_than_it_did_is_no_lesson():
+    class Boaster(Clerk):
+        def _one(self, p):
+            return "YES" if p.startswith("The steps an assistant did") else super()._one(p)
+    head = {"messages": [{"role": "user", "content": "x"}], "specs": _office_tools(), "about": ""}
+    lessons, held, ends, rows = jp.build(Boaster(), [("d", RULE)], head, RULE, "hermes", _templates(), n=1)
+    assert not lessons and not held and rows[0]["fate"] == "said more than it did"

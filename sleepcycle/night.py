@@ -445,22 +445,25 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                            "old": len(old_tools), "before": tool_before}
         log(f"gate before sleep: tool calls {tool_before:.3f}")
 
-    rules_before = None
+    rules_before, bed = None, []
     if howto or prefs:
-        rules_before = toolpractice.score(self_gen, rule_test, also=wish_ok) if rule_test else None
+        rules_before = toolpractice.score(self_gen, rule_test, also=wish_ok, samples=bed) if rule_test else None
         report["rule_practice"] = {"rules": [f for _, f in howto],
                                    "prefs": [f for _, f in prefs], "train": len(rule_train),
                                    "held": len(rule_hold), "old": len(old_rules),
                                    "before": rules_before}
         log(f"gate before sleep: how-to rules on new cases {rules_before}")
+        _append_jsonl(os.path.join(out_dir, "gate_calls.jsonl"), [dict(x, adapter="before sleep") for x in bed])
 
     def tools_hold(adapter):
         """(ok, today's held-out calls, held-out rule cases): ok if the adapter does at most one
         case less, of both kinds together, than the agent at bedtime. They are a handful: asking
         for as many of each would throw a good night away over one unlucky answer."""
         g = trainer.generator_with(adapter)
-        t = toolpractice.score(g, tool_hold) if tool_hold else None
-        r = toolpractice.score(g, rule_test, also=wish_ok) if rule_test else None
+        seen = []
+        t = toolpractice.score(g, tool_hold, samples=seen) if tool_hold else None
+        r = toolpractice.score(g, rule_test, also=wish_ok, samples=seen) if rule_test else None
+        _append_jsonl(os.path.join(out_dir, "gate_calls.jsonl"), [dict(x, adapter=str(adapter)) for x in seen])
         return holds([(t, tool_before, len(tool_hold)), (r, rules_before, len(rule_test))]), t, r
     if done_hold:
         report["finishing"] = {"train": len(done_train), "held": len(done_hold),

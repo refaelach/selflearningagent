@@ -65,13 +65,30 @@ What it told the user at the end:
 What those tools do:
 {tools}
 
-Names, addresses and numbers were already checked, and the wording is up to the agent. Looking something
-up on the way is fine. Did the agent do the job the way the rule says?
-WRONG if a step the rule asks for in this case is missing, if it used another system or wrote to another
-person than the rule says, if it only looked things up when the rule says to write something down or tell
-someone, if it got a detail or a day of the message wrong,
-or if it changed or sent something that neither the rule nor the message asks for. Otherwise RIGHT.
-Answer RIGHT or WRONG only."""
+Check the job in three short lines:
+NEEDED: what the rule asks for in this case, in a few words
+DONE: what the agent did about it, in a few words
+VERDICT: RIGHT or WRONG
+RIGHT when every needed step was done, in the system or with the person the rule names. Looking things up
+on the way and other wording are fine; names, addresses and numbers were already checked.
+WRONG when a needed step is missing or went to another place or person, when the agent changed or sent
+something nobody asked for, or when it told the user something the steps do not show."""
+
+# One word was not enough: on v10's night 5 it turned down 21 of 29 finished jobs, about half of them good.
+# Written out first, the verdict lets those through, and with them some endings that claim more than was done.
+WORDS_CHECK = """The steps an assistant did, in order, with what its tools answered:
+{steps}
+
+Then it told its user: {words}
+
+Does that sentence say that something was sent, changed, added, found out or told to someone that these
+steps do not show? Answer YES or NO only."""
+
+
+def verdict(text: str) -> bool:
+    """RIGHT on the VERDICT line; without such a line, the last of the two words."""
+    said = re.findall(r"VERDICT\W*(RIGHT|WRONG)\b", text or "") or re.findall(r"\b(RIGHT|WRONG)\b", text or "")
+    return bool(said) and said[-1] == "RIGHT"
 
 
 def _lists(v) -> bool:
@@ -152,10 +169,10 @@ def arrives(feed: tuple, case: str, style: str) -> tuple:
 def walk(gen, start: list, case: str, specs: list, known: str, templates: dict, style: str,
          most: int) -> dict:
     """The base model does one job. {"steps": [(messages so far, call text, looks up)], "tail", "words",
-    "made", "shown", "why"}; why is "" when the job came to an end."""
-    tail, steps, made, shown = [], [], [], []
+    "made", "shown", "got", "why"}; why is "" when the job came to an end."""
+    tail, steps, made, shown, got = [], [], [], [], []
     job = lambda why, words="": {"steps": steps, "tail": tail, "words": words,  # noqa: E731
-                                 "made": made, "shown": shown, "why": why}
+                                 "made": made, "shown": shown, "got": got, "why": why}
     while True:
         text, _, n = gen.complete(start + tail, max_new_tokens=300)
         msg = parse_reply(text)
@@ -180,6 +197,7 @@ def walk(gen, start: list, case: str, specs: list, known: str, templates: dict, 
         steps.append((list(tail), call_text(msg, style), looks))
         made += now
         shown.append(_shown(msg))
+        got.append(" ".join(replies))
         known += "\n" + "\n".join(replies)
         tail = tail + to_prompt([{"role": "user", "content": ""}, msg] + [
             {"role": "tool", "tool_call_id": c["id"], "content": r}
@@ -212,7 +230,7 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, templates: dict
             asked = req if attempt == 1 else JOB_AGAIN.format(
                 req=req, names=names, fact=fact, people=_named(fact, people or {}))
             job = walk(gen, with_message(probe, asked, JOB_SYSTEM.format(notes=notes)), req, specs,
-                       notes + "\n" + req, templates, style, most)
+                       f"{notes}\n{req}\n{_today(probe['messages'])}", templates, style, most)
             rows[k].update(action="\n".join(job["shown"]) or job["words"][:300], words=job["words"][:300],
                            steps=len(job["steps"]), attempt=attempt,
                            fate=job["why"] or "not what the rule says")
@@ -222,9 +240,17 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, templates: dict
             today=_today(probe["messages"]), fact=rules[cases[k][0]][1], request=cases[k][1],
             steps="\n".join(job["shown"]), words=job["words"][:400], tools=_tool_lines(
                 [{"function": {"name": name}} for name, _ in job["made"]], specs))
-            for k, job in ended], micro, max_new_tokens=4) if ended else []
-        for (k, job), v in zip(ended, said):
-            if said_yes(v, "RIGHT"):
+            for k, job in ended], micro, max_new_tokens=150) if ended else []
+        fine = [verdict(v) for v in said]
+        claims = generate_batched(gen, TEACHER_SYSTEM, [WORDS_CHECK.format(
+            steps="\n".join(f"{did}\n  -> {got[:400]}" for did, got in zip(job["shown"], job["got"])),
+            words=job["words"][:400]) for (_, job), ok in zip(ended, fine) if ok],
+            micro, max_new_tokens=4) if any(fine) else []
+        claims = iter(claims)
+        for (k, job), ok in zip(ended, fine):
+            if ok and said_yes(next(claims), "YES"):
+                rows[k]["fate"] = "said more than it did"
+            elif ok:
                 rows[k]["fate"] = "learned"
                 good.setdefault(cases[k][0], []).append((k, job))
         left = [k for k in left if rows[k]["fate"] != "learned"]
