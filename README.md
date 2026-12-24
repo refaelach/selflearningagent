@@ -68,8 +68,8 @@ A web page where a company tells about itself once (three questions), then hires
    locked container: no network, no keys, 1 CPU, 768 MB, and only the company's folder in it. The ready-made skill
    `portal/skills/office-files` makes Excel, CSV, Word and PDF files, right to left in Hebrew. The folder is one for the
    whole company, on the Tools page and by "+" in the chat; files made during an answer show under it. It has a limit
-   of 25 MB a file, checked on upload, not a hard limit for the employee. Email, calendar and the rest are shown as
-   coming soon.
+   of 25 MB a file, checked on upload, not a hard limit for the employee. Payroll and invoices are shown
+   as coming soon.
    Checked live on 24 Dec with one real employee per language (`experiments/models/files.py`): from an uploaded list of
    six invoices, make Excel, CSV, a Word letter and a PDF, show a table, and be asked to email it.
    - First round: 4 of 4 files in Hebrew, 2 of 4 in English (she asked for details before writing the letter). She also
@@ -86,6 +86,15 @@ A web page where a company tells about itself once (three questions), then hires
 8. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
 9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
    and forth: 20 of 20). Texts: `portal/static/he.js` (a test finds a missing one).
+
+**Google** (`portal/google.py`): email and calendar, through Google's own MCP servers for Workspace. Each employee is
+connected by a person on the Tools page, with the company's own Google app. Hermes never gets the Google keys: it talks to
+a gate in the portal, on this machine only. Reading and drafts go through. Sending an email, and adding, changing or
+cancelling a meeting, wait until someone presses yes in the chat on exactly what will go out; the gate holds the call, so
+it does not depend on what the employee was told or read in an email. Tools that are not on our list do not exist for the
+employee (no delete, no filters, no `reply` or `forward`, which name a message only by its number). The keys are locked
+with `PORTAL_KEY`. Tested against a stand-in (`tests/fake_google.py`), also with the real Hermes. **Not yet tried with
+real Google.**
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
 `HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open

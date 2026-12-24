@@ -742,7 +742,7 @@ def test_another_company_sees_nothing(web):
             assert two.request(m, path, **kw).status_code == 404, (m, path)
             assert stranger.request(m, path, **kw).status_code == 401, (m, path)
             seen += 1
-    assert seen == 10 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+    assert seen == 13 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
 
 
 def test_company_lines_over_the_web(web):
@@ -884,8 +884,9 @@ def test_everything_shown_has_a_hebrew_text():
     pairs = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", table, re.M)
     he = {(a or b).replace("\\'", "'"): c for a, b, c in pairs}
     shown = set(re.findall(r"\b(?:t|fill)\('([^']+)'", page))
-    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS"):
+    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "NUMBERS"):
         shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
+    shown |= set(re.findall(r"(?:yes|no|late): '([A-Z][^']+)'", page))
     for q in hire.COMPANY + hire.QUESTIONS:
         shown |= set(q["soon"]) if q["id"] == "job" else {q["ask"], q["hint"]}
     for f in STATIC.parent.glob("*.py"):

@@ -1,0 +1,77 @@
+"""The real Hermes with Google connected: it finds the tools at the gate, and an email waits for a person. Needs
+HERMES_PYTHON (Hermes with its `mcp` extra); skipped without it."""
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("anthropic")
+pytest.importorskip("mcp")
+if not os.environ.get("HERMES_PYTHON"):
+    pytest.skip("HERMES_PYTHON is not set", allow_module_level=True)
+
+from portal.office import Office
+from portal.settings import Settings
+from tests import portal_script as story
+from tests.fake_bedrock import FakeBedrock
+from tests.fake_google import SECRET, FakeGoogle
+from tests.test_portal import hired, talk, until
+from tests.test_portal_google import LETTER, connect
+
+
+def reply(body):
+    last = body["messages"][-1]["content"]
+    if isinstance(last, list) and any(b["type"] == "tool_result" for b in last):
+        return "RESULT " + json.dumps([b["content"] for b in last if b["type"] == "tool_result"], ensure_ascii=False)
+    said = last if isinstance(last, str) else "\n".join(b.get("text", "") for b in last if b["type"] == "text")
+    if said.startswith("CALL "):
+        name, _, args = said[5:].partition(" ")
+        return [{"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": name, "input": json.JSONDecoder().raw_decode(args)[0]}]
+    return story.reply(body)
+
+
+def test_hermes_at_the_gate(tmp_path, monkeypatch):
+    fake, theirs = FakeBedrock(reply), FakeGoogle().use(monkeypatch)
+    for name, value in {"AWS_ACCESS_KEY_ID": "fake", "AWS_SECRET_ACCESS_KEY": "fake", "AWS_ENDPOINT_URL": fake.url,
+                        "ANTHROPIC_BEDROCK_BASE_URL": fake.url, "NO_PROXY": "127.0.0.1"}.items():
+        monkeypatch.setenv(name, value)
+    o = Office(Settings(data=Path(tmp_path), hermes_python=os.environ["HERMES_PYTHON"], key="k" * 32))
+    try:
+        eid = hired(o)
+        call = lambda name, **a: talk(o, eid, f"CALL mcp__google__{name} {json.dumps(a)}")
+
+        def press(yes):
+            def run():
+                a = until(lambda: next((a for a in o.store.asks(eid) if a["status"] == "open"), None), 90)
+                time.sleep(1)
+                o.google.decide(eid, a["id"], yes)
+            threading.Thread(target=run, daemon=True).start()
+
+        talk(o, eid, "Hi")
+        assert not any(t["name"].startswith("mcp__") for t in fake.requests[-1]["tools"])      # not connected: no such tools
+        connect(o, eid)
+        assert "Prices for January" in call("search_threads", query="medline")["text"]
+        chat = next(r for r in reversed(fake.requests) if r.get("tools"))
+        assert {t["name"] for t in chat["tools"]} == {
+            "memory", "session_search", "todo_list", "skill_view", "skills_list",
+            *(f"mcp__google__{n}" for n in ("search_threads", "get_thread", "create_draft", "send_message", "list_events",
+                                            "get_event", "create_event", "delete_event"))}
+        system = "\n".join(b["text"] for b in chat["system"])
+        assert "# Email and calendar" in system and "connected to Google as maya@carmel.example: email and the calendar." in system
+        press(False)
+        assert "NOT done" in call("send_message", **LETTER)["text"] and theirs.did("send_message") == []
+        press(True)
+        assert "SENT" in call("send_message", **LETTER)["text"] and len(theirs.did("send_message")) == 1
+        assert [a["status"] for a in o.store.asks(eid)] == ["no", "yes"]
+        home = o.building.desk(eid).home
+        files = b"".join(p.read_bytes() for p in home.rglob("*") if p.is_file() and not p.is_symlink())
+        env = Path(f"/proc/{o.building.desk(eid).process.pid}/environ").read_bytes()
+        seen = files + env + json.dumps(fake.requests).encode()
+        assert not any(x in seen for x in (b"access-1", b"refresh-1", SECRET.encode(), b"k" * 32))      # she never has the keys
+    finally:
+        o.close()
+        fake.close()
+        theirs.close()

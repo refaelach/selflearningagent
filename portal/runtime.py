@@ -61,8 +61,8 @@ def computer_works(settings, eid: str, account: str) -> bool:
 class Desk:
     """One employee's Hermes."""
 
-    def __init__(self, home: Path, settings: Settings):
-        self.home, self.settings, self.key = home, settings, secrets.token_urlsafe(32)
+    def __init__(self, home: Path, settings: Settings, google=None):
+        self.home, self.settings, self.key, self.google = home, settings, secrets.token_urlsafe(32), google
         self.process, self.port, self.used, self.lock = None, 0, time.time(), threading.RLock()
 
     def write(self, e: dict) -> None:
@@ -131,7 +131,9 @@ class Desk:
                 "API_SERVER_ENABLED": "true", "API_SERVER_HOST": "127.0.0.1", "API_SERVER_PORT": str(self.port),
                 "API_SERVER_KEY": self.key,
                 # Docker has to see the same folders as Hermes, and the service's own /tmp is private.
-                "TMPDIR": str(self.home / "tmp"), "HERMES_DOCKER_BINARY": shutil.which("docker") or ""}
+                "TMPDIR": str(self.home / "tmp"), "HERMES_DOCKER_BINARY": shutil.which("docker") or "",
+                **({"PORTAL_GATE": str(self.google.open_gate()), "PORTAL_GATE_KEY": self.google.key_for(self.home.name)}
+                   if self.google and self.google.connected(self.home.name) else {})}
 
     def running(self) -> bool:
         return self.process is not None and self.process.poll() is None
@@ -230,6 +232,7 @@ class Desk:
 
 class Building:
     """All the desks."""
+    google = None                  # the gate to people's Google accounts; the office puts it here
 
     def __init__(self, settings: Settings, settings_of=None):
         self.settings, self.desks, self.lock = settings, {}, threading.Lock()
@@ -241,7 +244,7 @@ class Building:
     def desk(self, eid: str) -> Desk:
         with self.lock:
             if eid not in self.desks:
-                self.desks[eid] = Desk(self.settings.data / "employees" / eid, self.settings_of(eid))
+                self.desks[eid] = Desk(self.settings.data / "employees" / eid, self.settings_of(eid), self.google)
             return self.desks[eid]
 
     def close_desk(self, eid: str) -> None:

@@ -159,11 +159,12 @@ def files(e: dict, settings, work: str) -> dict:
     """Every file Hermes needs for this employee: {path in its home: text}."""
     p = e["profile"]
     return {
-        "SOUL.md": k.soul(p, bool(settings.computer)),
-        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", []), bool(settings.computer)),
+        "SOUL.md": k.soul(p, bool(settings.computer), works_with_google(e)),
+        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", []), bool(settings.computer),
+                                    works_with_google(e), e.get("google_email") or ""),
         **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
-        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"]),
+        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e))),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
     }
 
@@ -189,7 +190,12 @@ def computer(settings, eid: str, account: str) -> dict:
         "timeout": 120, "lifetime_seconds": 600}
 
 
-def config(settings, work: str, tz: str = "", eid: str = "", account: str = "") -> str:
+def works_with_google(e: dict) -> list:
+    """["mail", "calendar"], or less; [] when Google is not connected (any more)."""
+    return e.get("can") or [] if e.get("google") == "on" else []
+
+
+def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", google: bool = False) -> str:
     """Hermes settings, as JSON (which is also YAML). Everything not named here is Hermes's default."""
     return json.dumps({
         "model": {"default": settings.model_id, "provider": "bedrock", "context_length": settings.window,
@@ -214,7 +220,12 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "") 
         # button. What a command can reach is limited by the container, not by a question.
         "approvals": {"mode": "off"},
         "platform_toolsets": {"api_server": ["memory", "session_search", "todo", "skills",
-                                             *(["file", "terminal"] if settings.computer else [])]},
+                                             *(["file", "terminal"] if settings.computer else []),
+                                             *(["google"] if google else [])]},
+        # Only our own gate (portal/google.py): it holds the keys, and it waits for a person before anything goes out.
+        **({"mcp_servers": {"google": {"url": "http://127.0.0.1:${PORTAL_GATE}/mcp", "timeout": 900, "connect_timeout": 30,
+                                       "headers": {"Authorization": "Bearer ${PORTAL_GATE_KEY}"},
+                                       "sampling": {"enabled": False}, "elicitation": {"enabled": False}}}} if google else {}),
         # The list of skills shows whole descriptions: at the usual 60 letters it can't be told when to use one.
         "skills": {"creation_nudge_interval": 0, "index_desc_limit": 1024, "disabled": ["hermes-agent"]},
         "tools": {"tool_search": {"enabled": "off"}},

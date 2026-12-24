@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from portal import hire, knowledge as k, night
 from portal.brain import Brain, BrainError
 from portal.folder import Folder
+from portal.google import Google
 from portal.runtime import Building, DeskError, computers_off
 from portal.settings import Settings
 from portal.store import Store
@@ -25,6 +26,7 @@ class Office:
         self.store.after_restart()
         self.brain = brain or Brain(settings, self.store.used, self.settings_of)
         self.building = building or Building(settings, self.settings_of)
+        self.google = self.building.google = Google(self.store, settings, self.folder)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
         self.has_computer = set()          # new employees whose computer was started and answered
 
@@ -61,6 +63,7 @@ class Office:
 
     def close(self) -> None:
         self.closing.set()
+        self.google.close()
         self.building.stop()
         self.store.close()
 
@@ -147,6 +150,7 @@ class Office:
 
     def let_go(self, eid: str) -> None:
         """Removes the employee and everything it was told."""
+        self.google.disconnect(eid)
         with self.lock(eid):
             self.building.close_desk(eid)
             self.store.remove(eid)
@@ -303,6 +307,7 @@ class Office:
                     e = self.store.employee(eid)
                 before = next((m["text"] for m in reversed(self.store.messages(eid, limit=30))
                                if m["who"] == "employee" and m["status"] == "done" and m["id"] < mid), text)
+                self.google.talking(eid, mid, parts)
                 for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", k.in_its_language(text, before)):
                     if kind == "done":
                         status, final, u = "done", value["text"], value["usage"]
@@ -316,9 +321,30 @@ class Office:
             final = str(e)
         except Exception as e:
             print(f"answer {eid}: {e!r}", flush=True)
+        self.google.talking(eid)                       # a question still open is closed with a no
         files = [path for path, *_ in files]
         self.store.finish(mid, final, status, did, files)
         parts.put({"done": {"id": mid, "text": final, "status": status, "did": did, "files": files}})
+
+    # ---- Google ----
+
+    def connected(self, begun: tuple, code: str) -> None:
+        self.google.finish(begun, code)
+        self.google.check(begun[0])
+        self.new_tools(begun[0])
+
+    def disconnected(self, eid: str) -> None:
+        """Google is closed at once, also in the middle of an answer."""
+        self.google.disconnect(eid)
+        self.new_tools(eid)
+
+    def new_tools(self, eid: str) -> None:
+        """Hermes looks for its tools once, when it starts: so it starts again, after what it is saying now."""
+        def later():
+            with self.lock(eid):
+                self.building.desk(eid).stop()
+                self.refresh(eid)
+        threading.Thread(target=later, daemon=True).start()
 
     # ---- the company's folder ----
 

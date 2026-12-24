@@ -20,7 +20,7 @@ if [ ! -d hermes ]; then
 fi
 [ -d hermes-env ] || tools/bin/uv venv -q --python 3.14 hermes-env
 # From inside its folder: uv reads the version overrides Hermes needs from the pyproject.toml it stands in.
-(cd hermes && ../tools/bin/uv pip install -q --python ../hermes-env/bin/python -e ".[anthropic,bedrock]" aiohttp==3.14.5)
+(cd hermes && ../tools/bin/uv pip install -q --python ../hermes-env/bin/python -e ".[anthropic,bedrock,mcp]" aiohttp==3.14.5)
 # Compile once, here: the portal's user may not write there, so every employee would compile Hermes again at each start.
 # Files that are no valid Python (test samples) make compileall complain; they are not used.
 hermes-env/bin/python -m compileall -q -j 2 -x '/(tests|node_modules)/' hermes hermes-env/lib >/dev/null 2>&1 || true
@@ -35,11 +35,13 @@ IMAGE=office-computer:$(sha256sum app/deploy/computer/Dockerfile | cut -c1-12)
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -q -t "$IMAGE" app/deploy/computer
 printf 'PORTAL_COMPUTER=%s\nPORTAL_MOST_AWAKE=4\n' "$IMAGE" > /etc/portal-computer.env      # 4 at a time fit in this server's memory
 
-# The two secrets are made here and never leave the machine by themselves.
+# The secrets are made here and never leave the machine by themselves.
 if [ ! -f /etc/portal.env ]; then
   install -m 600 /dev/null /etc/portal.env
   { echo "PORTAL_INVITE=$(openssl rand -hex 4)"; echo "PORTAL_STAFF_KEY=$(openssl rand -hex 32)"; } > /etc/portal.env
 fi
+# Locks the keys to people's Google accounts. A lost key means that everyone connects Google again.
+grep -q ^PORTAL_KEY= /etc/portal.env || echo "PORTAL_KEY=$(openssl rand -hex 32)" >> /etc/portal.env
 cat > /etc/systemd/system/portal.service <<UNIT
 [Unit]
 Description=The portal and its employees

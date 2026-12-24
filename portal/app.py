@@ -11,13 +11,14 @@ from urllib.parse import quote, urlparse
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from portal import hire
 from portal.brain import BrainError
 from portal.folder import MANY, ONE
+from portal.google import GoogleError
 from portal.knowledge import KINDS
 from portal.office import Office
 from portal.runtime import DeskError
@@ -213,7 +214,52 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return office.let_go(e["id"])
         return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
                 "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"],
-                "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer}
+                "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
+                "google": google_of(e) if office.google.on else None}
+
+    # ---- Google ----
+
+    def google_of(e: dict) -> dict:
+        return {"ready": bool(office.google.client(e["account"])), "status": e["google"], "email": e["google_email"],
+                "can": hire.works_with_google(e), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], "")}
+    said = {}                                  # what went wrong while connecting: the page says it once
+
+    def way_back(request) -> str:
+        """Where Google sends people after they said yes; the company's Google app has to have the same address."""
+        return f"{'https' if settings.secure_cookie else 'http'}://{request.headers.get('host', '')}/api/google/callback"
+
+    def google(request, body, account, e):
+        if not office.google.on:
+            raise Refused(404, "Not found.")
+        if request.method == "GET":
+            return {"back": way_back(request)}
+        what = body.get("action")
+        if what == "app":
+            return office.google.set_client(account["id"], str(body.get("id", "")), str(body.get("secret", "")))
+        if e["status"] != "working":
+            raise ValueError("This can't be done right now.")
+        if what == "disconnect":
+            return office.disconnected(e["id"])
+        if not office.google.client(account["id"]):
+            raise ValueError("Please set up Google first.")
+        return {"go": office.google.begin(e["id"], account["id"], way_back(request))}
+
+    def google_back(request, body, account, e):
+        begun = office.google.back(account["id"], request.query_params.get("state", ""))
+        if not begun:
+            return RedirectResponse("/", 303)
+        try:
+            if code := request.query_params.get("code"):
+                office.connected(begun, code)
+        except GoogleError as x:
+            said[begun[0]] = str(x)
+        return RedirectResponse(f"/#/e/{begun[0]}/tools", 303)
+
+    def answer(request, body, account, e):
+        """Yes or no to something the employee wants to do outside."""
+        if not (isinstance(body.get("id"), int) and isinstance(body.get("yes"), bool)
+                and office.google.decide(e["id"], body["id"], body["yes"])):
+            raise ValueError("This question is already closed.")
 
     def files(request, body, account, e):
         if not e["profile"]:
@@ -239,8 +285,10 @@ def create(office: Office, watch: bool = True) -> Starlette:
         after = request.query_params.get("after", "0")
         if after == "0":
             office.wake(e["id"])
-        return [{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created")}
-                for m in store.messages(e["id"], int(after) if after.isdigit() else 0)]
+        after = int(after) if after.isdigit() else 0
+        asks = store.asks(e["id"], after)
+        return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created")},
+                 "asks": [a for a in asks if a["message"] == m["id"]]} for m in store.messages(e["id"], after)]
 
     def chat(request, body, account, e):
         mid, parts = office.receive(e["id"], str(body.get("text", "")))
@@ -294,6 +342,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
         Route(one + "/how-tos", api(how_tos), methods=["POST"]),
         Route(one + "/messages", api(messages)),
+        Route(one + "/google", api(google), methods=["GET", "POST"]),
+        Route(one + "/answer", api(answer), methods=["POST"]),
+        Route("/api/google/callback", api(google_back)),
         Route(one + "/chat", api(chat), methods=["POST"]),
         Route("/staff/model", api(model, staff=True), methods=["POST"]),
         Route(staff + "/nights", api(nights, staff=True)),

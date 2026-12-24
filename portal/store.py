@@ -11,7 +11,8 @@ from pathlib import Path
 SCHEMA = """
 create table if not exists accounts(
   id text primary key, company text not null, email text not null unique, password text not null, created real,
-  about text not null default '{}', model text not null default '', shared text not null default '[]');
+  about text not null default '{}', model text not null default '', shared text not null default '[]',
+  google text not null default '');
 create table if not exists logins(token text primary key, account text not null references accounts(id), expires real);
 create table if not exists employees(
   id text primary key, account text not null references accounts(id), status text not null, answers text not null,
@@ -27,14 +28,20 @@ create table if not exists nights(
   report text not null default '{}', before text not null default '{}', started real, ended real);
 create table if not exists usage(
   employee text not null, kind text not null, tokens_in integer, tokens_out integer, created real);
+create table if not exists connections(
+  employee text primary key references employees(id), email text not null, can text not null, secret text not null,
+  status text not null default 'on', created real);
+create table if not exists asks(
+  id integer primary key autoincrement, employee text not null, message integer not null, what text not null,
+  status text not null default 'open', created real, answered real);
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
-JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "files", "report", "before", "shared", "skills"}
+JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "files", "report", "before", "shared", "skills", "can", "what"}
 
 
 def _row(r) -> dict:
-    return {k: json.loads(r[k]) if k in JSON_COLUMNS else r[k] for k in r.keys()}
+    return {k: json.loads(r[k]) if k in JSON_COLUMNS and r[k] is not None else r[k] for k in r.keys()}
 
 
 def _hash(password: str, salt: bytes = None) -> str:
@@ -52,7 +59,7 @@ class Store:
             self._db.execute("pragma journal_mode=wal")
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
-                                         ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
+                                         ("accounts", "shared", "[]"), ("accounts", "google", ""), ("employees", "skills", "[]"),
                                          ("messages", "files", "[]")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
@@ -139,7 +146,8 @@ class Store:
         return eid
 
     # An employee always comes with what its whole company knows.
-    WHO = "select e.*, a.shared, a.company from employees e join accounts a on a.id=e.account "
+    WHO = ("select e.*, a.shared, a.company, c.email as google_email, c.can, c.status as google "
+           "from employees e join accounts a on a.id=e.account left join connections c on c.employee=e.id ")
 
     def employees(self, account: str = None) -> list:
         if account is None:
@@ -161,9 +169,49 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage"):
+            for table in ("messages", "nights", "usage", "connections", "asks"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from employees where id=?", (eid,))
+
+    # ---- Google ----
+
+    def google_app(self, account: str) -> str:
+        return self._one("select google from accounts where id=?", account)["google"]
+
+    def set_google_app(self, account: str, sealed: str) -> None:
+        self._do("update accounts set google=? where id=?", sealed, account)
+
+    def connect(self, eid: str, email: str, can: list, sealed: str) -> None:
+        self._do("insert or replace into connections(employee,email,can,secret,created) values(?,?,?,?,?)",
+                 eid, email, json.dumps(can), sealed, time.time())
+
+    def connection(self, eid: str):
+        return self._one("select * from connections where employee=?", eid)
+
+    def uses(self, email: str) -> bool:
+        return bool(self._one("select 1 as x from connections where email=?", email))
+
+    def connection_status(self, eid: str, status: str) -> None:
+        self._do("update connections set status=? where employee=?", status, eid)
+
+    def disconnect(self, eid: str) -> None:
+        self._do("delete from connections where employee=?", eid)
+
+    # What an employee wanted to do outside, and what the person answered. Kept: it is the record of who said yes.
+    ASKED = "select id, message, what, status, answered from asks where employee=? "
+
+    def ask(self, eid: str, mid: int, what: dict) -> int:
+        return self._do("insert into asks(employee,message,what,created) values(?,?,?,?)", eid, mid,
+                        json.dumps(what, ensure_ascii=False), time.time()).lastrowid
+
+    def asked(self, eid: str, n: int):
+        return self._one(self.ASKED + "and id=?", eid, n)
+
+    def asks(self, eid: str, after: int = 0) -> list:
+        return self._all(self.ASKED + "and message>? order by id", eid, after)
+
+    def answer(self, n: int, status: str) -> None:
+        self._do("update asks set status=?, answered=? where id=? and status='open'", status, time.time(), n)
 
     # ---- the conversation ----
 
@@ -197,6 +245,7 @@ class Store:
     def after_restart(self) -> None:
         """What was under way when the portal stopped did not finish; say so instead of waiting forever."""
         self._do("update messages set status='failed' where status='typing'")
+        self._do("update asks set status='late' where status='open'")
         self._do("update nights set status='failed', ended=? where status='asleep'", time.time())
         self._do("update employees set status='failed', error='The portal restarted while writing the files.' "
                  "where status='writing'")

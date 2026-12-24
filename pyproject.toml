@@ -8,7 +8,7 @@ dependencies = []
 [project.optional-dependencies]
 engine = ["torch", "transformers>=4.46,<5", "peft>=0.13,<1", "datasets>=2.20,<4", "accelerate>=1.0,<2", "Pillow>=9.1", "bitsandbytes>=0.45"]
 hosted = ["anthropic[bedrock]>=2.20"]
-portal = ["anthropic[bedrock]>=2.20", "starlette>=0.40", "uvicorn>=0.30", "pydantic>=2", "tzdata"]
+portal = ["anthropic[bedrock]>=2.20", "starlette>=0.40", "uvicorn>=0.30", "pydantic>=2", "tzdata", "cryptography>=42", "mcp>=2.3,<3"]
 dev = ["pytest", "httpx"]
 
 [tool.setuptools]
