@@ -1046,3 +1046,14 @@ The new night itself was not tried before the restart: its night 1 is the test.
 This is a change of method during the run, made after seeing day 1's exam and part of day 2. The proof rule stays. The
 regular agent never sleeps and none of this touches it, so its days 1 and 2 and its day-1 exam are kept. The dreamer started again at
 about 04:31 UTC. If this night also goes round in circles, the week stops again.
+
+### Second start: day 1 and day 2
+
+- Night 1 kept. The check: 16 of 16 whole jobs ended (before sleep 15), nothing made up 100% (before 40%), behaviour 0.80,
+  exactly the floor. General knowledge 442 of 570.
+- Day-1 exam: dreamer 27, regular 13 of 32 (14 only the dreamer, 0 only the regular, p = 0.0001). Day-1 tasks 6/7 and 7/7.
+- Day 2: no endless loop. The dreamer did repeat finished work once. Told "do all of it now pls" after the runaway job was
+  done, it sent the morning's two emails again and entered the same 400 NIS bonus twice. Nobody had asked for the two emails.
+- Night 2 still studied that repeat as a lesson (one tool lesson, one ending). From night 3 a lesson that only does again what
+  an earlier lesson did, with the same details, is dropped, also from earlier nights' lessons (`no_repeats`). Day 2 is not
+  done again: that would be a second try at a day already seen.

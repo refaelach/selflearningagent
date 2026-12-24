@@ -167,6 +167,11 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     replay = [e for e in (replay or []) if e.get("kind") != "tool"]
     old_rules = [e for e in old_tools if e.get("rule")]          # rulepractice.py
     old_tools = [e for e in old_tools if not e.get("rule")]
+    if s.no_repeats and tool_examples:       # work done a second time is no lesson
+        old_tools = toolpractice.once(old_tools)
+        n_all = len(tool_examples) + len(ended)
+        tool_examples, ended = toolpractice.once(tool_examples, old_tools), toolpractice.once(ended)
+        log(f"TOOL PRACTICE: {n_all - len(tool_examples) - len(ended)} lesson(s) dropped: the same work done again")
     templates = toolpractice.reply_templates(old_tools + (tool_examples or []))
     reads = jobpractice.feeds(old_tools + (tool_examples or []))
     tool_train, tool_hold = toolpractice.split(tool_examples or [], s.tool_holdout_frac, s.seed)

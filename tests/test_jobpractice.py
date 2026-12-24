@@ -288,6 +288,17 @@ def test_many_of_the_same_step_are_not_all_studied():
     assert [e["i"] for e in toolpractice.varied(xs, 2, "memory")] == [0, 3, 6, 7, 8, 9, 10]
 
 
+def test_work_done_a_second_time_is_no_lesson():
+    ex = lambda i, name, **a: {"completion": _say(name, **a), "i": i}  # noqa: E731
+    xs = [ex(0, "payroll_add", serial=1078, amount=400), ex(1, "email_inbox"), ex(2, "email_inbox"),
+          ex(3, "payroll_add", amount="400", serial=1078), ex(4, "payroll_add", serial=1078, amount=500)]
+    assert [e["i"] for e in toolpractice.once(xs)] == [0, 1, 2, 4]
+    assert [e["i"] for e in toolpractice.once(xs, xs[4:])] == [0, 1, 2]
+    add, look = ("payroll_add", '{"serial": 1078}'), ("email_inbox", "{}")
+    done = [{"made": [look, add], "i": 0}, {"made": [add], "i": 1}, {"made": [look], "i": 2}]
+    assert [e["i"] for e in toolpractice.once(done)] == [0, 2]
+
+
 def test_the_whole_job_check_takes_todays_work_and_cases_not_studied():
     log_rows = [{"job": True, "case": "a", "fate": "learned"}, {"job": True, "case": "b", "fate": "no call"},
                 {"case": "not a job", "fate": "learned"}, {"job": True, "case": "c", "fate": "held out"}]

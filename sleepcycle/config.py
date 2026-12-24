@@ -172,6 +172,7 @@ class SleepConfig:
     end_real: int = 0
     # At most this many of today's tool calls of the same kind are studied (toolpractice.varied). 0 = all.
     same_step_cap: int = 0
+    no_repeats: bool = False      # drop a lesson that only does again what an earlier one did (toolpractice.once)
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per

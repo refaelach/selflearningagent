@@ -289,6 +289,21 @@ def varied(exs: list, per: int, tool: str = "") -> list:
     return [e for i, e in enumerate(exs) if i not in drop]
 
 
+def once(exs: list, before: list = ()) -> list:
+    """Without the lessons that only do again what an earlier lesson did: every step with the same details.
+    Steps without details (open the inbox) may come back. Pilot v11, day 2: told "do all of it now", the
+    agent sent the morning's two emails and entered the same bonus again; that is no lesson."""
+    def steps(e):
+        return {tuple(c) for c in e.get("made") or calls_of(e["completion"]) if c[1] != "{}"}
+    seen, out = set().union(*map(steps, before)), []
+    for e in exs:
+        did = steps(e)
+        if not did or did - seen:
+            out.append(e)
+        seen |= did
+    return out
+
+
 def twice(item: dict):
     """The same lesson after its last step was done a second time and answered the same: what is right
     next stays right (the next step, or the closing words). None when no step came before it. Pilot v11,
