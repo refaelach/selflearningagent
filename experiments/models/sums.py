@@ -1,7 +1,9 @@
 """Five order summaries for the Hebrew bakery's employees: is every amount right, and the total, on the
 first line? Written after two totals came out wrong in the comparison, to see if thinking first helps.
 
-  python sums.py EMAIL PASSWORD     on the portal's server; asks every Hebrew employee of this company
+  python sums.py EMAIL PASSWORD [SET]     on the portal's server; asks every Hebrew employee of this company
+
+A second round needs its own SET of orders (0 to 2): the employee still sees its earlier answers in the chat.
 
 A croissant costs 7, and 6 from 50 units. The right amounts are worked out here, not by a model."""
 import json
@@ -11,7 +13,9 @@ import sys
 from run import Site
 
 WHO = ("קפה נוגה", "מסעדת האורן", "קפה דרור", "קפה לילה")
-ORDERS = ((30, 80, 45), (55, 20, 65), (15, 90, 35), (50, 49, 10), (75, 60, 25, 40))
+SETS = (((30, 80, 45), (55, 20, 65), (15, 90, 35), (50, 49, 10), (75, 60, 25, 40)),
+        ((35, 85, 40), (60, 25, 70), (12, 95, 38), (51, 48, 15), (65, 80, 22, 45)),
+        ((28, 72, 47), (54, 18, 63), (33, 88, 26), (57, 44, 19), (90, 52, 31, 24)))
 
 
 def check(reply, order):
@@ -29,7 +33,7 @@ def main():
     for e in site.ask("GET", "/api/employees"):
         if not re.search("[א-ת]", e["name"]):
             continue
-        for order in ORDERS:
+        for order in SETS[int((sys.argv + ['0'])[3])]:
             text = "יעל פה. תכין לי סיכום הזמנות קרואסונים למחר: " + ", ".join(f"{w} {n}" for w, n in zip(WHO, order)) + "."
             got = site.chat(e["id"], text)
             out.append({"name": e["name"], "order": order, **check(got["reply"], order), "seconds": got["seconds"],

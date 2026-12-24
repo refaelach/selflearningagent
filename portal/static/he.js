@@ -5,8 +5,8 @@
 const HE = {
   // login
   'Your AI team': 'הצוות שלך',
-  'Another employee. Not another salary.': 'עוד עובד. בלי עוד משכורת.',
-  'An AI employee for the office, payroll or customer service. Tell them about the business and they start today.': 'עובד AI לניהול המשרד, לשכר או לשירות לקוחות. מספרים לו על העסק, והוא מתחיל עוד היום.',
+  'An office manager. Without the salary.': 'מנהל משרד. בלי המשכורת.',
+  'Tell them about the business once, and they start work today. Soon: payroll, customer service and bookkeeping.': 'מספרים על העסק פעם אחת, והעבודה מתחילה עוד היום. בקרוב גם שכר, שירות לקוחות והנהלת חשבונות.',
   'Good to see you': 'טוב לראות אותך',
   'Company name': 'שם העסק',
   'Email': 'מייל',
@@ -37,9 +37,9 @@ const HE = {
   'On the team: [people]': 'מי בצוות? [people]',
   'Saved. Anyone you hire from now on will know this.': 'נשמר. מי שיצטרף מעכשיו כבר ידע את זה.',
   // hiring
-  'What job are you hiring for?': 'מה התפקיד?',
-  'office manager': 'ניהול משרד',
-  'Office manager': 'ניהול משרד',
+  'For now you can only hire an office manager.': 'כרגע אפשר לגייס רק מנהל משרד.',
+  'Office manager': '{מנהלת|מנהל} משרד',
+  'Soon: {jobs}': 'בקרוב גם: {jobs}',
   'Payroll': 'שכר',
   'Customer service': 'שירות לקוחות',
   'Bookkeeping': 'הנהלת חשבונות',
@@ -50,7 +50,7 @@ const HE = {
   'Who is joining you?': 'איך קוראים לעובד החדש?',
   'Name': 'שם',
   'Face': 'פנים',
-  '[name] is joining {company}. The job: [job]': '[name] {מצטרפת|מצטרף} ל{company}. התפקיד: [job]',
+  '[name] is joining {company} as office manager.': '[name] {מצטרפת|מצטרף} ל{company} בתור {מנהלת|מנהל} משרד.',
   'In a normal week: [week]': 'בשבוע רגיל צריך [week]',
   'Important to me: [way]': 'וחשוב לי: [way]',
   'Hire {name}': '{ברוכה הבאה|ברוך הבא}, {name}',

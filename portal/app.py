@@ -162,7 +162,10 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def employees(request, body, account, e):
         if request.method == "GET":
             return [{**card(x), "last": last_words(x["id"])} for x in store.employees(account["id"])]
-        return {"id": office.hire(account["id"], body.get("answers") or {}, str(body.get("tz", "")))}
+        answers = body.get("answers")
+        if not isinstance(answers, dict) or answers.get("job") not in hire.JOBS:
+            raise ValueError("For now you can only hire an office manager.")
+        return {"id": office.hire(account["id"], answers, str(body.get("tz", "")))}
 
     def names(request, body, account, e):
         given = body.get("answers")

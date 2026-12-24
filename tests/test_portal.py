@@ -387,6 +387,7 @@ def test_the_company_is_asked_about_once(web):
     assert two.get("/api/me").json()["account"]["about"] == about
     assert one.get("/api/me").json()["account"]["about"] == {}
     assert "Omer" not in [p["name"] for p in two.post("/api/names", json={"answers": {}}).json()]
+    assert "only hire an office manager" in two.post("/api/employees", json={"answers": {**job, "job": "Payroll"}}).json()["error"]
     eid = two.post("/api/employees", json={"answers": job}).json()["id"]
     assert until(lambda: two.get(f"/api/employees/{eid}").json()["status"] == "review")
 
@@ -553,7 +554,7 @@ def test_everything_shown_has_a_hebrew_text():
     for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS"):
         shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
     for q in hire.COMPANY + hire.QUESTIONS:
-        shown |= {q["ask"], q["hint"], *q.get("choices", ())}
+        shown |= set(q["soon"]) if q["id"] == "job" else {q["ask"], q["hint"]}
     for f in STATIC.parent.glob("*.py"):
         text = re.sub(r'"\s*\n\s*"', "", f.read_text())
         shown |= set(re.findall(r'(?:Refused\(\d+, |ValueError\(|BrainError\(|DeskError\()"([A-Z][^"]+)"', text))
@@ -621,7 +622,7 @@ def test_a_new_version_reaches_those_who_already_work_here(tmp_path):
     o = office(tmp_path)
     eid = hired(o)
     f = o.building.desk(eid).home / "config.yaml"
-    assert json.loads(f.read_text())["agent"]["reasoning_effort"] == "medium"          # thinks before it answers
+    assert json.loads(f.read_text())["agent"]["reasoning_effort"] == "high"          # thinks before it answers
     f.write_text("{}")
     o.refresh_all()
     assert json.loads(f.read_text())["model"]["default"] == o.settings.model_id

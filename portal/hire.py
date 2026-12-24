@@ -17,7 +17,7 @@ COMPANY = [
 # Asked for every employee.
 QUESTIONS = [
     {"id": "job", "ask": "What job are you hiring for?", "hint": "office manager", "long": False,
-     "choices": ["Office manager", "Payroll", "Customer service", "Bookkeeping"]},
+     "soon": ["Payroll", "Customer service", "Bookkeeping"]},
     {"id": "week", "ask": "What will they do in a normal week?",
      "hint": "order supplies on Monday, chase unpaid invoices, plan the shifts", "long": True},
     {"id": "way", "ask": "How do you like things done? Anything they must never do?",
@@ -25,6 +25,8 @@ QUESTIONS = [
     {"id": "name", "ask": "Who is joining you?", "hint": "Name", "long": False, "skip": True},
 ]
 LIMIT = 4000
+# The one job there is for now. The others are shown as coming soon.
+JOBS = ("Office manager", "מנהלת משרד", "מנהל משרד", "ניהול משרד")
 # Face number (static/faces) and the names that go with it, English and Hebrew.
 PEOPLE = {1: ("Noa נועה", "Michal מיכל"), 2: ("Itai איתי", "Eitan איתן"), 3: ("Tamar תמר", "Hila הילה"),
           4: ("Omer עומר", "Yonatan יונתן"), 5: ("Shira שירה", "Efrat אפרת"), 6: ("Amir אמיר", "Nadav נדב"),
@@ -156,7 +158,8 @@ def config(settings, work: str, tz: str = "") -> str:
                   "base_url": f"https://bedrock-runtime.{settings.region}.amazonaws.com"},
         "bedrock": {"region": settings.region},
         # Thinks before it answers. Without it, Sonnet 4.6 wrote a total before adding it up, and got it wrong.
-        "agent": {"reasoning_effort": "medium"},
+        # On "medium" it still skipped the thinking on short questions (experiments/models/sums.py).
+        "agent": {"reasoning_effort": "high"},
         "timezone": tz,
         "terminal": {"cwd": work},
         # What an employee may use: remember, look up old conversations, keep a to-do list, write down

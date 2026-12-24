@@ -55,8 +55,7 @@ dialog p{font-size:20px;line-height:1.35;margin-bottom:24px}
 .blank{border-bottom:2px solid var(--ink);padding:0 .12em;cursor:text;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:500;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .blank:empty::before{content:attr(data-hint);color:#757575;font-weight:400}
 .blank:focus{outline:0;background:var(--c)}
-.ideas{font-size:17px;letter-spacing:0;display:flex;flex-wrap:wrap;gap:0 20px}
-.story:has(#q-job:not(:empty)) .ideas{display:none}
+.story .soon{font-size:17px;letter-spacing:0;color:var(--soft);margin-top:-.4em}
 .half form .row{margin-top:clamp(24px,5vh,48px)}
 
 /* choosing who: their colour fills the side */

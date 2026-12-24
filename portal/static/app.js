@@ -83,8 +83,8 @@ function door(mode = 'signup') {
   const f = {}, up = mode === 'signup';
   const field = (id, label, a = {}) => h('label', {}, label, f[id] = h('input', { id, required: true, dir: 'auto', ...a }));
   show(h('.half.door', {}, h('.words', {}, h('.top', {}, other()),
-    h('section', {}, h('h1', {}, up ? t('Another employee. Not another salary.').replace('. ', '.\n') : t('Good to see you')),
-      up && h('p', {}, t('An AI employee for the office, payroll or customer service. Tell them about the business and they start today.')),
+    h('section', {}, h('h1', {}, up ? t('An office manager. Without the salary.').replace('. ', '.\n') : t('Good to see you')),
+      up && h('p', {}, t('Tell them about the business once, and they start work today. Soon: payroll, customer service and bookkeeping.')),
       h('form', { onsubmit: act(async () => {
         await api(mode, Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])));
         await start();
@@ -154,16 +154,16 @@ function joining(first) {
   if (first) $('q-you').focus();
 }
 async function hiring(first) {
-  const saved = {}, { b, fill, keep, send } = telling(me.questions, 'hire', saved);
+  const saved = {}, { b, fill, keep, send } = telling(me.questions.filter(q => q.id !== 'job'), 'hire', saved);
   const people = await api('names', { answers: me.account.about }), job = me.questions.find(q => q.id === 'job');
   if (!people.some(p => p.face === saved.face)) saved.face = people[0].face;
   if (!saved.name) b.name.textContent = saved.name = people.find(p => p.face === saved.face).name;
   const story = h('.story'), side = h('.who', {}), hire = h('button.go');
-  const ideas = h('.ideas', {}, job.choices.map(t).map(c => h('button.link', { type: 'button', onclick: () => { b.job.textContent = saved.job = c; keep(); b.week.focus(); } }, c)));
+  const soon = h('p.soon', {}, t('Soon: {jobs}', { jobs: job.soon.map(x => t(x)).join(', ') }));   // one job for now
   const draw = () => {
     const v = { company: me.account.company, name: saved.name || t('New employee'), face: saved.face };
     page.firstChild?.setAttribute('class', 'half c' + saved.face);
-    story.replaceChildren(h('p', {}, fill('[name] is joining {company}. The job: [job]', v)), ideas, h('p', {}, fill('In a normal week: [week]', v)), h('p', {}, fill('Important to me: [way]', v)));
+    story.replaceChildren(h('p', {}, fill('[name] is joining {company} as office manager.', v)), soon, h('p', {}, fill('In a normal week: [week]', v)), h('p', {}, fill('Important to me: [way]', v)));
     hire.textContent = t('Hire {name}', v);
   };
   b.name.addEventListener('input', () => { hire.textContent = t('Hire {name}', { name: saved.name || t('New employee') }); });
@@ -174,7 +174,7 @@ async function hiring(first) {
   }), big);
   show(h('.half', {}, h('.words', {}, h('.top', {}, first ? h('button', { onclick: () => go('/company') }, h('b', {}, auto(me.account.company))) : home(), h('span.end'), other(), first && out()),
     h('form', { onsubmit: send(async answers => {
-      const { id } = await api('employees', { answers, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      const { id } = await api('employees', { answers: { ...answers, job: t('Office manager', { face: saved.face }) }, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
       go('/e/' + id);
     }) }, story, h('.row', {}, hire))), side));
   draw();
