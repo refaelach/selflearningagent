@@ -1,6 +1,6 @@
 """Hires, talks to, and puts to sleep the same employees on several models, through the live portal.
 
-  python run.py OUT.json LOGINS.json     on the portal's server; needs PORTAL_INVITE and PORTAL_STAFF_KEY
+  python run.py OUT.json LOGINS.json [TURN]     on the portal's server; needs PORTAL_INVITE and PORTAL_STAFF_KEY
 
 LOGINS.json: {model id: {"company", "email", "password"}}. One company per model, all at once; inside a
 company one employee after another. Every reply is kept with its time; nothing is graded here except the
@@ -99,6 +99,7 @@ def employee(site, scenario, turn):
 
 def main():
     out, logins = {}, json.load(open(sys.argv[2]))
+    turns = [int(sys.argv[3])] if len(sys.argv) > 3 else range(2)      # one of the two rounds, or both
     guard = threading.Lock()
 
     def save():
@@ -110,7 +111,7 @@ def main():
         site.ask("POST", "/api/signup", {**who, "invite": os.environ.get("PORTAL_INVITE", "")})
         a = ALL["en"]["answers"]
         site.ask("POST", "/api/company", {"answers": {k: a[k] for k in ("you", "business", "people")}})
-        for turn in range(2):
+        for turn in turns:
             for scenario in ALL:
                 site.ask("POST", "/staff/model", {"email": who["email"], "model": model}, STAFF)   # also switches the last one off
                 try:
