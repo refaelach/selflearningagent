@@ -5,19 +5,23 @@ import re
 from portal import knowledge as k
 from portal.brain import Shape
 
-QUESTIONS = [
+# Asked once, when the company joins.
+COMPANY = [
     {"id": "you", "ask": "What's your name, and what do you do at the company?",
      "hint": "Maya Levi, I own and run it", "long": False},
     {"id": "business", "ask": "What does your company do?",
      "hint": "We're a dental clinic in Haifa. 3 dentists, 2 assistants, about 40 patients a day.", "long": True},
+    {"id": "people", "ask": "Who works there, and what does each one do?",
+     "hint": "Dana runs the front desk, Omer is our accountant.", "long": True, "skip": True},
+]
+# Asked for every employee.
+QUESTIONS = [
     {"id": "job", "ask": "What job are you hiring for?", "hint": "Office manager", "long": False,
      "choices": ["Office manager", "Payroll", "Customer service", "Bookkeeping"]},
     {"id": "week", "ask": "What will they do in a normal week?",
      "hint": "Order supplies on Monday, chase unpaid invoices, plan the shifts, answer supplier emails.", "long": True},
     {"id": "way", "ask": "How do you like things done? Anything they must never do?",
      "hint": "Orders over 2,000 need my OK. Never give out patient details.", "long": True, "skip": True},
-    {"id": "people", "ask": "Who will they work with?",
-     "hint": "Dana runs the front desk, Omer is our accountant.", "long": True, "skip": True},
     {"id": "name", "ask": "Who is joining you?", "hint": "Name", "long": False, "skip": True},
 ]
 LIMIT = 4000
@@ -90,9 +94,9 @@ def look(e: dict) -> int:
     return e["profile"].get("face") or e["answers"].get("face") or 1 + int(e["id"], 16) % len(PEOPLE)
 
 
-def clean(answers: dict) -> dict:
+def clean(answers: dict, questions: list = None) -> dict:
     out = {}
-    for q in QUESTIONS:
+    for q in questions or COMPANY + QUESTIONS:
         v = answers.get(q["id"], "")
         v = v.strip() if isinstance(v, str) else ""
         if not v and not q.get("skip"):
@@ -114,11 +118,11 @@ def a_face(n) -> int:
 def write(brain, employee: str, answers: dict) -> tuple:
     """answers -> (profile, what the employee knows). A line whose quote is not in the answers is kept
     but marked unchecked, so the person sees that it was guessed before anyone starts work."""
-    told = "\n\n".join(f"{q['ask']}\n{answers[q['id']] or '(no answer)'}" for q in QUESTIONS)
+    told = "\n\n".join(f"{q['ask']}\n{answers[q['id']] or '(no answer)'}" for q in COMPANY + QUESTIONS)
     f = brain.ask(employee, "hire", SYSTEM, f"<answers>\n{told}\n</answers>", Files)
     if answers["name"]:
         f.name = answers["name"]
-    items, texts = [], [answers[q["id"]] for q in QUESTIONS]
+    items, texts = [], [answers[q["id"]] for q in COMPANY + QUESTIONS]
     for kind, lines in (("fact", f.facts), ("rule", f.rules), ("preference", f.preferences)):
         for x in lines:
             if x.text.strip() and not k.secret(x.text):

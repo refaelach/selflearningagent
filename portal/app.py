@@ -142,8 +142,12 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return r
 
     def me(request, body, account, e):
-        return {"account": account and {f: account[f] for f in ("company", "email")}, "missing": settings.missing(),
-                "invite": bool(settings.invite), "questions": hire.QUESTIONS, "kinds": KINDS}
+        return {"account": account and {f: account[f] for f in ("company", "email", "about")}, "missing": settings.missing(),
+                "invite": bool(settings.invite), "about": hire.COMPANY, "questions": hire.QUESTIONS, "kinds": KINDS}
+
+    def company(request, body, account, e):
+        given = body.get("answers")
+        store.tell(account["id"], hire.clean(given if isinstance(given, dict) else {}, hire.COMPANY))
 
     # ---- employees ----
 
@@ -158,7 +162,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def names(request, body, account, e):
         given = body.get("answers")
-        return hire.suggest({**(given if isinstance(given, dict) else {}), "name": ""}, store.employees(account["id"]))
+        return hire.suggest({**account["about"], **(given if isinstance(given, dict) else {}), "name": ""}, store.employees(account["id"]))
 
     def employee(request, body, account, e):
         if request.method == "DELETE":
@@ -223,6 +227,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/signup", api(signup, public=True), methods=["POST"]),
         Route("/api/login", api(login, public=True), methods=["POST"]),
         Route("/api/logout", api(logout, public=True), methods=["POST"]),
+        Route("/api/company", api(company), methods=["POST"]),
         Route("/api/employees", api(employees), methods=["GET", "POST"]),
         Route("/api/names", api(names), methods=["POST"]),
         Route(one, api(employee), methods=["GET", "DELETE"]),

@@ -10,7 +10,8 @@ from pathlib import Path
 
 SCHEMA = """
 create table if not exists accounts(
-  id text primary key, company text not null, email text not null unique, password text not null, created real);
+  id text primary key, company text not null, email text not null unique, password text not null, created real,
+  about text not null default '{}');
 create table if not exists logins(token text primary key, account text not null references accounts(id), expires real);
 create table if not exists employees(
   id text primary key, account text not null references accounts(id), status text not null, answers text not null,
@@ -29,7 +30,7 @@ create table if not exists usage(
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
-JSON_COLUMNS = {"answers", "profile", "knowledge", "carry", "did", "report", "before"}
+JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "report", "before"}
 
 
 def _row(r) -> dict:
@@ -50,6 +51,8 @@ class Store:
         with self._lock, self._db:
             self._db.execute("pragma journal_mode=wal")
             self._db.executescript(SCHEMA)
+            if "about" not in [c["name"] for c in self._db.execute("pragma table_info(accounts)")]:
+                self._db.execute("alter table accounts add column about text not null default '{}'")
         os.chmod(path, 0o600)
 
     def _all(self, sql: str, *args) -> list:
@@ -72,7 +75,7 @@ class Store:
     def sign_up(self, company: str, email: str, password: str) -> str:
         aid = secrets.token_hex(8)
         try:
-            self._do("insert into accounts values(?,?,?,?,?)", aid, company, email.lower(), _hash(password), time.time())
+            self._do("insert into accounts(id,company,email,password,created) values(?,?,?,?,?)", aid, company, email.lower(), _hash(password), time.time())
         except sqlite3.IntegrityError:
             raise ValueError("There is already an account with this email.") from None
         return aid
@@ -91,9 +94,16 @@ class Store:
         return token
 
     def account(self, token: str):
-        return self._one("select a.id, a.company, a.email from logins l join accounts a on a.id=l.account "
+        return self._one("select a.id, a.company, a.email, a.about from logins l join accounts a on a.id=l.account "
                          "where l.token=? and l.expires>?",
                          hashlib.sha256((token or "").encode()).hexdigest(), time.time())
+
+    def about(self, account: str) -> dict:
+        """What the company told about itself, once, for every employee it hires."""
+        return self._one("select about from accounts where id=?", account)["about"]
+
+    def tell(self, account: str, about: dict) -> None:
+        self._do("update accounts set about=? where id=?", json.dumps(about, ensure_ascii=False), account)
 
     def log_out(self, token: str) -> None:
         self._do("delete from logins where token=?", hashlib.sha256((token or "").encode()).hexdigest())

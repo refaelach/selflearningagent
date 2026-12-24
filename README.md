@@ -23,7 +23,8 @@ LoRA setup carries over) + this sleep cycle. Bigger model (Hermes 4 70B) and MoE
 come after the first result.
 
 ## The MVP: hire an AI employee (`portal/`)
-A web page where a company answers seven questions and gets an employee it can talk to.
+A web page where a company tells about itself once (three questions), then hires employees it can talk to
+(four questions each).
 
 1. **Hire**: the model writes who they are, the job and what they know. Every line carries the words it
    came from; a line nobody said is marked before anyone starts.

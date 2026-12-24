@@ -15,6 +15,7 @@ from portal.brain import BrainError
 from portal.office import Office
 from portal.runtime import Building, Desk, DeskError
 from portal.settings import Settings
+from portal.store import Store
 from tests import portal_script as story
 
 MODEL = "test-model"
@@ -375,6 +376,35 @@ def web(tmp_path):
         yield one, two, eid, app
 
 
+def test_the_company_is_asked_about_once(web):
+    one, two, _, _ = web
+    about = {q["id"]: story.ANSWERS[q["id"]] for q in hire.COMPANY}
+    job = {q["id"]: story.ANSWERS[q["id"]] for q in hire.QUESTIONS}
+    assert not set(about) & set(job) and {**about, **job} == story.ANSWERS
+    assert "What's your name" in two.post("/api/employees", json={"answers": job}).json()["error"]
+    assert two.post("/api/company", json={"answers": {"you": "Maya"}}).status_code == 400
+    assert two.post("/api/company", json={"answers": about}).status_code == 200
+    assert two.get("/api/me").json()["account"]["about"] == about
+    assert one.get("/api/me").json()["account"]["about"] == {}
+    assert "Omer" not in [p["name"] for p in two.post("/api/names", json={"answers": {}}).json()]
+    eid = two.post("/api/employees", json={"answers": job}).json()["id"]
+    assert until(lambda: two.get(f"/api/employees/{eid}").json()["status"] == "review")
+
+
+def test_a_database_from_before_opens(tmp_path):
+    import sqlite3
+    db = sqlite3.connect(tmp_path / "old.db")
+    db.execute("create table accounts(id text primary key, company text not null, email text not null unique, "
+               "password text not null, created real)")
+    db.execute("insert into accounts values('a','Carmel','a@b.co','x:y',1)")
+    db.commit()
+    db.close()
+    for _ in range(2):
+        st = Store(tmp_path / "old.db")
+        assert st.about("a") == {}
+        st.close()
+
+
 def test_another_company_sees_nothing(web):
     one, two, eid, app = web
     assert two.get("/api/employees").json() == [] and len(one.get("/api/employees").json()) == 1
@@ -522,7 +552,7 @@ def test_everything_shown_has_a_hebrew_text():
     shown = set(re.findall(r"\bt\('([^']+)'", page))
     for name in ("STATUS", "TOOLS", "CHANNELS", "tabs"):
         shown |= set(re.findall(r"'([A-Z][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
-    for q in hire.QUESTIONS:
+    for q in hire.COMPANY + hire.QUESTIONS:
         shown |= {q["ask"], q["hint"], *q.get("choices", ())}
     shown |= set(k.KINDS.values())
     for f in STATIC.parent.glob("*.py"):

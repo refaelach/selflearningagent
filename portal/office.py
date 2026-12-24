@@ -43,13 +43,13 @@ class Office:
     # ---- hiring ----
 
     def hire(self, account: str, answers: dict, tz: str = "") -> str:
-        answers = hire.clean(answers)
+        if self.settings.missing():
+            raise ValueError(self.settings.missing())
+        answers = hire.clean({**self.store.about(account), **answers})
         if not (answers["name"] and answers.get("face")):
             people = hire.suggest(answers, self.store.employees(account))
             pick = next((p for p in people if answers.get("face") == p["face"] or answers["name"] == p["name"]), people[0])
             answers = {**answers, "name": answers["name"] or pick["name"], "face": answers.get("face") or pick["face"]}
-        if self.settings.missing():
-            raise ValueError(self.settings.missing())
         try:
             ZoneInfo(tz or "UTC")
         except Exception:

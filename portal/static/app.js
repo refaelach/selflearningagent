@@ -104,8 +104,8 @@ async function team() {
     h('button.plain', { onclick: act(async () => { await api('logout', {}); me.account = null; door('login'); }) }, t('Log out')));
   show(h('.wrap', {},
     h('.row', {}, h('h1.grow', {}, list.length ? t('Your team') : t('Hire your first employee')),
-      h('button.main', { onclick: () => go('/hire') }, t('Hire'))),
-    !list.length && h('p.soft', {}, t('A few questions, about three minutes.')),
+      h('button.plain', { onclick: () => go('/company') }, t('About the company')), h('button.main', { onclick: () => go('/hire') }, t('Hire'))),
+    !list.length && h('p.soft', {}, t('Four questions, about two minutes.')),
     me.missing && h('p.red.small', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')),
     h('.team', {}, list.map(e => h('button', { onclick: () => go('/e/' + e.id) }, face(e.face),
       h('.grow', {}, h('b', { dir: 'auto' }, e.name || t('New employee')), h('.soft.small', {}, auto(e.job_title))),
@@ -113,26 +113,32 @@ async function team() {
   if (list.some(e => e.status === 'writing')) every(3000, async () => { await team(); return false; });
 }
 
-// ---- hiring, one question at a time ----
-async function hiring(n = 0) {
-  const qs = me.questions, q = qs[n];
-  let saved = {};
-  try { saved = JSON.parse(sessionStorage.getItem('hire') || '{}'); } catch {}
-  bar(h('b', {}, t('New employee')));
+// ---- questions, one at a time ----
+const joining = first => asking(me.about, 'company', t('About the company'), async answers => {     // once, when a company joins
+  await api('company', { answers }); me = await api('me');
+  if (!first) toast(t('Saved. New employees will know this. Tell the others in the chat.'));
+  go('/');
+}, { ...me.account.about }, first);
+const hiring = () => asking(me.questions, 'hire', t('New employee'), async answers => {              // every time they hire
+  const { id } = await api('employees', { answers, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  go('/e/' + id);
+});
+async function asking(qs, key, title, done, saved = {}, first = false, n = 0) {
+  const q = qs[n], turn = to => asking(qs, key, title, done, saved, first, to);
+  if (!n) try { Object.assign(saved, JSON.parse(sessionStorage.getItem(key) || '{}')); } catch {}
+  if (first) top_.replaceChildren(h('b.grow', {}, title), other()); else bar(h('b', {}, title));
   const people = q.id === 'name' && await api('names', { answers: saved });
   if (people && !people.some(p => p.face === saved.face)) saved.face = people[0].face;
   if (people && !saved.name) saved.name = people.find(p => p.face === saved.face).name;
   const box = h(q.long ? 'textarea' : 'input', { id: 'answer', dir: 'auto', value: saved[q.id] || '', maxLength: 4000,
     placeholder: t(q.hint), ariaLabel: t(q.ask) });
-  const keep = () => { saved[q.id] = box.value; sessionStorage.setItem('hire', JSON.stringify(saved)); };
+  const keep = () => { saved[q.id] = box.value; sessionStorage.setItem(key, JSON.stringify(saved)); };
   const next = act(async () => {
     keep();
     if (!box.value.trim() && !q.skip) { box.focus(); throw Error(t('Please write an answer.')); }
-    if (n < qs.length - 1) return hiring(n + 1);
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const { id } = await api('employees', { answers: saved, tz });
-    sessionStorage.removeItem('hire');
-    go('/e/' + id);
+    if (n < qs.length - 1) return turn(n + 1);
+    await done(saved);
+    sessionStorage.removeItem(key);
   });
   const pick = people && faces(people, saved.face, p => {
     if (!box.value.trim() || people.some(x => x.name === box.value.trim())) box.value = p.name;
@@ -142,9 +148,9 @@ async function hiring(n = 0) {
   show(h('.wrap', {}, h('.bar', { role: 'progressbar', ariaValueNow: n + 1, ariaValueMax: qs.length },
     h('i', { id: 'fill' })),
     h('form.ask', { onsubmit: next }, h('h1', {}, t(q.ask)), chips, pick, people ? h('label', {}, t('Or write any name'), box) : box,
-      h('.row', {}, n > 0 && h('button', { type: 'button', onclick: () => { keep(); hiring(n - 1); } }, t('Back')),
+      h('.row', {}, n > 0 && h('button', { type: 'button', onclick: () => { keep(); turn(n - 1); } }, t('Back')),
         h('.grow'), q.skip && !people && h('span.soft.small', {}, t('You can leave this empty')),
-        h('button.main', {}, n < qs.length - 1 ? t('Next') : t('Create employee'))))));
+        h('button.main', {}, n < qs.length - 1 ? t('Next') : key === 'hire' ? t('Create employee') : t('Save'))))));
   $('fill').style.width = 100 * (n + 1) / qs.length + '%';
   if (!people) box.focus();
 }
@@ -334,7 +340,7 @@ async function route() {
   if (!me.account) return door();
   const [a, id, tab] = location.hash.slice(2).split('/');
   try {
-    if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
+    if (!me.account.about.business) await joining(true); else if (a === 'company') await joining(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
   } catch (x) { toast(x.message); if (me.account && a) go('/'); }
 }
 async function start() { me = await api('me'); await route(); }
