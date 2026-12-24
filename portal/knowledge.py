@@ -106,6 +106,15 @@ def hebrew(text: str) -> bool:
     return bool(re.search("[א-ת]", text))
 
 
+def write_in(text: str) -> str:
+    """The last line of a prompt: which language to write in. "In the language of the conversation" alone was
+    not enough: an English company in Israel got some of its lines in Hebrew."""
+    letters = re.findall(r"[^\W\d_]", text)
+    if sum(map(hebrew, letters)) * 3 > len(letters):
+        return "\n\nWrite everything in Hebrew."
+    return "\n\nWrite everything in the language people used above (English if they wrote in English), not in Hebrew."
+
+
 def in_its_language(text: str, before: str) -> str:
     """The message as the employee gets it. When someone changes language, the instructions alone are not
     enough: after a few Hebrew lines an English message still got a Hebrew answer."""

@@ -117,7 +117,7 @@ def refuse(h: HowTo, skills: list, told: list, today: list, struck: list, scan) 
     """Why this how-to is not even tried; "" when it is."""
     from_ = {n for q in h.quotes for n, t in enumerate(told) if k.said(q, [t])}
     whole = "\n".join([h.title, h.when, *h.steps])
-    return ("nobody said this" if not h.quotes or not all(k.said(q, told) for q in h.quotes)
+    return ("nobody said this" if not from_        # one quote copied badly is no reason to drop the rest
             else "not from today" if not any(k.said(q, today) for q in h.quotes)
             else "asked for only once" if h.why == "repeated" and len(from_) < 2
             else "the how-to it changes does not exist" if h.action == "replace" and h.target not in {s["id"] for s in skills}
@@ -135,7 +135,7 @@ def try_out(brain, e: dict, day: str, new: dict, old: dict | None, seed: int) ->
     p = e["profile"]
     book = k.handbook(p, e["knowledge"], shared=e.get("shared", []))
     jobs = brain.ask(e["id"], "how-to", JOBS, f"<conversation>\n{day}\n</conversation>\n\n<job>\n{new['title']}. "
-                     f"{new['when']}\n</job>", Jobs, "medium").jobs[:2]
+                     f"{new['when']}\n</job>" + k.write_in(day), Jobs, "medium").jobs[:2]
 
     def work(job: Job, s) -> str:
         how = f"\n## How you do this job\n{text(s)}\n" if s else ""
@@ -171,13 +171,14 @@ def learn(brain, e: dict, day: str, today: list, earlier: list, date: str, scan=
         pages = ("<your_how_tos>\n" + ("\n\n".join(f"{s['id']}: {text(s)}" for s in skills) or "(none)")
                  + "\n</your_how_tos>\n\n<earlier_requests>\n" + ("\n".join(f"- {t[:400]}" for t in earlier) or "(none)")
                  + f"\n</earlier_requests>\n\n<today>\n{day}\n</today>"
-                 + ("\n\n<struck_out>\n" + "\n".join(f"- {t}" for t in struck) + "\n</struck_out>" if struck else ""))
+                 + ("\n\n<struck_out>\n" + "\n".join(f"- {t}" for t in struck) + "\n</struck_out>" if struck else "")
+                 + k.write_in(" ".join(today)))
         got = brain.ask(e["id"], "how-to", WRITE.format(name=p["name"], job=f"{p['job_title']} at {p['company']}"),
                         pages, HowTos, "medium").how_tos[:2]
         for n, h in enumerate(got):
             why = refuse(h, skills, today + earlier, today, struck, scan)
             if why:
-                report.append({"title": h.title, "status": "dropped", "why": why})
+                report.append({"title": h.title, "status": "dropped", "why": why, "quotes": h.quotes})
                 continue
             old = next((s for s in skills if s["id"] == h.target), None) if h.action == "replace" else None
             new = {"id": old["id"] if old else "how-" + secrets.token_hex(3), "title": " ".join(h.title.split())[:80],

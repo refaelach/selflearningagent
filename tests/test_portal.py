@@ -526,6 +526,11 @@ def test_company_lines_from_hiring_are_for_everyone(tmp_path):
     assert "The clinic is closed on Saturday." in [i["text"] for i in e["knowledge"]]      # guessed: not before it's confirmed
     colleague(o, eid)
     assert len(o.store.employee(eid)["shared"]) == 4
+    twin = o.hire(e["account"], {**story.ANSWERS, "name": "Tal"}, "Asia/Jerusalem")    # says the same in other words
+    until(lambda: o.store.employee(twin)["status"] != "writing")
+    o.store.update(twin, knowledge=[{**i, "text": "In other words: " + i["text"]} for i in o.store.employee(twin)["knowledge"]])
+    o.start(twin)
+    assert len(o.store.employee(eid)["shared"]) == 4
     assert "- Omer is the accountant." in [p for s, p in o.brain.asked if s == "Files"][1].split("<already_known>")[1]
 
 
@@ -538,6 +543,11 @@ def test_two_nights_at_once_do_not_overwrite_each_other(tmp_path):
     with pytest.raises(ValueError):
         o.change_shared(account, [k.for_all("fact", "C.", "you")], [a])          # someone was first
     assert [i["text"] for i in o.store.shared(account)] == ["B."]
+
+
+def test_the_model_is_told_which_language_to_write_in():
+    assert k.write_in("הזמנה מ-Medline כל יום שני").endswith("in Hebrew.") and "not in Hebrew" not in k.write_in("שלום")
+    assert k.write_in("Orders go through Zipora, ציפורה.").endswith("not in Hebrew.")
 
 
 # ---- how-tos ----
@@ -617,6 +627,7 @@ def test_a_how_to_alone_is_a_kept_night_and_its_failure_costs_nothing(tmp_path):
 
 
 @pytest.mark.parametrize("change, why", [
+    ({"quotes": ["totals come first", "start with the grand total"]}, ""),
     ({"quotes": ["start with the grand total"]}, "nobody said this"), ({"quotes": []}, "nobody said this"),
     ({"quotes": ["the week before last"]}, "not from today"), ({"why": "repeated"}, "asked for only once"),
     ({"why": "repeated", "quotes": ["totals come first", "the week before last"]}, ""),

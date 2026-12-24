@@ -123,6 +123,9 @@ class Office:
         for i in e["knowledge"]:
             everyone = i.pop("everyone", False) and i["checked"] and not k.private(i["text"])
             (new if everyone else mine).append(i)
+        # Two hired together both read the company's answers: the same words are not put up twice.
+        read = [k.flat(i["quote"]) for i in e["shared"] if i["source"] == "hiring" and i["by"] != eid]
+        new = [i for i in new if not any(k.flat(i["quote"]) in q or q in k.flat(i["quote"]) for q in read)]
         self.change_shared(e["account"], [k.for_all(i["kind"], i["text"], i["source"], i["quote"], eid) for i in new])
         self.store.update(eid, knowledge=mine)
         self.building.desk(eid).write(self.store.employee(eid))

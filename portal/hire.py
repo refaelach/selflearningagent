@@ -129,7 +129,7 @@ def write(brain, employee: str, answers: dict, shared: list = ()) -> tuple:
     told = "\n\n".join(f"{q['ask']}\n{answers[q['id']] or '(no answer)'}" for q in COMPANY + QUESTIONS)
     f = brain.ask(employee, "hire", SYSTEM, f"<answers>\n{told}\n</answers>"
                   + ("\n\n<already_known>\n" + "\n".join(f"- {i['text']}" for i in shared) + "\n</already_known>"
-                     if shared else ""), Files)
+                     if shared else "") + k.write_in(" ".join(map(str, answers.values()))), Files)
     if answers["name"]:
         f.name = answers["name"]
     items, texts = [], [answers[q["id"]] for q in COMPANY + QUESTIONS]

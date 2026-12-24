@@ -202,7 +202,7 @@ def keep(result: dict) -> bool:
             and n["before"] + n["unknown"] >= o["before"] + o["unknown"] - 1)
 
 
-def morning(brain, e: dict, changes: list, how_tos: list = ()) -> str:
+def morning(brain, e: dict, changes: list, how_tos: list = (), said: list = ()) -> str:
     """Written from what was really kept, not from what was proposed. "" when there is nothing to tell,
     or when the message fails: that is no reason to lose a good night."""
     p, new = e["profile"], [c for c in changes if c["action"] != "remove"]
@@ -212,7 +212,7 @@ def morning(brain, e: dict, changes: list, how_tos: list = ()) -> str:
                       + [f"- How I do this job from now on, {h['title']}: {' '.join(h['steps'])}" for h in how_tos])
     try:
         return brain.ask(e["id"], "night", MORNING.format(name=p["name"], job=f"{p['job_title']} at {p['company']}"),
-                         lines, Morning, "low").message.strip()[:1000]
+                         lines + k.write_in(" ".join(said)), Morning, "low").message.strip()[:1000]
     except BrainError:
         return ""
 
@@ -229,7 +229,7 @@ def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda
     if learned and out["status"] != "kept":       # what to forget still counts when a how-to now holds it
         out.update(changes=[], forget=out["forget"] if out["status"] == "quiet" else [], status="kept")
     if out["status"] == "kept":
-        out["morning"] = morning(brain, e, out["changes"], learned)
+        out["morning"] = morning(brain, e, out["changes"], learned, today)
     return {**out, "skills": skills, "how_tos": tried}
 
 
@@ -245,7 +245,7 @@ def lines(brain, e: dict, day: str, said: list, notebook: list, date: str, scan)
         pages += "\n\n<how_tos>\n" + "\n\n".join(howto.text(s) for s in e["skills"]) + "\n</how_tos>"
     struck = p.get("struck", [])
     out_of = "\n\n<struck_out>\n" + "\n".join(f"- {t}" for t in struck) + "\n</struck_out>" if struck else ""
-    pages += out_of
+    pages += out_of + k.write_in(" ".join(said))
     system = REVIEW.format(name=p["name"], job=f"{p['job_title']} at {p['company']}")
     review = brain.ask(e["id"], "night", system, pages, Review, "high")
     change = lambda r: apply(items, r, said, f"night {date}", scan, struck, e["id"])
