@@ -78,6 +78,10 @@ A web page where a company tells about itself once (three questions), then hires
      path. She said she cannot send email both times. The other company could not see or download the files.
    - The first file takes about 45 seconds, the next ones 5 to 17. One small job and one try per language, so a sign
      that it works, not a measure of how often.
+   - Waking an employee who was switched off and getting an answer took 38 seconds with two waking at once. After
+     compiling Hermes at set-up: 12 seconds, one waking alone. The next answer took 1.3. Opening the chat already
+     starts the waking.
+   - Caching holds over a break: after 6 minutes, 12,067 of 12,137 tokens were read from the cache.
 7. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
 8. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
 9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
