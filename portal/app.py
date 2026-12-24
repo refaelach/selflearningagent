@@ -213,7 +213,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return office.let_go(e["id"])
         return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
                 "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"],
-                "alone": len(store.employees(e["account"])) < 2}
+                "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer}
 
     def files(request, body, account, e):
         if not e["profile"]:

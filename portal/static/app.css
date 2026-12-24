@@ -129,6 +129,14 @@ form.line textarea{font-size:19px;line-height:1.4}
 .files a,.file a{color:var(--ink);text-decoration-thickness:1px;text-underline-offset:4px}.file a{text-decoration:none}.file a:hover{text-decoration:underline}
 .files a{overflow-wrap:anywhere;margin-inline-end:auto}.files small{color:var(--soft);font-size:15px}.files .link{min-height:32px;font-size:15px;color:var(--soft)}
 .full img{margin-top:auto;width:min(92%,58dvh);aspect-ratio:1}
+.steps{list-style:none;padding:0;display:grid;gap:4px;font-size:clamp(18px,1.6vw,22px);text-align:start}
+.steps li{display:flex;align-items:center;gap:12px;min-height:34px;transition:opacity .4s}.steps .later{opacity:.35}
+.steps .mark{flex:none;width:30px;line-height:1;font-weight:600}.steps .done .mark::before{content:"✓"}.steps .dots{gap:4px;padding:0;vertical-align:middle}.steps .dots i{width:6px;height:6px}
+.seat{position:relative;margin-top:auto;width:min(92%,52dvh);aspect-ratio:1;overflow:hidden}
+.full .seat img{width:100%;margin:0;display:block}
+.laptop{position:absolute;inset:auto 21% 0;transform:translateY(115%);transition:transform .7s cubic-bezier(.2,.9,.3,1)}.laptop.here{transform:none}
+.laptop svg{display:block;width:100%}
+.laptop span{position:absolute;inset:6% 16% 20%;display:grid;place-items:center;font-weight:500;font-size:clamp(13px,2.4dvh,22px);line-height:1.15;overflow:hidden;overflow-wrap:anywhere}
 .dots{display:inline-flex;gap:6px;padding:9px 0}
 .dots i{width:9px;height:9px;border-radius:50%;background:var(--ink);animation:dot 1.2s infinite}
 .dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}

@@ -197,6 +197,7 @@ async function employee(id, tab) {
   const e = await api('employees/' + id);
   near = id;
   if (e.status === 'writing') {
+    if (me.computer) return firstDay(e);
     show(h(`.full.moving.c${e.face}`, {}, h('h1', {}, t('{name} is getting to know {company}', { ...e, company: me.account.company })), h('p', {}, t('About a minute')), dots(), face(e.face)));
     return every(2000, async () => { if ((await api('employees/' + id)).status !== 'writing') { route(); return false; } });
   }
@@ -211,6 +212,23 @@ async function employee(id, tab) {
     ready && h('nav', {}, Object.entries(TABS).map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e)))),
     face(e.face)), paper));
   await (ready ? { chat, know, tools, channels }[tab] : review)(e, paper);
+}
+// Someone new gets a computer, opens the company's folder and reads about the company. A line is ticked when it has happened.
+const LAPTOP = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect x="22" y="2" width="156" height="82" rx="8" fill="#f1f1ef" stroke="#1c1c1c" stroke-width="2"/><path d="M6 84h188v5q0 9-9 9H15q-9 0-9-9z" fill="#d9d9d6" stroke="#1c1c1c" stroke-width="2"/></svg>';
+function firstDay(e) {
+  const company = me.account.company, steps = ['Getting a computer', 'Opening the company’s folder', 'Getting to know {company}'];
+  const lines = steps.map(x => h('li', {}, h('span.mark'), t(x, { ...e, company }))), list = h('ol.steps', { ariaLive: 'polite' }, lines);
+  const laptop = h('.laptop', { ariaHidden: 'true' }, h('span', { dir: 'auto' }, company)), wait = dots();
+  laptop.insertAdjacentHTML('afterbegin', LAPTOP);
+  let at = 0;
+  const draw = () => { lines.forEach((li, n) => { li.className = n < at ? 'done' : n > at ? 'later' : ''; }); lines[at] ? lines[at].firstChild.append(wait) : wait.remove(); laptop.classList.toggle('here', at > 0); };
+  show(h(`.full.moving.c${e.face}`, {}, h('h1', {}, t('{name}’s first day', e)), list, h('.seat', {}, face(e.face), laptop)));
+  draw();
+  every(1500, async () => {
+    const now = await api('employees/' + e.id), written = now.status !== 'writing';
+    if (at > 2 || (written && (now.status === 'failed' || !now.has_computer))) { route(); return false; }
+    if (at < 2 ? now.has_computer : written) { at++; draw(); }
+  });
 }
 async function letGo(e) {
   if (!await sure(t('Let {name} go? The chat and everything they know will be deleted, and it can’t be undone.', e), t('Let {name} go', e))) return;

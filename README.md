@@ -27,7 +27,9 @@ A web page where a company tells about itself once (three questions), then hires
 (one short form each). Office manager is the only job for now; the others are shown as coming soon.
 
 1. **Hire**: the model writes who they are, the job and what they know. Every line carries the words it
-   came from; a line nobody said is marked before anyone starts.
+   came from; a line nobody said is marked before anyone starts. Meanwhile the page shows a first day: getting a
+   computer, opening the company's folder, getting to know the company. A step is ticked when it has happened: the
+   computer is really started once and has to answer.
 2. **Chat** in the browser. Each employee is its own full Hermes: own folder, port, key and memory. What it is
    told, it writes down at once, and the person sees it under "New from your chats", to correct or delete; the night
    then moves it into the handbook. Checked live (`experiments/models/remember.py`): 16 of 16 things to keep were

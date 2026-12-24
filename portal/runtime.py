@@ -39,6 +39,24 @@ def computers_off(label: str) -> None:
         print(f"computers: {e!r}", flush=True)
 
 
+def computer_works(settings, eid: str, account: str) -> bool:
+    """Starts the computer a new employee is going to get, the way Hermes will, and opens the company's folder on it."""
+    c = hire.computer(settings, eid, account)
+    try:
+        got = subprocess.run(
+            ["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+             "--user", f"{os.getuid()}:{os.getgid()}", "--cpus", str(c["container_cpu"]), "--memory", f"{c['container_memory']}m",
+             *c["docker_extra_args"], "-v", c["docker_volumes"][0], "-w", c["cwd"], c["docker_image"],
+             "python3", "-c", "import os, docx, openpyxl, xlsxwriter; os.listdir('.')"],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"computer of {eid}: {e!r}", flush=True)
+        return False
+    if got.returncode:
+        print(f"computer of {eid}: {got.stderr[-400:]}", flush=True)
+    return not got.returncode
+
+
 class Desk:
     """One employee's Hermes."""
 
@@ -215,6 +233,9 @@ class Building:
     def __init__(self, settings: Settings, settings_of=None):
         self.settings, self.desks, self.lock = settings, {}, threading.Lock()
         self.settings_of = settings_of or (lambda eid: settings)
+
+    def computer_works(self, eid: str, account: str) -> bool:
+        return computer_works(self.settings, eid, account)
 
     def desk(self, eid: str) -> Desk:
         with self.lock:

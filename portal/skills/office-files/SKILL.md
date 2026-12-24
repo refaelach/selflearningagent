@@ -28,7 +28,9 @@ pdf("/workspace/Letter to Medline.pdf", text)
 ## Steps
 1. Choose the kind. Excel for numbers and lists, Word for text they will still change, PDF for something finished.
    Asked for ".doc"? Make .docx: every Word opens it.
-2. Use only facts you have. What is missing stays an empty cell or a blank line, and you say so. Never fill it in.
+2. Use only facts you have, and never fill in a missing one. Don't hold the file back for questions either: make it now,
+   with a clear blank where the date, the name or the amount goes, and say in one line what to fill in. Ask first only
+   when there is nothing to make without the answer.
 3. Name the file the way people here would call it, in their language.
 4. Run it. The helper prints what is in the file: read that, and check the numbers against the source.
 5. In the chat: the name of the file, the one number or line that matters, and what is missing. Not the whole table again.

@@ -51,6 +51,7 @@ def test_a_locked_computer(tmp_path, monkeypatch):
     o = Office(Settings(data=data, hermes_python=os.environ["HERMES_PYTHON"], computer=os.environ["PORTAL_COMPUTER"]))
     try:
         eid = hired(o)
+        assert o.building.computer_works(eid, o.store.employee(eid)["account"])   # what the first-day page waits for
         company = o.folder(o.store.employee(eid)["account"])
         company.add("prices.txt", b"gloves 12\n")
         os.symlink(data / "portal.db", company.path / "link.txt")

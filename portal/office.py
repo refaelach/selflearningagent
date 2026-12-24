@@ -26,6 +26,7 @@ class Office:
         self.brain = brain or Brain(settings, self.store.used, self.settings_of)
         self.building = building or Building(settings, self.settings_of)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
+        self.has_computer = set()          # new employees whose computer was started and answered
 
     def refresh_all(self) -> None:
         """At start-up: whoever works here gets files made by this version, with the model of today. An open
@@ -87,7 +88,16 @@ class Office:
         threading.Thread(target=self.write, args=(eid, answers, tz), daemon=True).start()
         return eid
 
+    def set_up(self, eid: str) -> None:
+        """The computer of someone new, tried before the first day. The page shows it when it is really there."""
+        account = self.store.employee(eid)["account"]
+        self.folder(account)
+        if self.building.computer_works(eid, account):
+            self.has_computer.add(eid)
+
     def write(self, eid: str, answers: dict, tz: str) -> None:
+        if self.settings.computer:
+            threading.Thread(target=self.set_up, args=(eid,), daemon=True).start()
         try:
             profile, items = hire.write(self.brain, eid, answers, *(self.store.employee(eid)[f] for f in ("shared", "company")))
             bad = set(self.building.scan([i["text"] for i in items]))

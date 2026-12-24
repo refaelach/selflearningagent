@@ -59,6 +59,10 @@ const HE = {
   'Next': 'הלאה',
   '{name} is getting to know {company}': '{name} {לומדת|לומד} להכיר את {company}',
   'About a minute': 'עוד דקה וזה מוכן',
+  '{name}’s first day': 'היום הראשון של {name}',
+  'Getting a computer': '{מקבלת|מקבל} מחשב',
+  'Opening the company’s folder': '{פותחת|פותח} את התיקייה של החברה',
+  'Getting to know {company}': '{לומדת|לומד} להכיר את {company}',
   'That didn’t work': 'אופס, זה לא הצליח',
   'Try again': 'לנסות שוב',
   // before the start

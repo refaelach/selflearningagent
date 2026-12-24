@@ -62,6 +62,11 @@ class FakeBuilding(Building):
     def desk(self, eid):
         return self.desks.setdefault(eid, FakeDesk(self.settings.data / "employees" / eid, self.settings))
 
+    def computer_works(self, eid, account):
+        return self.works
+
+    works = True
+
     def scan(self, texts):
         return [n for n, t in enumerate(texts) if "ignore previous instructions" in t.lower()]
 
@@ -1011,3 +1016,22 @@ def test_files_made_during_an_answer_are_shown_under_it(tmp_path, monkeypatch):
     assert settings["terminal"]["backend"] == "docker" and settings["terminal"]["docker_network"] is False
     assert settings["terminal"]["docker_volumes"] == [f"{folder.path}:/workspace"]
     assert (home / "skills/office-files/SKILL.md").exists() and "# Your computer" in (home / "SOUL.md").read_text()
+
+
+def test_a_new_employee_gets_a_computer_only_if_it_works(tmp_path):
+    for works in (True, False):
+        o = office(tmp_path / str(works), computer="office-computer:test")
+        o.building.works = works
+        with TestClient(create(o, watch=False)) as c:
+            c.post("/api/signup", json={"company": "Carmel", "email": "maya@example.com", "password": "long enough"})
+            eid = c.post("/api/employees", json={"answers": story.ANSWERS}).json()["id"]
+            until(lambda: c.get(f"/api/employees/{eid}").json()["status"] == "review")      # hired either way
+            if works:
+                until(lambda: c.get(f"/api/employees/{eid}").json()["has_computer"])
+            else:
+                time.sleep(.2)
+                assert c.get(f"/api/employees/{eid}").json()["has_computer"] is False
+
+
+def test_people_never_see_where_the_folder_is():
+    assert "never write /workspace" in k.soul({"name": "Noa", "job_title": "Office manager", "company": "Carmel", "job": "x", "character": "x"}, True)
