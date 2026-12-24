@@ -70,6 +70,21 @@ assistant that wrote it, knowing which model wrote what (`results.json`, with th
   wrong in both Hebrew runs, gpt-oss-120b asked the wrong person for an approval, gpt-oss-20b approved
   discounts that need the owner.
 - Sonnet 4.6 chatted without thinking first (the harness's default for it); the other two always think.
+- The live site now runs Sonnet 4.6 with thinking on. Orders added up right in Hebrew, two employees, ten orders a round:
+
+| | Totals right |
+|---|---|
+| No thinking | 0/10 |
+| Thinking on medium | 5/10 |
+| Medium, plus "work it out before you write a total" in the employee's file | 8/10 |
+| High, plus that line (what is live; new order numbers) | 9/10 |
+
+  Still not safe for money without a check: a calculator tool is the real fix, and is not built. The first three
+  rounds used the same orders in one chat, so the 8 may be flattered by the employee seeing its earlier answers.
+- Next-day exam with thinking on medium: 40/44. Misses: one wrong total, one list not sorted, one route day not
+  known, one message not written. Not rerun on high.
+- Cost of thinking on high: about $0.002 more per message (estimate from ten sums), so about $8.70 a month
+  instead of $7.40. Hires and nights always thought, so they did not change.
 - Not run: Sonnet 5.6 and OpenAI's paid models. Amazon has not opened them for this account.
 
 ## One night
