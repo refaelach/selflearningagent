@@ -1,0 +1,222 @@
+"""The employees at work: one Hermes process each, with its own folder, port and key. Started by the
+first message, stopped after a while without one. Nothing here is shared between two employees."""
+import http.client
+import json
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from portal import hire
+from portal.settings import Settings
+
+LAUNCH = Path(__file__).with_name("hermes_launch.py")
+SEP = "\n§\n"                      # how Hermes separates the entries of its notebook
+# Hermes gets these from the portal's environment and nothing else.
+PASS = ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "HTTPS_PROXY", "NO_PROXY",
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_ENDPOINT_URL",
+        "ANTHROPIC_BEDROCK_BASE_URL")
+
+
+class DeskError(RuntimeError):
+    """Carries a sentence a customer can read."""
+
+
+class Desk:
+    """One employee's Hermes."""
+
+    def __init__(self, home: Path, settings: Settings):
+        self.home, self.settings, self.key = home, settings, secrets.token_urlsafe(32)
+        self.process, self.port, self.used, self.lock = None, 0, time.time(), threading.RLock()
+
+    def write(self, e: dict) -> None:
+        work = self.home / "work"
+        for d in (work, self.home / "memories"):
+            d.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.home, 0o700)
+        for path, text in hire.files(e, self.settings.model_id, self.settings.region, str(work)).items():
+            tmp = self.home / (path + ".new")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, self.home / path)
+        user = self.home / "memories" / "USER.md"
+        if not user.exists():
+            user.write_text(SEP.join(e["profile"].get("boss", [])), encoding="utf-8")
+
+    def notebook(self) -> list:
+        out = []
+        for name in ("MEMORY.md", "USER.md"):
+            p = self.home / "memories" / name
+            if p.exists():
+                out += [t.strip() for t in p.read_text(encoding="utf-8").split(SEP) if t.strip()]
+        return out
+
+    def forget(self, lines: list) -> dict:
+        """Take these lines out of the notebook; -> the files as they were, for undo."""
+        before = {}
+        for name in ("MEMORY.md", "USER.md"):
+            p = self.home / "memories" / name
+            if p.exists():
+                before[name] = p.read_text(encoding="utf-8")
+                left = [t for t in before[name].split(SEP) if t.strip() and t.strip() not in lines]
+                p.write_text(SEP.join(left), encoding="utf-8")
+        return before
+
+    def remember(self, before: dict) -> None:
+        """Undo of `forget`: the old lines come back, and anything written since stays."""
+        for name, text in before.items():
+            p = self.home / "memories" / name
+            now = p.read_text(encoding="utf-8").split(SEP) if p.exists() else []
+            old = [t for t in text.split(SEP) if t.strip()]
+            p.write_text(SEP.join(old + [t for t in now if t.strip() and t not in old]), encoding="utf-8")
+
+    # ---- the process ----
+
+    def env(self) -> dict:
+        return {**{v: os.environ[v] for v in PASS if v in os.environ}, "HOME": str(self.home),
+                "HERMES_HOME": str(self.home), "AWS_REGION": self.settings.region, "PYTHONDONTWRITEBYTECODE": "1",
+                "HERMES_DISABLE_LAZY_INSTALLS": "1",      # or it downloads plugins into every home by itself
+                "API_SERVER_ENABLED": "true", "API_SERVER_HOST": "127.0.0.1", "API_SERVER_PORT": str(self.port),
+                "API_SERVER_KEY": self.key}
+
+    def running(self) -> bool:
+        return self.process is not None and self.process.poll() is None
+
+    def start(self, wait: float = 90) -> None:
+        with self.lock:
+            if self.running():
+                return
+            if self.settings.missing():
+                raise DeskError(self.settings.missing())
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                self.port = s.getsockname()[1]
+            with open(self.home / "hermes.log", "ab") as log:
+                self.process = subprocess.Popen(
+                    [self.settings.hermes_python, str(LAUNCH), "run"], env=self.env(), cwd=self.home / "work",
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            end = time.time() + wait
+            while time.time() < end and self.running():
+                try:
+                    if self.call("GET", "/health", timeout=2)[0] == 200:
+                        return
+                except OSError:
+                    time.sleep(0.25)
+            self.stop()
+            raise DeskError("The employee could not start. The reason is in its log.")
+
+    def stop(self) -> None:
+        with self.lock:
+            p, self.process = self.process, None
+            if p is None or p.poll() is not None:
+                return
+            os.killpg(p.pid, signal.SIGTERM)
+            try:
+                p.wait(25)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait(5)
+
+    def _open(self, method: str, path: str, body, timeout: float):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        c.request(method, path, None if body is None else json.dumps(body),
+                  {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+        return c, c.getresponse()
+
+    def call(self, method: str, path: str, body=None, timeout: float = 30) -> tuple:
+        c, r = self._open(method, path, body, timeout)
+        try:
+            return r.status, r.read().decode("utf-8", "replace")
+        finally:
+            c.close()
+
+    # ---- one message ----
+
+    def chat(self, session: str, text: str, timeout: float = 900):
+        """Yields ("text", part), ("doing", tool) and at the end ("done", {text, usage}). Hermes says
+        when it is alive every few seconds, so `timeout` is silence, not length."""
+        self.start()
+        self.used = time.time()
+        status, answer = self.call("POST", "/api/sessions", {"id": session})
+        if status not in (201, 409):              # 409: today's session is already there
+            raise DeskError("The employee could not open the conversation.")
+        c, r = self._open("POST", f"/api/sessions/{session}/chat/stream", {"message": text}, timeout)
+        try:
+            if r.status != 200:
+                raise DeskError("The employee is busy. Try again in a moment.")
+            name, final, usage, failed = "", None, {}, ""
+            for raw in r:
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                if line.startswith("event: "):
+                    name = line[7:]
+                elif line.startswith("data: "):
+                    d = json.loads(line[6:])
+                    if name == "assistant.delta":
+                        yield "text", d.get("delta", "")
+                    elif name == "tool.started":
+                        yield "doing", d.get("tool_name") or ""
+                    elif name == "assistant.completed":
+                        final = d.get("content") or ""
+                    elif name.startswith("run.") and "usage" in d:
+                        usage, failed = d["usage"] or {}, "" if name == "run.completed" else name
+                    elif name == "error":
+                        failed = "error"
+            if failed or not final:
+                raise DeskError("The model did not answer. Try again in a moment.")
+            yield "done", {"text": final, "usage": usage}
+        except (OSError, http.client.HTTPException) as e:
+            raise DeskError("The connection to the employee was lost. Try again.") from e
+        finally:
+            c.close()
+            self.used = time.time()
+
+
+class Building:
+    """All the desks."""
+
+    def __init__(self, settings: Settings):
+        self.settings, self.desks, self.lock = settings, {}, threading.Lock()
+
+    def desk(self, eid: str) -> Desk:
+        with self.lock:
+            if eid not in self.desks:
+                self.desks[eid] = Desk(self.settings.data / "employees" / eid, self.settings)
+            return self.desks[eid]
+
+    def close_desk(self, eid: str) -> None:
+        d = self.desk(eid)
+        d.stop()
+        shutil.rmtree(d.home, ignore_errors=True)
+        with self.lock:
+            self.desks.pop(eid, None)
+
+    def stop_idle(self, busy=lambda eid: False) -> None:
+        for eid, d in list(self.desks.items()):
+            if d.running() and not busy(eid) and time.time() - d.used > self.settings.idle_minutes * 60:
+                d.stop()
+
+    def stop(self) -> None:
+        threads = [threading.Thread(target=d.stop) for d in list(self.desks.values())]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    def scan(self, texts: list) -> list:
+        """Positions of the lines that would make Hermes refuse the whole handbook."""
+        if not texts:
+            return []
+        if self.settings.missing():
+            raise DeskError(self.settings.missing())
+        r = subprocess.run([self.settings.hermes_python, str(LAUNCH), "scan"], input=json.dumps(texts),
+                           capture_output=True, text=True, timeout=60, cwd=self.settings.data,
+                           env={"PATH": os.environ.get("PATH", ""), "HERMES_HOME": str(self.settings.data / "scan"),
+                                "HOME": str(self.settings.data)})
+        if r.returncode:
+            raise DeskError("The handbook could not be checked.")
+        return json.loads(r.stdout.strip().splitlines()[-1])

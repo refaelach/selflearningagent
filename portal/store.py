@@ -1,0 +1,167 @@
+"""One SQLite file. Every read and write of an employee's things names the company it belongs to."""
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+SCHEMA = """
+create table if not exists accounts(
+  id text primary key, company text not null, email text not null unique, password text not null, created real);
+create table if not exists logins(token text primary key, account text not null references accounts(id), expires real);
+create table if not exists employees(
+  id text primary key, account text not null references accounts(id), status text not null, answers text not null,
+  profile text not null default '{}', knowledge text not null default '[]', carry text not null default '[]',
+  session integer not null default 1, nights_on integer not null default 1, slept_to integer not null default 0,
+  error text not null default '', created real);
+create table if not exists messages(
+  id integer primary key autoincrement, employee text not null references employees(id), who text not null,
+  text text not null, status text not null default 'done', channel text not null default 'web',
+  did text not null default '[]', created real);
+create table if not exists nights(
+  id integer primary key autoincrement, employee text not null references employees(id), status text not null,
+  report text not null default '{}', before text not null default '{}', started real, ended real);
+create table if not exists usage(
+  employee text not null, kind text not null, tokens_in integer, tokens_out integer, created real);
+create index if not exists messages_by on messages(employee, id);
+create index if not exists nights_by on nights(employee, id);
+"""
+JSON_COLUMNS = {"answers", "profile", "knowledge", "carry", "did", "report", "before"}
+
+
+def _row(r) -> dict:
+    return {k: json.loads(r[k]) if k in JSON_COLUMNS else r[k] for k in r.keys()}
+
+
+def _hash(password: str, salt: bytes = None) -> str:
+    salt = salt or os.urandom(16)
+    return salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1).hex()
+
+
+class Store:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        with self._lock, self._db:
+            self._db.execute("pragma journal_mode=wal")
+            self._db.executescript(SCHEMA)
+        os.chmod(path, 0o600)
+
+    def _all(self, sql: str, *args) -> list:
+        with self._lock:
+            return [_row(r) for r in self._db.execute(sql, args).fetchall()]
+
+    def _one(self, sql: str, *args):
+        return next(iter(self._all(sql, *args)), None)
+
+    def _do(self, sql: str, *args) -> sqlite3.Cursor:
+        with self._lock, self._db:
+            return self._db.execute(sql, args)
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # ---- companies and logins ----
+
+    def sign_up(self, company: str, email: str, password: str) -> str:
+        aid = secrets.token_hex(8)
+        try:
+            self._do("insert into accounts values(?,?,?,?,?)", aid, company, email.lower(), _hash(password), time.time())
+        except sqlite3.IntegrityError:
+            raise ValueError("There is already an account with this email.") from None
+        return aid
+
+    def check_password(self, email: str, password: str):
+        a = self._one("select * from accounts where email=?", email.lower())
+        good = a["password"] if a else _hash("x")          # as slow for an unknown email
+        same = secrets.compare_digest(_hash(password, bytes.fromhex(good.split(":")[0])), good)
+        return a["id"] if a and same else None
+
+    def log_in(self, account: str, days: int = 30) -> str:
+        token = secrets.token_urlsafe(32)
+        self._do("delete from logins where expires<?", time.time())
+        self._do("insert into logins values(?,?,?)", hashlib.sha256(token.encode()).hexdigest(), account,
+                 time.time() + days * 86400)
+        return token
+
+    def account(self, token: str):
+        return self._one("select a.id, a.company, a.email from logins l join accounts a on a.id=l.account "
+                         "where l.token=? and l.expires>?",
+                         hashlib.sha256((token or "").encode()).hexdigest(), time.time())
+
+    def log_out(self, token: str) -> None:
+        self._do("delete from logins where token=?", hashlib.sha256((token or "").encode()).hexdigest())
+
+    # ---- employees ----
+
+    def hire(self, account: str, answers: dict) -> str:
+        eid = secrets.token_hex(8)
+        self._do("insert into employees(id,account,status,answers,created) values(?,?,?,?,?)",
+                 eid, account, "writing", json.dumps(answers, ensure_ascii=False), time.time())
+        return eid
+
+    def employees(self, account: str = None) -> list:
+        if account is None:
+            return self._all("select * from employees order by created")
+        return self._all("select * from employees where account=? order by created", account)
+
+    def employee(self, eid: str, account: str = None):
+        """account: whose employee it must be. None only for the portal's own work (nights, replies)."""
+        e = self._one("select * from employees where id=?", eid)
+        return e if e and (account is None or e["account"] == account) else None
+
+    def update(self, eid: str, **values) -> None:
+        cols = [k for k in values if k in {"status", "answers", "profile", "knowledge", "carry", "session",
+                                           "nights_on", "slept_to", "error"}]
+        if len(cols) != len(values):
+            raise KeyError(sorted(set(values) - set(cols)))
+        self._do(f"update employees set {', '.join(c + '=?' for c in cols)} where id=?",
+                 *[json.dumps(values[c], ensure_ascii=False) if c in JSON_COLUMNS else values[c] for c in cols], eid)
+
+    def remove(self, eid: str) -> None:
+        with self._lock, self._db:
+            for table in ("messages", "nights", "usage"):
+                self._db.execute(f"delete from {table} where employee=?", (eid,))
+            self._db.execute("delete from employees where id=?", (eid,))
+
+    # ---- the conversation ----
+
+    def say(self, eid: str, who: str, text: str, status: str = "done", channel: str = "web") -> int:
+        return self._do("insert into messages(employee,who,text,status,channel,created) values(?,?,?,?,?,?)",
+                        eid, who, text, status, channel, time.time()).lastrowid
+
+    def finish(self, mid: int, text: str, status: str = "done", did: list = ()) -> None:
+        self._do("update messages set text=?, status=?, did=? where id=?",
+                 text, status, json.dumps(list(did), ensure_ascii=False), mid)
+
+    def messages(self, eid: str, after: int = 0, limit: int = 200) -> list:
+        return self._all("select * from (select * from messages where employee=? and id>? order by id desc limit ?) "
+                         "order by id", eid, after, limit)
+
+    # ---- nights ----
+
+    def begin_night(self, eid: str) -> int:
+        return self._do("insert into nights(employee,status,started) values(?,?,?)", eid, "asleep", time.time()).lastrowid
+
+    def end_night(self, nid: int, status: str, report: dict, before: dict = None) -> None:
+        self._do("update nights set status=?, report=?, before=?, ended=? where id=?", status,
+                 json.dumps(report, ensure_ascii=False), json.dumps(before or {}, ensure_ascii=False), time.time(), nid)
+
+    def nights(self, eid: str) -> list:
+        return self._all("select * from nights where employee=? order by id desc", eid)
+
+    def used(self, eid: str, kind: str, tokens_in: int, tokens_out: int) -> None:
+        self._do("insert into usage values(?,?,?,?,?)", eid, kind, tokens_in, tokens_out, time.time())
+
+    def after_restart(self) -> None:
+        """What was under way when the portal stopped did not finish; say so instead of waiting forever."""
+        self._do("update messages set status='failed' where status='typing'")
+        self._do("update nights set status='failed', ended=? where status='asleep'", time.time())
+        self._do("update employees set status='failed', error='The portal restarted while writing the files.' "
+                 "where status='writing'")

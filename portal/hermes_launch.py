@@ -1,0 +1,30 @@
+"""Starts Hermes for one employee. Runs under Hermes's own Python, never the portal's.
+
+  python hermes_launch.py run    the employee's gateway (chat over HTTP on 127.0.0.1)
+  python hermes_launch.py scan   stdin: JSON list of texts; stdout: the positions Hermes would block
+
+Hermes is used as it is; the one thing set here is that the newest Claude models can't have thinking
+turned off, which this Hermes version does not know yet (it would send the setting and get an error)."""
+import json
+import sys
+
+THINKING_ALWAYS_ON = ("claude-opus-5-6", "claude-sonnet-5-6")
+
+
+def run() -> None:
+    from agent import anthropic_adapter as a
+    a._MANDATORY_THINKING_CLAUDE_SUBSTRINGS += THINKING_ALWAYS_ON
+    sys.argv = ["hermes", "gateway", "run"]
+    from hermes_cli.main import main
+    main()
+
+
+def scan() -> None:
+    """A handbook with one blocked line would be blocked whole, so such lines are found first."""
+    from agent.prompt_builder import _scan_context_content
+    texts = json.load(sys.stdin)
+    json.dump([i for i, t in enumerate(texts) if _scan_context_content(t, "AGENTS.md") != t], sys.stdout)
+
+
+if __name__ == "__main__":
+    {"run": run, "scan": scan}[sys.argv[1]]()

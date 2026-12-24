@@ -1,0 +1,74 @@
+"""What an employee knows: a list of short lines, each with where it came from. The list in the database
+is the truth; the files Hermes reads are written from it."""
+import re
+
+KINDS = {"fact": "What is true here", "rule": "How things are done here",
+         "preference": "How people like things", "open": "Still open"}
+
+
+def item(items: list, kind: str, text: str, source: str, quote: str = "", checked: bool = True) -> dict:
+    if kind not in KINDS:
+        raise ValueError(kind)
+    n = 1 + max([int(i["id"][1:]) for i in items], default=0)
+    return {"id": f"k{n}", "kind": kind, "text": " ".join(text.split()), "source": source,
+            "quote": " ".join(quote.split()), "checked": checked}
+
+
+def flat(text: str) -> str:
+    """Letters and digits only, lower case: a quote matches whatever the punctuation or line breaks."""
+    return " ".join(re.findall(r"\w+", text.lower()))
+
+
+def said(quote: str, texts: list) -> bool:
+    """Was this really said? At least three words (or the whole of a shorter message), in one text."""
+    q = flat(quote)
+    return bool(q) and any(f" {q} " in f" {flat(t)} " and (len(q.split()) >= 3 or q == flat(t)) for t in texts)
+
+
+def _luhn(digits: str) -> bool:
+    d = [int(c) for c in reversed(digits)]
+    return (sum(d[0::2]) + sum(sum(divmod(2 * x, 10)) for x in d[1::2])) % 10 == 0
+
+
+SECRET = re.compile(r"(password|passcode|pin code|cvv|api[ _-]?key|secret key|סיסמ[אה]|סיסמת)\b\W*(is|are|=|:|היא)?\W*\S*\d", re.I)
+
+
+def secret(text: str) -> bool:
+    """Passwords and card numbers are never kept in what an employee knows."""
+    cards = [re.sub(r"\D", "", m) for m in re.findall(r"\b\d(?:[ -]?\d){12,18}\b", text)]
+    return bool(SECRET.search(text)) or any(_luhn(c) for c in cards)
+
+
+def handbook(profile: dict, items: list, carry: list = ()) -> str:
+    """AGENTS.md: the handbook the employee reads at the start of every day."""
+    out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
+           "This is what you know about this business. It was checked, and it is newer than anything you "
+           "remember from an older conversation. If something is not here and nobody told you, say that you "
+           "don't know it yet and ask.", "", "## Your job", profile["job"]]
+    for kind, title in KINDS.items():
+        lines = [f"- {i['text']}" for i in items if i["kind"] == kind]
+        if lines:
+            out += ["", f"## {title}", *lines]
+    out += ["", "## What you can do today",
+            "You can talk, think, write drafts and remember. You are not connected to any outside tool yet: "
+            "no email, calendar, files, payments or office systems. When a task needs one, prepare everything "
+            "in the chat (the email text, the table, the checklist) and say clearly that a person has to send "
+            "or enter it. Never say that you sent, saved, booked or paid something."]
+    if carry:
+        out += ["", "## How the last conversation ended",
+                *[f"- {'You' if m['who'] == 'employee' else 'They'} said: {' '.join(m['text'].split())[:600]}"
+                  for m in carry]]
+    return "\n".join(out) + "\n"
+
+
+def soul(profile: dict) -> str:
+    """SOUL.md: who the employee is. The last part is ours, not the model's, and is the same for everyone."""
+    return "\n".join([
+        f"You are {profile['name']}, {profile['job_title']} at {profile['company']}.", "", profile["character"], "",
+        "# What you always do",
+        "- If you are not sure, you say so and ask. You never make up a name, a number, an address or a date.",
+        "- When someone tells you that something changed, the new version is the right one.",
+        "- Before anything that costs money, goes outside the company or can't be undone, you ask for a clear yes.",
+        "- You are an AI employee. You say so if anyone asks.",
+        "- Your messages are short and plain. You answer in the language you were written to in.",
+        "- You don't talk about your files, tools or how you are built."]) + "\n"

@@ -22,6 +22,26 @@ Built on the sleep/dreaming engine from `refaelach/zero-day-proof` and the paper
 LoRA setup carries over) + this sleep cycle. Bigger model (Hermes 4 70B) and MoE (Nemotron 3 Nano)
 come after the first result.
 
+## The MVP: hire an AI employee (`portal/`)
+A web page where a company answers seven questions and gets an employee it can talk to.
+
+1. **Hire**: the model writes who they are, the job and what they know. Every line carries the words it
+   came from; a line nobody said is marked before anyone starts.
+2. **Chat** in the browser. Each employee is its own full Hermes: own folder, port, key and memory.
+3. **Night**: a hosted model can't be trained by us, so the employee learns in its handbook. It goes over the
+   day, proposes changes with quotes (code drops what nobody said), and takes the same test with the old and
+   the new handbook. Only a night that does at least as well is kept, and it can be undone.
+4. **Tools** are shown as coming soon. Until then: no shell, files, browser or email.
+
+Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
+`HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open
+http://127.0.0.1:8000. Settings: `portal/settings.py`. The model is `EMPLOYEE_MODEL` in `sleepcycle/config.py`,
+empty until the owner approves one.
+
+Not done yet: no real model has been called (tests use the real Hermes with a scripted model, so they show
+that the parts work, not how good the employee is); employees are separate processes but not separate
+containers, which must come before a second customer; no hosting, password reset or WhatsApp.
+
 ## One night
 
 ```

@@ -1,0 +1,47 @@
+"""Everything the portal is told from outside, read once from the environment."""
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from sleepcycle.config import EMPLOYEE_MODEL
+
+BANNED = ("deepseek", "qwen", "kimi", "moonshot", "glm", "zhipu", "minimax")   # owner's standing rule
+
+
+@dataclass(frozen=True)
+class Settings:
+    data: Path                      # the database and every employee's own folder
+    model: str = EMPLOYEE_MODEL
+    region: str = "us-east-1"
+    hermes_python: str = ""         # the Python that Hermes is installed in
+    invite: str = ""                # signing up needs this word when it is set
+    idle_minutes: int = 20          # an employee nobody talks to is switched off (it wakes on a message)
+    night_hour: int = 2             # local hour at which employees sleep
+    secure_cookie: bool = True      # False only on 127.0.0.1
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        e = os.environ
+        return cls(data=Path(e.get("PORTAL_DATA", "runs/portal")).resolve(),
+                   model=e.get("PORTAL_MODEL", EMPLOYEE_MODEL), region=e.get("AWS_REGION", "us-east-1"),
+                   hermes_python=e.get("HERMES_PYTHON", ""), invite=e.get("PORTAL_INVITE", ""),
+                   idle_minutes=int(e.get("PORTAL_IDLE_MINUTES", "20")),
+                   night_hour=int(e.get("PORTAL_NIGHT_HOUR", "2")),
+                   secure_cookie=e.get("PORTAL_INSECURE_COOKIE", "") != "1")
+
+    def __post_init__(self):
+        if any(b in self.model.lower() for b in BANNED):
+            raise ValueError("this model is not allowed in any role")
+
+    @property
+    def model_id(self) -> str:
+        """The id Amazon Bedrock knows it by: the worldwide endpoint, 10% cheaper than a regional one."""
+        return self.model if "anthropic." in self.model else f"global.anthropic.{self.model}"
+
+    def missing(self) -> str:
+        """What still has to be set before an employee can work, in plain words; "" = nothing."""
+        if not self.model:
+            return "No model has been chosen yet."
+        if not self.hermes_python:
+            return "Hermes is not installed on this machine (HERMES_PYTHON is not set)."
+        return ""

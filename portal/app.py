@@ -1,0 +1,244 @@
+"""The web page's server.   python -m portal.app   then open http://127.0.0.1:8000"""
+import contextlib
+import json
+import os
+import queue
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from portal import hire
+from portal.brain import BrainError
+from portal.knowledge import KINDS
+from portal.office import Office
+from portal.runtime import DeskError
+from portal.settings import Settings
+
+STATIC = Path(__file__).with_name("static")
+COOKIE = "portal"
+HEADERS = {"Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data:; "
+                                      "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+           "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
+
+
+class Refused(Exception):
+    def __init__(self, status: int, text: str):
+        self.status, self.text = status, text
+
+
+class Tries:
+    """At most `most` wrong passwords per email in ten minutes."""
+
+    def __init__(self, most: int = 8):
+        self.most, self.seen, self.lock = most, {}, threading.Lock()
+
+    def check(self, who: str, wrong: bool = False) -> None:
+        with self.lock:
+            now = time.time()
+            self.seen = {w: [t for t in ts if now - t < 600] for w, ts in self.seen.items()}
+            if len(self.seen.get(who, [])) >= self.most:
+                raise Refused(429, "Too many tries. Wait ten minutes.")
+            if wrong:
+                self.seen.setdefault(who, []).append(now)
+
+
+def create(office: Office, watch: bool = True) -> Starlette:
+    store, settings, tries = office.store, office.settings, Tries()
+
+    def api(fn, public: bool = False):
+        """Every request: who is it, is it from our own page, and is this employee theirs."""
+        async def run(request):
+            try:
+                body = {}
+                if request.method != "GET":
+                    origin = request.headers.get("origin")
+                    if origin and urlparse(origin).netloc != request.headers.get("host"):
+                        raise Refused(403, "This request came from another site.")
+                    if not request.headers.get("content-type", "").startswith("application/json"):
+                        raise Refused(415, "JSON only.")
+                    raw = b""
+                    async for part in request.stream():
+                        raw += part
+                        if len(raw) > 100_000:
+                            raise Refused(413, "Too long.")
+                    body = json.loads(raw or b"{}")
+                    if not isinstance(body, dict):
+                        raise Refused(400, "Not a valid request.")
+                account = await run_in_threadpool(store.account, request.cookies.get(COOKIE, ""))
+                if not public and not account:
+                    raise Refused(401, "Please log in.")
+                e = None
+                if "eid" in request.path_params:
+                    e = await run_in_threadpool(store.employee, request.path_params["eid"], account["id"])
+                    if not e:
+                        raise Refused(404, "Not found.")
+                out = await run_in_threadpool(fn, request, body, account, e)
+                r = out if isinstance(out, Response) else JSONResponse(out if out is not None else {"ok": True})
+            except Refused as x:
+                r = JSONResponse({"error": x.text}, x.status)
+            except json.JSONDecodeError:
+                r = JSONResponse({"error": "Not a valid request."}, 400)
+            except (ValueError, BrainError, DeskError) as x:
+                r = JSONResponse({"error": str(x)}, 400)
+            r.headers.update({**HEADERS, "Cache-Control": "no-store"})
+            return r
+        return run
+
+    # ---- accounts ----
+
+    def logged_in(account: str) -> Response:
+        r = JSONResponse({"ok": True})
+        r.set_cookie(COOKIE, store.log_in(account), max_age=30 * 86400, httponly=True, samesite="lax",
+                     secure=settings.secure_cookie)
+        return r
+
+    def signup(request, body, account, e):
+        company, email, password = (str(body.get(f, "")).strip() for f in ("company", "email", "password"))
+        if settings.invite and body.get("invite") != settings.invite:
+            tries.check("invite", wrong=True)
+            raise Refused(403, "This invite code is not right.")
+        if not company or len(company) > 120 or "@" not in email or len(email) > 200:
+            raise ValueError("Please fill in the company and your email.")
+        if not 8 <= len(password) <= 200:
+            raise ValueError("The password needs at least 8 characters.")
+        return logged_in(store.sign_up(company, email, password))
+
+    def login(request, body, account, e):
+        email = str(body.get("email", "")).strip().lower()[:200]
+        tries.check(email)
+        found = store.check_password(email, str(body.get("password", ""))[:200])
+        if not found:
+            tries.check(email, wrong=True)
+            raise Refused(403, "The email or the password is not right.")
+        return logged_in(found)
+
+    def logout(request, body, account, e):
+        store.log_out(request.cookies.get(COOKIE, ""))
+        r = JSONResponse({"ok": True})
+        r.delete_cookie(COOKIE)
+        return r
+
+    def me(request, body, account, e):
+        return {"account": account and {f: account[f] for f in ("company", "email")}, "missing": settings.missing(),
+                "invite": bool(settings.invite), "questions": hire.QUESTIONS, "kinds": KINDS,
+                "night_hour": settings.night_hour}
+
+    # ---- employees ----
+
+    def card(e: dict) -> dict:
+        nights = store.nights(e["id"])
+        return {"id": e["id"], "status": e["status"], "error": e["error"], "name": e["profile"].get("name", ""),
+                "job_title": e["profile"].get("job_title", "") or e["answers"].get("job", ""),
+                "asleep": bool(nights and nights[0]["status"] == "asleep"), "nights_on": bool(e["nights_on"])}
+
+    def employees(request, body, account, e):
+        if request.method == "GET":
+            return [card(x) for x in store.employees(account["id"])]
+        return {"id": office.hire(account["id"], body.get("answers") or {}, str(body.get("tz", "")))}
+
+    def employee(request, body, account, e):
+        if request.method == "DELETE":
+            return office.let_go(e["id"])
+        return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f != "tz"},
+                "knowledge": e["knowledge"]}
+
+    def files(request, body, account, e):
+        if not e["profile"]:
+            return []
+        home = office.building.desk(e["id"]).home
+        got = hire.files(e, settings.model_id, settings.region, str(home / "work"))
+        notes = office.building.desk(e["id"]).notebook()
+        return [{"name": "SOUL.md", "about": "Who they are", "text": got["SOUL.md"]},
+                {"name": "AGENTS.md", "about": "Their handbook, read every morning", "text": got["work/AGENTS.md"]},
+                {"name": "Notebook", "about": "Their own notes until the night",
+                 "text": "\n".join(f"- {n}" for n in notes) or "(empty)"}]
+
+    def switch(request, body, account, e):
+        store.update(e["id"], nights_on=int(bool(body.get("on"))))
+
+    def knowledge(request, body, account, e):
+        office.know(e["id"], *(str(body.get(f, "")) for f in ("action", "item", "kind", "text")))
+
+    def messages(request, body, account, e):
+        after = request.query_params.get("after", "0")
+        if after == "0":
+            office.wake(e["id"])
+        return [{f: m[f] for f in ("id", "who", "text", "status", "did", "created")}
+                for m in store.messages(e["id"], int(after) if after.isdigit() else 0)]
+
+    def chat(request, body, account, e):
+        mid, parts = office.receive(e["id"], str(body.get("text", "")))
+
+        def stream():
+            yield f"data: {json.dumps({'id': mid})}\n\n"
+            while True:
+                try:
+                    part = parts.get(timeout=15)
+                except queue.Empty:
+                    yield ": still here\n\n"
+                    continue
+                yield f"data: {json.dumps(part, ensure_ascii=False)}\n\n"
+                if "done" in part:
+                    return
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+    def nights(request, body, account, e):
+        got = store.nights(e["id"])
+        last = next((n["id"] for n in got if n["status"] == "kept"), None)
+        return [{**{f: n[f] for f in ("id", "status", "started", "ended", "report")}, "can_undo": n["id"] == last}
+                for n in got[:60]]
+
+    def index(request):
+        return FileResponse(STATIC / "index.html", headers={**HEADERS, "Cache-Control": "no-cache"})
+
+    one = "/api/employees/{eid}"
+    routes = [
+        Route("/", index), Mount("/static", StaticFiles(directory=STATIC)),
+        Route("/api/me", api(me, public=True)),
+        Route("/api/signup", api(signup, public=True), methods=["POST"]),
+        Route("/api/login", api(login, public=True), methods=["POST"]),
+        Route("/api/logout", api(logout, public=True), methods=["POST"]),
+        Route("/api/employees", api(employees), methods=["GET", "POST"]),
+        Route(one, api(employee), methods=["GET", "DELETE"]),
+        Route(one + "/files", api(files)),
+        Route(one + "/edit", api(lambda r, b, a, e: office.edit(e["id"], b)), methods=["POST"]),
+        Route(one + "/again", api(lambda r, b, a, e: office.again(e["id"])), methods=["POST"]),
+        Route(one + "/start", api(lambda r, b, a, e: office.start(e["id"])), methods=["POST"]),
+        Route(one + "/knowledge", api(knowledge), methods=["POST"]),
+        Route(one + "/messages", api(messages)),
+        Route(one + "/chat", api(chat), methods=["POST"]),
+        Route(one + "/nights", api(nights)),
+        Route(one + "/nights_on", api(switch), methods=["POST"]),
+        Route(one + "/sleep", api(lambda r, b, a, e: {"id": office.sleep(e["id"])}), methods=["POST"]),
+        Route(one + "/nights/{nid:int}/undo",
+              api(lambda r, b, a, e: office.undo(e["id"], r.path_params["nid"])), methods=["POST"]),
+    ]
+
+    @contextlib.asynccontextmanager
+    async def life(app):
+        if watch:
+            threading.Thread(target=office.watch, daemon=True).start()
+        yield
+        await run_in_threadpool(office.close)
+
+    return Starlette(routes=routes, lifespan=life)
+
+
+def main() -> None:
+    import uvicorn
+    settings = Settings.from_env()
+    if settings.missing():
+        print(f"Employees can't work yet: {settings.missing()}", flush=True)
+    uvicorn.run(create(Office(settings)), host=os.environ.get("PORTAL_HOST", "127.0.0.1"),
+                port=int(os.environ.get("PORTAL_PORT", "8000")), timeout_graceful_shutdown=10)
+
+
+if __name__ == "__main__":
+    main()
