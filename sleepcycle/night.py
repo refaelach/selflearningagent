@@ -170,6 +170,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     templates = toolpractice.reply_templates(old_tools + (tool_examples or []))
     reads = jobpractice.feeds(old_tools + (tool_examples or []))
     tool_train, tool_hold = toolpractice.split(tool_examples or [], s.tool_holdout_frac, s.seed)
+    if s.same_step_cap:
+        n_all = len(tool_train)
+        tool_train = toolpractice.varied(tool_train, s.same_step_cap, s.notes_tool)
+        log(f"TOOL PRACTICE: {n_all - len(tool_train)} of {n_all} left out as more of the same step")
     if s.tool_replay_cap:
         old_tools = old_tools[-s.tool_replay_cap:]
     tool_set = old_tools + tool_train
@@ -477,7 +481,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         log(f"gate before sleep: stops when done {report['finishing']['bedtime']:.3f}")
     if run_hold:
         # Against the base model, not bedtime: an agent that already goes round is no measure.
-        report["whole_jobs"] = {"held": len(run_hold), "floor": s.run_floor, "candidates": [],
+        report["whole_jobs"] = {"held": len(run_hold), "candidates": [],
                                 "base": jobpractice.finish_score(base_gen, run_hold, templates,
                                                                  cfg.tool_format, s.job_steps)}
         log(f"whole jobs brought to an end by the base model: {report['whole_jobs']['base']:.3f} "
@@ -523,9 +527,9 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                                          cfg.tool_format, s.job_steps, rows)
             _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
                           [dict(r, adapter=str(adapter)) for r in rows])
-            ok = b >= min(s.run_floor, report["whole_jobs"]["base"])
+            ok = b >= report["whole_jobs"]["base"]
             report["whole_jobs"]["candidates"].append({"adapter": str(adapter), "score": b, "kept": ok})
-            log(f"whole jobs brought to an end: {b:.3f} (floor {s.run_floor}) -> {'pass' if ok else 'FAIL'}")
+            log(f"whole jobs brought to an end: {b:.3f} (base model {report['whole_jobs']['base']:.3f}) -> {'pass' if ok else 'FAIL'}")
             if not ok:
                 return False
         if note_hold:

@@ -124,9 +124,10 @@ def boasts(text: str) -> bool:
     return any(re.match(r"\W*NONE\b", did) and not _JUST_SAYS.match(said) for said, did in rows)
 
 
-def beyond(text: str) -> bool:
-    """A step that neither the rule nor the message asks for."""
-    return bool(re.search(r"^\W*\d+\W*\|\W*NONE\b", text or "", re.M | re.I))
+def beyond(text: str, n: int) -> bool:
+    """One of the n steps is asked for neither by the rule nor by the message. (The check goes on numbering
+    after the last step: on 5 of night 1's 16 jobs it wrote "2 | NONE" for a job of one step.)"""
+    return any(int(k) <= n for k in re.findall(r"^\W*(\d+)\W*\|\W*NONE\b", text or "", re.M | re.I))
 
 
 def verdict(text: str) -> bool:
@@ -260,20 +261,22 @@ def stand_in(call: dict, templates: dict) -> str:
     return json.dumps(_swap(reply, {str(v): args[k] for k, v in old.items() if k in args}), ensure_ascii=False)
 
 
-def finishes(gen, item: dict, templates: dict, style: str, most: int = 10) -> tuple:
+def finishes(gen, start: list, templates: dict, style: str, most: int = 10) -> tuple:
     """The agent does one job from the message to the end, every tool answering that it worked.
-    (what went wrong or "", the calls it made). Only the end counts, not whether the job was right."""
+    (what went wrong or "", the calls it made, the messages it added). Only the end counts, not whether
+    the job was right."""
     tail, made = [], []
     while True:
-        msg = parse_reply(gen.complete(item["messages"] + tail, max_new_tokens=300)[0])
+        text = gen.complete(start + tail, max_new_tokens=300)[0]
+        msg = parse_reply(text)
         if not msg.get("tool_calls"):
-            return "", made
+            return "", made, tail + [{"role": "assistant", "content": (msg.get("content") or "").strip()}]
         msg = _short(msg)
         now = calls_of(call_text(msg, style))
         if any(_same([c], [m]) for c in now for m in made):
-            return "did a step twice", made + now
+            return "did a step twice", made + now, tail
         if len(made) + len(now) > most:
-            return "never ended", made + now
+            return "never ended", made + now, tail
         made += now
         tail = tail + to_prompt([{"role": "user", "content": ""}, msg] + [
             {"role": "tool", "tool_call_id": c["id"], "content": stand_in(c, templates)}
@@ -284,13 +287,21 @@ def finish_score(gen, items: list, templates: dict, style: str, most: int = 10,
                  samples: list = None) -> float:
     """Share of whole jobs the agent brings to an end. toolpractice.stop_score looks at one reply after
     a job done right; pilot v11's night 1 passed it (7 of 8), and on day 2 the agent went round in
-    circles on all of its first three messages."""
+    circles. Items with "talk" follow each other in one conversation, as messages do at work."""
     if not items:
         return 1.0
-    ok = 0
+    ok, before = 0, []
     for x in items:
-        why, made = finishes(gen, x, templates, style, most)
+        top, me = x["messages"][:-1], x["messages"][-1:]
+        if x.get("talk"):                  # the tool list stands right before the newest message
+            start = [m for m in top if m["role"] != "tools"] + before \
+                + [m for m in top if m["role"] == "tools"] + me
+        else:
+            start = top + me
+        why, made, added = finishes(gen, start, templates, style, most)
         ok += not why
+        if x.get("talk") and not why:
+            before = before + me + added
         if samples is not None:
             samples.append({"request": x["prompt"][:300], "ends": not why, "why": why, "check": "whole jobs",
                             "steps": len(made), "last": [list(c) for c in made[-3:]]})
@@ -298,20 +309,21 @@ def finish_score(gen, items: list, templates: dict, style: str, most: int = 10,
 
 
 def to_finish(log_rows: list, history: list, top: list, n: int, notes_tool: str = "") -> list:
-    """Up to n messages for that check, each under the agent's real prompt: half are today's own that
-    took office work, the rest tonight's practice cases, those not studied first. Nobody has to know
-    the right answer to them."""
-    mine = []
-    for task in tasks_of(history):
-        used = {c["function"]["name"] for m in task[1:] for c in m.get("tool_calls") or []} - {notes_tool}
+    """Up to n messages for that check, each under the agent's real prompt: half are today's own, those
+    that took the most office work, one after the other in one conversation; the rest are tonight's
+    practice cases, those not studied first. Nobody has to know the right answer to them."""
+    mine = {}
+    for i, task in enumerate(tasks_of(history)):
+        used = [c["function"]["name"] for m in task[1:] for c in m.get("tool_calls") or []]
+        used = [u for u in used if u != notes_tool]
         if used and isinstance(task[0].get("content"), str):
-            mine.append(task[0]["content"])
-    new = [r["case"] for r in sorted((r for r in log_rows if r.get("job")),
-                                     key=lambda r: r["fate"] == "learned")]
-    mine, new = list(dict.fromkeys(mine)), list(dict.fromkeys(new))
+            mine.setdefault(task[0]["content"], (len(used), i))
+    new = list(dict.fromkeys(r["case"] for r in sorted((r for r in log_rows if r.get("job")),
+                                                       key=lambda r: r["fate"] == "learned")))
     k = max(min(n // 2, len(mine)), n - len(new))
-    return [{"prompt": p, "messages": list(top) + [{"role": "user", "content": p}]}
-            for p in (mine[:k] + new)[:n]]
+    most = sorted(sorted(mine, key=lambda p: -mine[p][0])[:k], key=lambda p: mine[p][1])
+    item = lambda p, **kw: dict(prompt=p, messages=list(top) + [{"role": "user", "content": p}], **kw)  # noqa: E731
+    return ([item(p, talk=True) for p in most] + [item(p) for p in new])[:n]
 
 
 def build(gen, rules: list, probe: dict, notes: str, style: str, templates: dict, n: int = 4,
@@ -360,7 +372,7 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, templates: dict
                 fact=rules[cases[ended[i][0]][0]][1], request=cases[ended[i][0]][1],
                 steps="\n".join(f"{j}. {x}" for j, x in enumerate(did[i], 1))) for i in ask],
                 micro, max_new_tokens=300) if ask else []):
-            if beyond(v):
+            if beyond(v, len(did[i])):
                 fine[i] = False
                 rows[ended[i][0]]["fate"] = "did more than was asked"
         # And its last words are written from the steps alone.

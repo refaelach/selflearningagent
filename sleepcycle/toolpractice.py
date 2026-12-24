@@ -273,6 +273,22 @@ def stop_score(gen, items: list, max_new_tokens: int = 200, samples: list = None
     return ok / len(items)
 
 
+def varied(exs: list, per: int, tool: str = "") -> list:
+    """At most `per` lessons for the same kind of step (same tools, same fields), spread over the day; the
+    notes tool's are all kept. Pilot v11, night 1 studied every row the agent had changed that day, by
+    heart: on day 2 it looked up and changed day 1's workers whatever it was asked."""
+    kinds = {}
+    for i, e in enumerate(exs):
+        if not notes(e["completion"], tool):
+            kinds.setdefault(tuple((n, tuple(json.loads(a)) if a.startswith("{") else ())
+                                   for n, a in calls_of(e["completion"])), []).append(i)
+    drop = set()
+    for at in kinds.values():
+        if len(at) > per:
+            drop |= set(at) - {at[(j * len(at)) // per] for j in range(per)}
+    return [e for i, e in enumerate(exs) if i not in drop]
+
+
 def twice(item: dict):
     """The same lesson after its last step was done a second time and answered the same: what is right
     next stays right (the next step, or the closing words). None when no step came before it. Pilot v11,

@@ -263,8 +263,29 @@ def test_an_agent_that_goes_round_in_circles_does_not_pass():
     assert jp.finish_score(_Worker(), [item], _templates(), "hermes") == 1.0
     assert jp.finish_score(_Worker("circle"), [item], _templates(), "hermes", samples=rows) == 0.0
     assert rows[0]["why"] == "did a step twice" and rows[0]["steps"] == 2
-    assert jp.finishes(_Worker("more"), item, {}, "hermes", 4)[0] == "never ended"
+    assert jp.finishes(_Worker("more"), item["messages"], {}, "hermes", 4)[0] == "never ended"
     assert jp.finish_score(None, [], {}, "hermes") == 1.0
+
+
+def test_todays_messages_are_checked_in_one_conversation():
+    seen = []
+
+    class Agent:
+        def complete(self, messages, max_new_tokens=0):
+            seen.append([m["content"] for m in messages])
+            return "ok " + messages[-1]["content"], 1, 3
+    top = [{"role": "system", "content": "ALL"}, {"role": "tools", "content": "TOOLS"}]
+    item = lambda p, **k: dict(prompt=p, messages=top + [{"role": "user", "content": p}], **k)  # noqa: E731
+    jp.finish_score(Agent(), [item("a", talk=True), item("b", talk=True), item("c")], {}, "mistral")
+    assert seen == [["ALL", "TOOLS", "a"], ["ALL", "a", "ok a", "TOOLS", "b"], ["ALL", "TOOLS", "c"]]
+
+
+def test_many_of_the_same_step_are_not_all_studied():
+    ex = lambda i, name="workers_update", **a: {"completion": _say(name, **a), "i": i}  # noqa: E731
+    xs = [ex(i, serial=i, field="status", value="x") for i in range(6)] + [
+        ex(6, "email_send", to="a", subject="s", body="b")] + [
+        ex(i, "memory", action="add", content=str(i)) for i in range(7, 11)]
+    assert [e["i"] for e in toolpractice.varied(xs, 2, "memory")] == [0, 3, 6, 7, 8, 9, 10]
 
 
 def test_the_whole_job_check_takes_todays_work_and_cases_not_studied():
@@ -279,6 +300,7 @@ def test_the_whole_job_check_takes_todays_work_and_cases_not_studied():
     top = [{"role": "system", "content": "ALL"}]
     got = jp.to_finish(log_rows, hist, top, 4, "memory")
     assert [x["prompt"] for x in got] == ["send it", "b", "c", "a"]
+    assert [bool(x.get("talk")) for x in got] == [True, False, False, False]
     assert got[0]["messages"] == top + [{"role": "user", "content": "send it"}]
     assert [x["prompt"] for x in jp.to_finish(log_rows, hist, top, 2, "memory")] == ["send it", "b"]
 
@@ -293,8 +315,9 @@ def test_a_step_done_twice_keeps_its_right_next_step():
 
 
 def test_a_job_that_does_more_than_was_asked_is_no_lesson_and_its_words_follow_its_steps():
-    assert jp.beyond("1 | set him as runaway\n2 | NONE") and jp.beyond("2. | none")
-    assert not jp.beyond("1 | set him as runaway\n2 | tell Eli") and not jp.beyond("NO") and not jp.beyond("")
+    assert jp.beyond("1 | set him as runaway\n2 | NONE", 2) and jp.beyond("2. | none", 2)
+    assert not jp.beyond("1 | set him as runaway\n2 | NONE", 1)              # there is no step 2
+    assert not jp.beyond("1 | x\n2 | tell Eli", 2) and not jp.beyond("NO", 2) and not jp.beyond("", 2)
 
     class Eager(Clerk):
         more = "2 | NONE"
