@@ -19,7 +19,8 @@ if [ ! -d hermes ]; then
   git -C hermes checkout -q FETCH_HEAD
 fi
 [ -d hermes-env ] || tools/bin/uv venv -q --python 3.14 hermes-env
-tools/bin/uv pip install -q --python hermes-env/bin/python -e "hermes[anthropic,bedrock]" aiohttp==3.14.5
+# From inside its folder: uv reads the version overrides Hermes needs from the pyproject.toml it stands in.
+(cd hermes && ../tools/bin/uv pip install -q --python ../hermes-env/bin/python -e ".[anthropic,bedrock]" aiohttp==3.14.5)
 
 # The two secrets are made here and never leave the machine by themselves.
 if [ ! -f /etc/portal.env ]; then
