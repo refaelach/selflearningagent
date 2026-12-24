@@ -67,9 +67,8 @@ const HE = {
   'Try again': 'לנסות שוב',
   // before the start
   'One minute before we start': 'רגע לפני שמתחילים',
-  'I guessed this. Is it right?': 'את זה ניחשתי. נכון?',
-  'Right': 'נכון',
-  'Not exactly': 'לא בדיוק',
+  'I worked this out myself': 'את זה הבנתי לבד',
+  'Undo': 'לבטל',
   'Let’s get to work': 'יאללה, לעבודה',
   // what they know
   'What {name} knows': 'מה {name} {יודעת|יודע}?',

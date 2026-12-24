@@ -1070,10 +1070,13 @@ def test_notes_during_the_day(tmp_path):
     desk = o.building.desk(eid)
     assert e["session"] == before["session"] and not desk.outdated(e)        # the conversation goes on, the next one knows
     assert "spreadsheet Petty cash" in (desk.home / "work/AGENTS.md").read_text()
+    o.know(eid, "remove", new[0]["id"])                                    # one press takes it back, and it stays away
     o.store.say(eid, "person", "One more thing")
     asked = len(brain.asked)
     assert not o.note(eid, now + 1000) and o.note(eid, now + 4000) and not o.note(eid, now + 9000)      # once an hour, and only for something new
     assert len(brain.asked) == asked + 1 and "petty cash in a spreadsheet" in brain.asked[-1][1]
+    assert "<struck_out>\n- Petty cash is kept in the spreadsheet Petty cash." in brain.asked[-1][1]
+    assert not any("Petty cash" in i["text"] for i in o.store.employee(eid)["knowledge"])
     assert o.store.nights(eid) == [] and o.store.employee(eid)["slept_to"] == 0      # the night still reads all of it
     o.close()
 

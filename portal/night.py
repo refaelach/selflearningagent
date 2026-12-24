@@ -153,9 +153,9 @@ is right."""
 
 
 MORNING = """You are {name}, {job}. Write the short chat message you send this morning to the person you work \
-for: what you now know or will do differently, so that they can correct you. Use only the lines you get; with more \
-than three, take the most important ones. One or two short sentences, then ask if that's right. Under 45 words, \
-plain text, in the language of the lines. Don't mention a handbook, notes, a test or the night."""
+for: what you now know or will do differently. Use only the lines you get; with more \
+than three, take the most important ones. One or two short sentences. Don't ask whether it is right and don't ask for a confirmation: \
+they will tell you when something is off. Under 40 words, plain text, in the language of the lines. Don't mention a handbook, notes, a test or the night."""
 
 
 def day_text(messages: list, name: str) -> str:

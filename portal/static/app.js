@@ -248,10 +248,10 @@ function adding(label, at, reload) {
   return h('form.new-line', { onsubmit: act(async () => { if (box.value.trim()) { await api(at, { action: 'add', kind: 'fact', text: box.value }); await reload(); $('add').focus(); } }) }, box, h('button.link', {}, t('Add')));
 }
 // One line of what they know. Press it to change it. e.at: where its changes go.
-function line(e, i, reload, open) {
+function line(e, i, reload, learned) {        // learned: by itself, so one press takes it back. Nobody has to approve anything
   const call = b => api(e.at || `employees/${e.id}/knowledge`, { item: i.id, kind: i.kind, ...b }).then(reload);
   const team = e.id && !e.alone && e.status === 'working' && i.kind !== 'open';     // a second employee to share it with
-  const view = h('button.line', { dir: side(i.text), title: t('Press to change'), onclick: () => edit() }, i.text.replace(/^Find out: /, ''),
+  const view = h('button.line', { dir: side(i.text), title: t('Press to change'), onclick: () => edit(learned && row) }, i.text.replace(/^Find out: /, ''),
     team && forAll(i) && h('small', { dir: lang === 'he' ? 'rtl' : 'ltr' }, t('everyone')));
   const edit = back => {
     const box = h('textarea', { rows: 1, value: i.text, dir: 'auto', ariaLabel: t('Line'), maxLength: 1000 });
@@ -262,19 +262,17 @@ function line(e, i, reload, open) {
     box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); } if (ev.key === 'Escape') form.replaceWith(back || view); });
     (back || view).replaceWith(form); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
   };
-  if (!open) return view;
-  const ask = h('.guess', {}, h('p', { dir: side(i.text) }, i.text), h('.row', {},
-    h('button.go', { onclick: act(() => call({ action: 'edit', text: i.text })), ariaLabel: `${t('Right')}: ${i.text}` }, t('Right')),
-    h('button.link', { onclick: () => edit(ask), ariaLabel: `${t('Not exactly')}: ${i.text}` }, t('Not exactly'))));
-  return ask;
+  if (!learned) return view;
+  const row = h('.learned', {}, view, h('button.link', { onclick: act(() => call({ action: 'remove' })), ariaLabel: `${t('Undo')}: ${i.text}` }, t('Undo')));
+  return row;
 }
 const guessed = i => !i.checked && i.kind !== 'open';
 const recent = i => i.source === 'chat' || i.mine !== false && i.source.startsWith('night ') && Date.now() - Date.parse(i.source.slice(6)) < 7 * 864e5;
 function lines(e, reload) {
-  const part = (title, items) => items.length > 0 && h('section.part', {}, h('h2', {}, title), items.map(i => line(e, i, reload)));
+  const part = (title, items, learned) => items.length > 0 && h('section.part', {}, h('h2', {}, title), items.map(i => line(e, i, reload, learned)));
   e.knowledge.forEach(i => { i.mine = !forAll(i) || i.by === e.id; });      // new from a chat with this one
   const rest = e.knowledge.filter(i => !guessed(i) && !recent(i));
-  return [part(t('New from your chats'), e.knowledge.filter(recent)), ...Object.entries(PARTS).map(([kind, title]) => part(t(title), rest.filter(i => i.kind === kind)))];
+  return [part(t('New from your chats'), e.knowledge.filter(recent), true), ...Object.entries(PARTS).map(([kind, title]) => part(t(title), rest.filter(i => i.kind === kind)))];
 }
 // How they do whole jobs: the steps open on a press, and can be changed like a line.
 function howTos(e, reload) {
@@ -292,7 +290,7 @@ function howTos(e, reload) {
   return e.how_tos.length > 0 && h('section.part', {}, h('h2', {}, t('How {name} does things', e)), e.how_tos.map(one));
 }
 const madeBy = e => e.made?.length > 0 && h('section.part', {}, h('h2', {}, t('Files {name} made', e)), e.made.map(f => h('p.line', { dir: side(f.name) }, web(f.link, f.name))));
-const guesses = (e, reload) => e.knowledge.some(guessed) && h('section.part', {}, h('h2', {}, t('I guessed this. Is it right?')), e.knowledge.filter(guessed).map(i => line(e, i, reload, true)));
+const guesses = (e, reload) => e.knowledge.some(guessed) && h('section.part', {}, h('h2', {}, t('I worked this out myself')), e.knowledge.filter(guessed).map(i => line(e, i, reload, true)));
 function about(e) {                              // name, face, job: closed until asked for
   const f = {}, p = e.profile, box = h('section.part');
   const field = (k, label, long) => h('label', {}, label, f[k] = h(long ? 'textarea' : 'input', { value: p[k], dir: 'auto' }));

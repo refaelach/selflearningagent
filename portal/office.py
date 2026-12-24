@@ -168,6 +168,9 @@ class Office:
         e = self.expect(eid, "review", "working")
         if item.startswith("note-"):
             return self.know_note(eid, action, item, kind, text)
+        gone = next((i["text"] for i in e["knowledge"] + e["shared"] if i["id"] == item), "")
+        if e["status"] == "working" and gone and (action == "remove" or action == "edit" and k.flat(text) != k.flat(gone)):
+            self.strike(eid, gone)                 # the conversation it came from still says it: it must not come back
         if item.startswith("c") and action != "own":
             self.company_knows(e["account"], action, item, kind, text)
             return self.refresh(eid)
@@ -193,6 +196,10 @@ class Office:
             items = [i for i in items if i["id"] != item]
         self.store.update(eid, knowledge=items)
         self.refresh(eid)
+
+    def strike(self, eid: str, line: str) -> None:
+        p = self.store.employee(eid)["profile"]
+        self.store.update(eid, profile={**p, "struck": [*p.get("struck", []), line][-30:]})
 
     def a_line(self, kind: str, text: str) -> str:
         text = " ".join(text.split())[:1000]
@@ -258,8 +265,7 @@ class Office:
             elif action != "remove":
                 return
             desk.forget([line])
-            self.store.update(eid, profile={**self.store.employee(eid)["profile"],
-                                            "struck": [*e["profile"].get("struck", []), line][-30:]})
+            self.strike(eid, line)
             self.refresh(eid)
 
     def refresh(self, eid: str, before: int = 0) -> None:
