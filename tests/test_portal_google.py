@@ -26,14 +26,14 @@ def fake(monkeypatch):
 
 @pytest.fixture
 def o(tmp_path, fake):
-    o = office(tmp_path, key="k" * 32, computer="an-image")
+    o = office(tmp_path, key="k" * 32, computer="an-image", google_setup="our-word")
     yield o
     o.close()
 
 
 def connect(o, eid):
     account = o.store.employee(eid)["account"]
-    o.google.set_client(account, ID, SECRET)
+    o.google.set_client(ID, SECRET)
     state = parse_qs(urlparse(o.google.begin(eid, account, "http://x/back")).query)["state"][0]
     o.connected(o.google.back(account, state), "code-1")
     until(lambda: (o.building.desk(eid).home / "SOUL.md").read_text().count("# Email and calendar"))
@@ -77,23 +77,47 @@ def test_the_way_to_google_and_back(o, fake):
     with TestClient(create(o, watch=False)) as c:
         c.cookies.set("portal", o.store.log_in(account))
         one = f"/api/employees/{eid}"
-        assert c.get(one).json()["google"]["ready"] is False
-        assert c.post(one + "/google", json={"action": "connect"}).status_code == 400
-        assert c.post(one + "/google", json={"action": "app", "id": "wrong", "secret": SECRET}).status_code == 400
-        assert c.post(one + "/google", json={"action": "app", "id": ID, "secret": SECRET}).status_code == 200
+        assert c.get(one).json()["google"] is None                          # nothing to connect to yet: coming soon
+        assert c.post(one + "/google", json={"action": "connect"}).status_code == 404
+        ours = lambda **body: c.post("/api/google/app", json=body)
+        for word in ("", "wrong", None):
+            assert ours(word=word, id=ID, secret=SECRET).status_code == 404 and not o.google.client()
+        back = ours(word="our-word").json()["back"]
+        assert ours(word="our-word", id="wrong", secret=SECRET).status_code == 400
+        assert ours(word="our-word", id=ID, secret=SECRET).status_code == 200
+        assert ours(word="our-word", id=ID, secret="another-secret-1").status_code == 404 == ours(word="our-word").status_code   # once
         q = parse_qs(urlparse(c.post(one + "/google", json={"action": "connect"}).json()["go"]).query)
-        assert q["redirect_uri"] == [c.get(one + "/google").json()["back"]] == ["http://testserver/api/google/callback"]
+        assert q["redirect_uri"] == [back] == ["http://testserver/api/google/callback"]
         assert q["access_type"] == ["offline"] and q["code_challenge_method"] == ["S256"] and SECRET not in str(q)
         r = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert r.headers["location"] == f"/#/e/{eid}/tools"
         got = c.get(one).json()["google"]
-        assert got == {"ready": True, "status": "on", "email": "maya@carmel.example", "can": ["mail", "calendar"], "trouble": "", "said": ""}
+        assert got == {"status": "on", "email": "maya@carmel.example", "can": ["mail", "calendar"], "trouble": "", "said": ""}
         again = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert again.headers["location"] == "/" and fake.forms[0]["code_verifier"]       # each sign-in counts once
         everything = c.get(one).text + c.get(one + "/files").text + c.get("/api/me").text
     assert not any(x in everything for x in (SECRET, "refresh-1", "access-1"))
     raw = b"".join(f.read_bytes() for f in o.settings.data.glob("portal.db*"))
     assert b"maya@carmel.example" in raw and b"refresh-1" not in raw and SECRET.encode() not in raw                           # locked, also on the disk
+
+
+def test_without_a_word_in_the_settings_no_link_opens(tmp_path):
+    o = office(tmp_path, key="k" * 32)
+    assert not o.google.may_set("") and not o.google.may_set("None")
+    o.close()
+
+
+def test_one_google_app_serves_every_company(o, fake):
+    first, second = hired(o), hired(o)
+    connect(o, first)
+    account = o.store.employee(second)["account"]
+    assert account != o.store.employee(first)["account"]
+    with TestClient(create(o, watch=False)) as c:
+        c.cookies.set("portal", o.store.log_in(account))
+        assert c.get(f"/api/employees/{second}").json()["google"]["status"] is None          # may connect, sees nothing of the first
+        go = c.post(f"/api/employees/{second}/google", json={"action": "connect"}).json()["go"]
+        assert parse_qs(urlparse(go).query)["client_id"] == [ID] and not o.google.connected(second)
+        assert c.post(f"/api/employees/{first}/google", json={"action": "disconnect"}).status_code == 404
 
 
 def test_only_the_company_that_began_can_finish(o, eid):
@@ -106,7 +130,7 @@ def test_only_the_company_that_began_can_finish(o, eid):
 def test_a_wrong_secret_is_said_plainly(o, fake):
     eid = hired(o)
     account = o.store.employee(eid)["account"]
-    o.google.set_client(account, ID, "not-the-right-secret")
+    o.google.set_client(ID, "not-the-right-secret")
     state = parse_qs(urlparse(o.google.begin(eid, account, "http://x")).query)["state"][0]
     with pytest.raises(g.GoogleError, match="didn't accept the client secret"):
         o.connected(o.google.back(account, state), "c")

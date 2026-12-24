@@ -20,8 +20,7 @@ class Settings:
     most_awake: int = 6             # employees switched on at once: each takes about 450 MB of memory
     computer: str = ""              # the Docker image employees work on (deploy/computer); without it, no computer
     key: str = ""                   # locks the keys to people's Google accounts; without it, no Google
-    google_id: str = ""             # one Google app for all companies, once Google has approved ours
-    google_secret: str = ""
+    google_setup: str = ""          # the word in our own one-time link (/#/google-app/<word>) for the product's Google app
     night_hour: int = 2             # local hour at which employees sleep
     secure_cookie: bool = True      # False only on 127.0.0.1
 
@@ -35,8 +34,7 @@ class Settings:
                    idle_minutes=int(e.get("PORTAL_IDLE_MINUTES", "20")),
                    most_awake=int(e.get("PORTAL_MOST_AWAKE", "6")),
                    computer=e.get("PORTAL_COMPUTER", ""),
-                   key=e.get("PORTAL_KEY", ""), google_id=e.get("PORTAL_GOOGLE_ID", ""),
-                   google_secret=e.get("PORTAL_GOOGLE_SECRET", ""),
+                   key=e.get("PORTAL_KEY", ""), google_setup=e.get("PORTAL_GOOGLE_SETUP", ""),
                    night_hour=int(e.get("PORTAL_NIGHT_HOUR", "2")),
                    secure_cookie=e.get("PORTAL_INSECURE_COOKIE", "") != "1")
 

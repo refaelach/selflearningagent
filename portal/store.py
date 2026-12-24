@@ -11,8 +11,8 @@ from pathlib import Path
 SCHEMA = """
 create table if not exists accounts(
   id text primary key, company text not null, email text not null unique, password text not null, created real,
-  about text not null default '{}', model text not null default '', shared text not null default '[]',
-  google text not null default '');
+  about text not null default '{}', model text not null default '', shared text not null default '[]');
+create table if not exists ours(name text primary key, value text not null);
 create table if not exists logins(token text primary key, account text not null references accounts(id), expires real);
 create table if not exists employees(
   id text primary key, account text not null references accounts(id), status text not null, answers text not null,
@@ -59,7 +59,7 @@ class Store:
             self._db.execute("pragma journal_mode=wal")
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
-                                         ("accounts", "shared", "[]"), ("accounts", "google", ""), ("employees", "skills", "[]"),
+                                         ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
                                          ("messages", "files", "[]")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
@@ -175,11 +175,11 @@ class Store:
 
     # ---- Google ----
 
-    def google_app(self, account: str) -> str:
-        return self._one("select google from accounts where id=?", account)["google"]
+    def google_app(self) -> str:
+        return (self._one("select value from ours where name='google'") or {"value": ""})["value"]
 
-    def set_google_app(self, account: str, sealed: str) -> None:
-        self._do("update accounts set google=? where id=?", sealed, account)
+    def set_google_app(self, sealed: str) -> None:
+        self._do("insert or replace into ours values('google',?)", sealed)
 
     def connect(self, eid: str, email: str, can: list, sealed: str) -> None:
         self._do("insert or replace into connections(employee,email,can,secret,created) values(?,?,?,?,?)",

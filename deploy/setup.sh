@@ -42,6 +42,8 @@ if [ ! -f /etc/portal.env ]; then
 fi
 # Locks the keys to people's Google accounts. A lost key means that everyone connects Google again.
 grep -q ^PORTAL_KEY= /etc/portal.env || echo "PORTAL_KEY=$(openssl rand -hex 32)" >> /etc/portal.env
+# Opens our own one-time page for the product's Google app: https://<the site>/#/google-app/<this word>. A new word = a new link.
+grep -q ^PORTAL_GOOGLE_SETUP= /etc/portal.env || echo "PORTAL_GOOGLE_SETUP=$(openssl rand -hex 16)" >> /etc/portal.env
 cat > /etc/systemd/system/portal.service <<UNIT
 [Unit]
 Description=The portal and its employees

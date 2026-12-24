@@ -167,7 +167,7 @@ form.line textarea{font-size:19px;line-height:1.4}
 
 /* Google, on the Tools page */
 .google .row{margin-top:18px}.google p+p{margin-top:6px}.row[hidden]{display:none}.google .failed{color:#a32020}
-.setup{display:grid;gap:18px;max-width:34em;margin-top:26px}.setup[hidden]{display:none}
+.alone>.row,.alone .setup .row{margin-top:26px}.alone .setup .row{margin-top:8px}.setup{display:grid;gap:18px;max-width:34em;margin-top:26px}.setup[hidden]{display:none}
 .setup code{display:block;font:15px/1.5 ui-monospace,monospace;color:var(--ink);overflow-wrap:anywhere;text-align:start;user-select:all}
 
 /* chat */

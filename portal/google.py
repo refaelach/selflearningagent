@@ -124,17 +124,20 @@ class Google:
 
     # ---- connecting ----
 
-    def client(self, account: str) -> dict:
-        """The company's own Google app, or ours for everyone once Google has approved it."""
-        if self.settings.google_id:
-            return {"id": self.settings.google_id, "secret": self.settings.google_secret}
-        return self._open(self.store.google_app(account))
+    def client(self) -> dict:
+        """The product's own Google app, one for every company; {} until we have set it."""
+        return self._open(self.store.google_app()) if self.on else {}
 
-    def set_client(self, account: str, cid: str, secret: str) -> None:
+    def may_set(self, word: str) -> bool:
+        """Our link opens until it has been used once. A new word in the settings makes a new link."""
+        ours = self.settings.google_setup
+        return bool(self.on and ours and secrets.compare_digest(word.encode(), ours.encode()) and self.client().get("word") != ours)
+
+    def set_client(self, cid: str, secret: str) -> None:
         cid, secret = cid.strip(), secret.strip()
         if not cid.endswith(".apps.googleusercontent.com") or not 10 < len(secret) < 200 or len(cid) > 200:
             raise GoogleError("The client ID ends with .apps.googleusercontent.com, and the secret is next to it.")
-        self.store.set_google_app(account, self._seal({"id": cid, "secret": secret}))
+        self.store.set_google_app(self._seal({"id": cid, "secret": secret, "word": self.settings.google_setup}))
 
     def begin(self, eid: str, account: str, back: str) -> str:
         """-> the address at Google where the person says yes."""
@@ -143,7 +146,7 @@ class Google:
             self.begun = {s: b for s, b in self.begun.items() if b[4] > time.time()}
             self.begun[state] = (eid, account, back, proof, time.time() + 900)
         return AUTH + "?" + urllib.parse.urlencode({
-            "client_id": self.client(account)["id"], "redirect_uri": back, "response_type": "code", "state": state,
+            "client_id": self.client()["id"], "redirect_uri": back, "response_type": "code", "state": state,
             "scope": " ".join(["openid", "email", *(SCOPE + s for some in SCOPES.values() for s in some)]),
             "access_type": "offline", "prompt": "consent select_account", "code_challenge_method": "S256",
             "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(proof.encode()).digest()).decode().rstrip("=")})
@@ -156,7 +159,7 @@ class Google:
 
     def finish(self, begun: tuple, code: str) -> None:
         eid, account, back, proof, _ = begun
-        app = self.client(account)
+        app = self.client()
         got = post(TOKEN, {"grant_type": "authorization_code", "code": code, "redirect_uri": back, "code_verifier": proof,
                            "client_id": app.get("id", ""), "client_secret": app.get("secret", "")})
         if not got.get("refresh_token"):

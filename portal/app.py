@@ -215,34 +215,36 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
                 "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
-                "google": google_of(e) if office.google.on else None}
+                "google": google_of(e) if office.google.client() else None}
 
     # ---- Google ----
 
     def google_of(e: dict) -> dict:
-        return {"ready": bool(office.google.client(e["account"])), "status": e["google"], "email": e["google_email"],
+        return {"status": e["google"], "email": e["google_email"],
                 "can": hire.works_with_google(e), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], "")}
     said = {}                                  # what went wrong while connecting: the page says it once
 
     def way_back(request) -> str:
-        """Where Google sends people after they said yes; the company's Google app has to have the same address."""
+        """Where Google sends people after they said yes; our Google app has to have the same address."""
         return f"{'https' if settings.secure_cookie else 'http'}://{request.headers.get('host', '')}/api/google/callback"
 
     def google(request, body, account, e):
-        if not office.google.on:
-            raise Refused(404, "Not found.")
-        if request.method == "GET":
-            return {"back": way_back(request)}
         what = body.get("action")
-        if what == "app":
-            return office.google.set_client(account["id"], str(body.get("id", "")), str(body.get("secret", "")))
+        if not office.google.client():
+            raise Refused(404, "Not found.")
         if e["status"] != "working":
             raise ValueError("This can't be done right now.")
         if what == "disconnect":
             return office.disconnected(e["id"])
-        if not office.google.client(account["id"]):
-            raise ValueError("Please set up Google first.")
         return {"go": office.google.begin(e["id"], account["id"], way_back(request))}
+
+    def google_app(request, body, account, e):
+        """For us, once: the product's own Google app, through a link that ends when it has been used."""
+        if not office.google.may_set(str(body.get("word", ""))):
+            raise Refused(404, "This link has already been used, or it is not right.")
+        if "id" in body:
+            return office.google.set_client(str(body["id"]), str(body.get("secret", "")))
+        return {"back": way_back(request)}
 
     def google_back(request, body, account, e):
         begun = office.google.back(account["id"], request.query_params.get("state", ""))
@@ -342,8 +344,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
         Route(one + "/how-tos", api(how_tos), methods=["POST"]),
         Route(one + "/messages", api(messages)),
-        Route(one + "/google", api(google), methods=["GET", "POST"]),
+        Route(one + "/google", api(google), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),
+        Route("/api/google/app", api(google_app, public=True), methods=["POST"]),
         Route("/api/google/callback", api(google_back)),
         Route(one + "/chat", api(chat), methods=["POST"]),
         Route("/staff/model", api(model, staff=True), methods=["POST"]),

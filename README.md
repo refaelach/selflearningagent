@@ -88,7 +88,8 @@ A web page where a company tells about itself once (three questions), then hires
    and forth: 20 of 20). Texts: `portal/static/he.js` (a test finds a missing one).
 
 **Google** (`portal/google.py`): email and calendar, through Google's own MCP servers for Workspace. Each employee is
-connected by a person on the Tools page, with the company's own Google app. Hermes never gets the Google keys: it talks to
+connected by a person on the Tools page, who only signs in at Google. There is one Google app for the whole product: we enter
+it once, on a page with a one-time link (`PORTAL_GOOGLE_SETUP`). Until then customers see email and calendar as coming soon. Hermes never gets the Google keys: it talks to
 a gate in the portal, on this machine only. Reading and drafts go through. Sending an email, and adding, changing or
 cancelling a meeting, wait until someone presses yes in the chat on exactly what will go out; the gate holds the call, so
 it does not depend on what the employee was told or read in an email. Tools that are not on our list do not exist for the

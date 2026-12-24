@@ -322,27 +322,13 @@ const TOOLS = ['Email', 'Calendar', 'Files', 'Payroll', 'Invoices'];
 const GOOGLE = { mail: 'Email', calendar: 'Calendar' };
 const googling = (e, reload) => {                // email and calendar, through the person's own Google account
   const g = e.google, on = g.status === 'on', part = h('section.google');
-  const connect = () => h('button.go', { onclick: act(async () => { if (!g.ready) return setUp(); location.href = (await api(`employees/${e.id}/google`, { action: 'connect' })).go; }) }, t('Connect Google'));
-  const setUp = async () => {                    // once per company, by whoever manages its Google
-    const { back } = await api(`employees/${e.id}/google`);
-    const id = h('input', { id: 'gid', autocomplete: 'off', dir: 'ltr' }), secret = h('input', { id: 'gsecret', type: 'password', autocomplete: 'off', dir: 'ltr' });
-    form.replaceChildren(h('p', {}, t('Once for the whole company: your Google app’s ID and secret, from the Google Cloud console. The secret is kept locked, and {name} never sees it.', e)),
-      h('label', {}, t('The address Google asks for (redirect URI)'), h('code', { dir: 'ltr' }, back)),
-      h('label', {}, t('Client ID'), id), h('label', {}, t('Client secret'), secret), h('.row', {}, h('button.go', {}, t('Save and connect'))));
-    form.hidden = false; part.querySelector('.row').hidden = true; id.focus();
-    form.onsubmit = ev => { ev.preventDefault(); act(async () => {
-      await api(`employees/${e.id}/google`, { action: 'app', id: id.value, secret: secret.value });
-      location.href = (await api(`employees/${e.id}/google`, { action: 'connect' })).go;
-    }, form.querySelector('.go'))(ev); };
-  };
-  const form = h('form.setup', { hidden: true });
+  const connect = () => h('button.go', { onclick: act(async () => { location.href = (await api(`employees/${e.id}/google`, { action: 'connect' })).go; }) }, t('Connect Google'));
   if (on) part.append(big(Object.values(GOOGLE), g.can.map(x => GOOGLE[x])), g.email && h('p', {}, h('bdi', {}, g.email)),
     h('p', {}, t('Before {name} sends an email or changes a meeting, you see it in the chat and press yes.', e)),
     g.trouble && h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(g.trouble))),
-    h('.row', {}, g.trouble && connect(), h('button.link', { onclick: async () => { if (await sure(t('Disconnect Google? {name} will no longer see the email and the calendar.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/google`, { action: 'disconnect' }); reload(); })(); } }, t('Disconnect')),
-      h('button.link', { onclick: act(setUp) }, t('Google app'))), form);
+    h('.row', {}, g.trouble && connect(), h('button.link', { onclick: async () => { if (await sure(t('Disconnect Google? {name} will no longer see the email and the calendar.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/google`, { action: 'disconnect' }); reload(); })(); } }, t('Disconnect'))));
   else part.append(h('h2', {}, t('Email and calendar')), h('p', {}, t(g.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : '{name} reads your email and calendar, and answers from them. Before an email goes out or a meeting changes, you see it and press yes.', e)),
-    h('.row', {}, connect(), g.ready && h('button.link', { onclick: act(setUp) }, t('Google app'))), form);
+    h('.row', {}, connect()));
   if (g.said) toast(t(g.said));
   return part;
 };
@@ -550,9 +536,26 @@ async function chat(e, paper) {
   box.focus();
 }
 
+// ---- for us, once: the product's own Google app ----
+async function googleApp(word) {
+  const { back } = await api('google/app', { word });
+  const id = h('input', { id: 'gid', autocomplete: 'off', dir: 'ltr', required: true }), secret = h('input', { id: 'gsecret', type: 'password', autocomplete: 'off', dir: 'ltr', required: true });
+  const box = h('.sheet.alone', {}, h('h1', {}, t('Our Google app')),
+    h('p', {}, t('Once, for the whole product. Customers never see this page: they only press Connect Google.')),
+    h('form.setup', { onsubmit: act(async () => {
+      await api('google/app', { word, id: id.value, secret: secret.value });
+      history.replaceState(null, '', '/');
+      box.replaceChildren(h('h1', {}, t('Saved')), h('p', {}, t('Connect Google is now open in Tools. This link no longer works.')), h('.row', {}, h('button.go', { onclick: act(route) }, t('Go on'))));
+    }) },
+      h('label', {}, t('The address Google asks for (redirect URI)'), h('code', { dir: 'ltr' }, back)),
+      h('label', {}, t('Client ID'), id), h('label', {}, t('Client secret'), secret), h('.row', {}, h('button.go', {}, t('Save')))));
+  show(h('.top', {}, h('span.end'), other()), box);
+}
+
 // ---- which screen ----
 async function route() {
   leave.forEach(f => f()); leave = []; $('toast').classList.remove('on');
+  if (location.hash.startsWith('#/google-app/')) { try { return await googleApp(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
   if (!me.account) return door(kept('known') ? 'login' : 'signup');
   const [a, id, tab] = location.hash.slice(2).split('/');
   try {
