@@ -29,6 +29,15 @@ HEADERS = {"Content-Security-Policy": "default-src 'self'; style-src 'self'; img
            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
 
 
+class Static(StaticFiles):
+    """The page's own files; the browser asks each time whether they changed, so an update shows at once."""
+
+    def file_response(self, *args, **kw):
+        r = super().file_response(*args, **kw)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
 class Refused(Exception):
     def __init__(self, status: int, text: str):
         self.status, self.text = status, text
@@ -139,13 +148,17 @@ def create(office: Office, watch: bool = True) -> Starlette:
     # ---- employees ----
 
     def card(e: dict) -> dict:
-        return {"id": e["id"], "status": e["status"], "error": e["error"], "name": e["profile"].get("name", ""),
+        return {"id": e["id"], "status": e["status"], "error": e["error"], "name": e["profile"].get("name") or e["answers"].get("name", ""), "face": hire.look(e),
                 "job_title": e["profile"].get("job_title", "") or e["answers"].get("job", "")}
 
     def employees(request, body, account, e):
         if request.method == "GET":
             return [card(x) for x in store.employees(account["id"])]
         return {"id": office.hire(account["id"], body.get("answers") or {}, str(body.get("tz", "")))}
+
+    def names(request, body, account, e):
+        given = body.get("answers")
+        return hire.suggest({**(given if isinstance(given, dict) else {}), "name": ""}, store.employees(account["id"]))
 
     def employee(request, body, account, e):
         if request.method == "DELETE":
@@ -205,12 +218,13 @@ def create(office: Office, watch: bool = True) -> Starlette:
     # Customers see what an employee knows, not how it learns: nights are for us only.
     one, staff = "/api/employees/{eid}", "/staff/employees/{eid}"
     routes = [
-        Route("/", index), Mount("/static", StaticFiles(directory=STATIC)),
+        Route("/", index), Mount("/static", Static(directory=STATIC)),
         Route("/api/me", api(me, public=True)),
         Route("/api/signup", api(signup, public=True), methods=["POST"]),
         Route("/api/login", api(login, public=True), methods=["POST"]),
         Route("/api/logout", api(logout, public=True), methods=["POST"]),
         Route("/api/employees", api(employees), methods=["GET", "POST"]),
+        Route("/api/names", api(names), methods=["POST"]),
         Route(one, api(employee), methods=["GET", "DELETE"]),
         Route(one + "/files", api(files)),
         Route(one + "/edit", api(lambda r, b, a, e: office.edit(e["id"], b)), methods=["POST"]),

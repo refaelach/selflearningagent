@@ -71,7 +71,7 @@ def reply(body: dict):
     said = said if isinstance(said, str) else "\n".join(b.get("text", "") for b in said if b["type"] == "text")
     shape = set(((body.get("output_config") or {}).get("format") or {}).get("schema", {}).get("properties", {}))
     if "ask_first" in shape:
-        return json.dumps(FILES)
+        return json.dumps(HEBREW_FILES if re.search("[א-ת]", said) else FILES)
     if "changes" in shape:
         return json.dumps(REVIEW)
     if "questions" in shape:
@@ -105,3 +105,27 @@ def reply(body: dict):
     if "gloves" in said.lower():
         return "From Shva Medical, every Monday." if "Shva Medical" in system else "From Medline, every Monday."
     return "I don't know that yet. Can you tell me?"
+
+# The same clinic, hired in Hebrew.
+HEBREW = {"you": "מאיה לוי, הבעלים של המרפאה",
+          "business": "כרמל דנטל, מרפאת שיניים בחיפה. 3 רופאים ו-2 סייעות. סוגרים ב-18:00.",
+          "job": "ניהול משרד", "week": "להזמין ציוד ביום שני ממדליין, לרדוף אחרי חשבוניות שלא שולמו, לסדר משמרות.",
+          "way": "הזמנה מעל 2,000 ש״ח רק באישור שלי. לא מוסרים פרטים של מטופלים.",
+          "people": "דנה בקבלה. עומר רואה החשבון שלנו.", "name": "נועה"}
+HEBREW_FILES = {
+    "name": "נועה", "job_title": "מנהלת משרד", "company": "כרמל דנטל",
+    "job": "את דואגת שהמרפאה תעבוד בלי תקלות. ביום שני את מזמינה ציוד ממדליין. במהלך השבוע את עוקבת אחרי חשבוניות "
+           "שלא שולמו ומסדרת את המשמרות של הרופאים והסייעות.",
+    "character": "את רגועה ומדויקת. את כותבת קצר, מוודאת סכומים ותאריכים, ומעלה בעיות מוקדם, יחד עם הצעה.",
+    "facts": [{"text": "כרמל דנטל היא מרפאת שיניים בחיפה, עם 3 רופאים ו-2 סייעות.",
+               "quote": "מרפאת שיניים בחיפה. 3 רופאים ו-2 סייעות"},
+              {"text": "המרפאה נסגרת ב-18:00.", "quote": "סוגרים ב-18:00"},
+              {"text": "דנה עובדת בקבלה.", "quote": "דנה בקבלה"},
+              {"text": "עומר הוא רואה החשבון.", "quote": "עומר רואה החשבון שלנו"},
+              {"text": "המרפאה סגורה בשבת.", "quote": "סגורים בשבת"}],
+    "rules": [{"text": "מזמינים ציוד ממדליין בכל יום שני.", "quote": "להזמין ציוד ביום שני ממדליין"},
+              {"text": "הזמנה מעל 2,000 ש״ח רק באישור של מאיה.", "quote": "הזמנה מעל 2,000 ש״ח רק באישור שלי"},
+              {"text": "לא מוסרים פרטים של מטופלים.", "quote": "לא מוסרים פרטים של מטופלים"}],
+    "preferences": [], "about_the_boss": ["מאיה לוי היא הבעלים של המרפאה, והיא גייסה אותי."],
+    "first_message": "היי מאיה, אני נועה, מנהלת המשרד החדשה. אילו חשבוניות הכי דחופות כרגע?",
+    "ask_first": ["עד איזה יום עומר צריך לקבל את החשבוניות?"]}

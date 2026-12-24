@@ -15,7 +15,7 @@ dev = ["pytest", "httpx"]
 packages = ["sleepcycle", "portal"]
 
 [tool.setuptools.package-data]
-portal = ["static/*"]
+portal = ["static/*", "static/faces/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

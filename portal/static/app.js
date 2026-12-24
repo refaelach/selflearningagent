@@ -1,6 +1,15 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const page = $('page'), top_ = $('top');
+
+// The language is this browser's own choice; what an employee writes follows the conversation instead.
+const kept = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
+let lang = kept('lang') || (/^(he|iw)/.test(navigator.language) ? 'he' : 'en');
+const t = (s, v = {}) => ((lang === 'he' && HE[s]) || s || '').replace(/\{(\w+)\}/g, (_, k) => v[k]);
+function speak(l) {
+  lang = l; document.documentElement.lang = l; document.documentElement.dir = l === 'he' ? 'rtl' : 'ltr'; document.title = t('Your AI team');
+}
+const other = () => h('button.plain', { lang: lang === 'he' ? 'en' : 'he', onclick: () => { const l = lang === 'he' ? 'en' : 'he'; kept('lang', l); speak(l); route(); } }, lang === 'he' ? 'English' : 'עברית');
 let me = {}, leave = [];                       // leave: what to stop when the screen changes
 
 // Everything shown is text, never markup.
@@ -17,12 +26,20 @@ function h(tag, a = {}, ...kids) {
 }
 const show = (...x) => page.replaceChildren(...x);
 const go = x => { if (location.hash === '#' + x) route(); else location.hash = x; };
-const face = (n, s) => h('div.face' + (s ? '.s' : ''), { ariaHidden: 'true' }, (n || '?').trim()[0].toUpperCase());
-const dots = () => h('span.dots', { ariaLabel: 'Working' }, h('i'), h('i'), h('i'));
-const auto = t => h('span', { dir: 'auto' }, t);
+const face = (n, size) => h('img.face' + (size ? '.' + size : ''), { src: `/static/faces/${n}.svg`, alt: '' });
+// The faces to choose from. people: [{face, name}]; the names are left out where only the face is chosen.
+function faces(people, chosen, pick) {
+  const box = h('.faces', { role: 'radiogroup', ariaLabel: t('Face') });
+  const draw = () => box.replaceChildren(...people.map(p => h('button' + (p.face === chosen ? '.on' : ''), { type: 'button', role: 'radio', ariaChecked: String(p.face === chosen),
+    ariaLabel: p.name || `${t('Face')} ${p.face}`, onclick: () => { chosen = p.face; pick(p); draw(); box.querySelector('.on').focus(); } }, face(p.face), p.name && h('span', {}, p.name))));
+  draw(); return box;
+}
+const ALL = Array.from({ length: 12 }, (_, i) => ({ face: i + 1 }));
+const dots = () => h('span.dots', { ariaLabel: t('Working') }, h('i'), h('i'), h('i'));
+const auto = x => h('span', { dir: 'auto' }, x);
 let toastTimer;
-function toast(t) {
-  $('toast').textContent = t; $('toast').classList.add('on');
+function toast(x) {
+  $('toast').textContent = x; $('toast').classList.add('on');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4500);
 }
 async function api(path, body, method) {
@@ -30,10 +47,10 @@ async function api(path, body, method) {
   try {
     r = await fetch('/api/' + path, body || method ? {
       method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) } : {});
-  } catch { throw Error('No connection. Try again.'); }
-  const d = await r.json().catch(() => ({ error: 'Something went wrong. Try again.' }));
+  } catch { throw Error(t('No connection. Try again.')); }
+  const d = await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
   if (r.status === 401) { me.account = null; go('/'); }
-  if (!r.ok) throw Error(d.error);
+  if (!r.ok) throw Error(t(d.error));
   return d;
 }
 const act = (fn, b) => async ev => {           // a button that does one thing and shows what went wrong
@@ -44,85 +61,92 @@ const act = (fn, b) => async ev => {           // a button that does one thing a
   if (btn) btn.disabled = false;
 };
 function every(ms, fn) {
-  let on = true, t;
-  const turn = async () => { try { if (await fn() === false) on = false; } catch {} if (on) t = setTimeout(turn, ms); };
-  t = setTimeout(turn, ms);
-  leave.push(() => { on = false; clearTimeout(t); });
+  let on = true, timer;
+  const turn = async () => { try { if (await fn() === false) on = false; } catch {} if (on) timer = setTimeout(turn, ms); };
+  timer = setTimeout(turn, ms);
+  leave.push(() => { on = false; clearTimeout(timer); });
 }
 
 // ---- login ----
 function door(mode = 'signup') {
-  top_.replaceChildren();
+  top_.replaceChildren(h('.grow'), other());
   const f = {}, up = mode === 'signup';
   const field = (id, label, a = {}) => h('label', {}, label, f[id] = h('input', { id, required: true, dir: 'auto', ...a }));
   show(h('.door', {},
-    h('section.pitch', {}, h('h1', {}, 'Hire an employee who gets better every day'),
+    h('section.pitch', {}, h('h1', {}, t('Hire an employee who gets better every day')),
       h('ol', {},
-        h('li', {}, h('b', {}, 'Answer a few questions'), h('span', {}, 'About your company and the job.')),
-        h('li', {}, h('b', {}, 'Check what they know, and start'), h('span', {}, 'You can correct every line.')),
-        h('li', {}, h('b', {}, 'Talk to them like anyone on the team'), h('span', {}, 'They learn from every conversation.')))),
-    h('section', {}, h('h2', {}, up ? 'Create your company' : 'Log in'),
+        h('li', {}, h('b', {}, t('Answer a few questions')), h('span', {}, t('About your company and the job.'))),
+        h('li', {}, h('b', {}, t('Check what they know, and start')), h('span', {}, t('You can correct every line.'))),
+        h('li', {}, h('b', {}, t('Talk to them like anyone on the team')), h('span', {}, t('They learn from every conversation.'))))),
+    h('section', {}, h('h2', {}, up ? t('Create your company') : t('Log in')),
       h('form', { onsubmit: act(async () => {
         await api(mode, Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])));
         await start();
       }) },
-        up && field('company', 'Company name', { autocomplete: 'organization' }),
-        field('email', 'Email', { type: 'email', autocomplete: 'email' }),
-        field('password', 'Password', { type: 'password', minLength: up ? 8 : 0, autocomplete: up ? 'new-password' : 'current-password' }),
-        up && me.invite && field('invite', 'Invite code'),
-        h('button.main', {}, up ? 'Create' : 'Log in')),
+        up && field('company', t('Company name'), { autocomplete: 'organization' }),
+        field('email', t('Email'), { type: 'email', autocomplete: 'email' }),
+        field('password', t('Password'), { type: 'password', minLength: up ? 8 : 0, autocomplete: up ? 'new-password' : 'current-password' }),
+        up && me.invite && field('invite', t('Invite code')),
+        h('button.main', {}, up ? t('Create') : t('Log in'))),
       h('div', {}, h('button.plain', { onclick: () => door(up ? 'login' : 'signup') },
-        up ? 'I already have an account' : 'Create a new company')))));
+        up ? t('I already have an account') : t('Create a new company'))))));
 }
 
 function bar(...x) {
-  top_.replaceChildren(h('button.plain', { onclick: () => go('/') }, '‹ Team'), ...x);
+  top_.replaceChildren(h('button.plain', { onclick: () => go('/') }, '‹ ' + t('Team')), ...x);
 }
 
 // ---- the team ----
 const STATUS = { writing: 'Getting ready', review: 'Waiting for your check', failed: 'Needs another try', working: 'At work' };
 async function team() {
   const list = await api('employees');
-  top_.replaceChildren(h('b.grow', { dir: 'auto' }, me.account.company),
-    h('button.plain', { onclick: act(async () => { await api('logout', {}); me.account = null; door('login'); }) }, 'Log out'));
+  top_.replaceChildren(h('b.grow', {}, auto(me.account.company)), other(),
+    h('button.plain', { onclick: act(async () => { await api('logout', {}); me.account = null; door('login'); }) }, t('Log out')));
   show(h('.wrap', {},
-    h('.row', {}, h('h1.grow', {}, list.length ? 'Your team' : 'Hire your first employee'),
-      h('button.main', { onclick: () => go('/hire') }, 'Hire')),
-    !list.length && h('p.soft', {}, 'A few questions, about three minutes.'),
-    me.missing && h('p.red.small', {}, me.missing + ' Employees can’t start until this is set.'),
-    h('.team', {}, list.map(e => h('button', { onclick: () => go('/e/' + e.id) }, face(e.name || e.job_title),
-      h('.grow', {}, h('b', { dir: 'auto' }, e.name || 'New employee'), h('.soft.small', { dir: 'auto' }, e.job_title)),
-      h('span.badge' + (e.status === 'review' ? '.go' : ''), {}, STATUS[e.status]))))));
+    h('.row', {}, h('h1.grow', {}, list.length ? t('Your team') : t('Hire your first employee')),
+      h('button.main', { onclick: () => go('/hire') }, t('Hire'))),
+    !list.length && h('p.soft', {}, t('A few questions, about three minutes.')),
+    me.missing && h('p.red.small', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')),
+    h('.team', {}, list.map(e => h('button', { onclick: () => go('/e/' + e.id) }, face(e.face),
+      h('.grow', {}, h('b', { dir: 'auto' }, e.name || t('New employee')), h('.soft.small', {}, auto(e.job_title))),
+      h('span.badge' + (e.status === 'review' ? '.go' : ''), {}, t(STATUS[e.status])))))));
   if (list.some(e => e.status === 'writing')) every(3000, async () => { await team(); return false; });
 }
 
 // ---- hiring, one question at a time ----
-function hiring(n = 0) {
+async function hiring(n = 0) {
   const qs = me.questions, q = qs[n];
   let saved = {};
   try { saved = JSON.parse(sessionStorage.getItem('hire') || '{}'); } catch {}
-  bar(h('b', {}, 'New employee'));
+  bar(h('b', {}, t('New employee')));
+  const people = q.id === 'name' && await api('names', { answers: saved });
+  if (people && !people.some(p => p.face === saved.face)) saved.face = people[0].face;
+  if (people && !saved.name) saved.name = people.find(p => p.face === saved.face).name;
   const box = h(q.long ? 'textarea' : 'input', { id: 'answer', dir: 'auto', value: saved[q.id] || '', maxLength: 4000,
-    placeholder: q.hint, ariaLabel: q.ask });
+    placeholder: t(q.hint), ariaLabel: t(q.ask) });
   const keep = () => { saved[q.id] = box.value; sessionStorage.setItem('hire', JSON.stringify(saved)); };
   const next = act(async () => {
     keep();
-    if (!box.value.trim() && !q.skip) { box.focus(); throw Error('Please write an answer.'); }
+    if (!box.value.trim() && !q.skip) { box.focus(); throw Error(t('Please write an answer.')); }
     if (n < qs.length - 1) return hiring(n + 1);
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const { id } = await api('employees', { answers: saved, tz });
     sessionStorage.removeItem('hire');
     go('/e/' + id);
   });
-  const chips = q.choices && h('.chips', {}, q.choices.map(c => h('button', { type: 'button', onclick: () => { box.value = c; box.focus(); } }, c)));
+  const pick = people && faces(people, saved.face, p => {
+    if (!box.value.trim() || people.some(x => x.name === box.value.trim())) box.value = p.name;
+    saved.face = p.face; keep();
+  });
+  const chips = q.choices && h('.chips', {}, q.choices.map(t).map(c => h('button', { type: 'button', onclick: () => { box.value = c; box.focus(); } }, c)));
   show(h('.wrap', {}, h('.bar', { role: 'progressbar', ariaValueNow: n + 1, ariaValueMax: qs.length },
     h('i', { id: 'fill' })),
-    h('form.ask', { onsubmit: next }, h('h1', {}, q.ask), chips, box,
-      h('.row', {}, n > 0 && h('button', { type: 'button', onclick: () => { keep(); hiring(n - 1); } }, 'Back'),
-        h('.grow'), q.skip && h('span.soft.small', {}, 'You can leave this empty'),
-        h('button.main', {}, n < qs.length - 1 ? 'Next' : 'Create employee')))));
+    h('form.ask', { onsubmit: next }, h('h1', {}, t(q.ask)), chips, pick, people ? h('label', {}, t('Or write any name'), box) : box,
+      h('.row', {}, n > 0 && h('button', { type: 'button', onclick: () => { keep(); hiring(n - 1); } }, t('Back')),
+        h('.grow'), q.skip && !people && h('span.soft.small', {}, t('You can leave this empty')),
+        h('button.main', {}, n < qs.length - 1 ? t('Next') : t('Create employee'))))));
   $('fill').style.width = 100 * (n + 1) / qs.length + '%';
-  box.focus();
+  if (!people) box.focus();
 }
 
 // ---- one employee ----
@@ -130,85 +154,86 @@ async function employee(id, tab) {
   const e = await api('employees/' + id);
   if (e.status === 'writing') {
     bar();
-    show(h('.wrap.wait', {}, dots(), h('h1', {}, 'Writing everything they need to start'),
-      h('p.soft', {}, 'Who they are, the job, and what they know about your business. About a minute.')));
+    show(h('.wrap.wait', {}, face(e.face, 'l'), dots(), h('h1', {}, t('Writing everything they need to start')),
+      h('p.soft', {}, t('Who they are, the job, and what they know about your business. About a minute.'))));
     return every(2000, async () => { if ((await api('employees/' + id)).status !== 'writing') { route(); return false; } });
   }
   if (e.status === 'failed') {
     bar();
-    return show(h('.wrap.stack', {}, h('h1', {}, 'That didn’t work'), h('p', {}, e.error), h('.row', {},
-      h('button.main', { onclick: act(async () => { await api(`employees/${id}/again`, {}); route(); }) }, 'Try again'),
-      h('button', { onclick: act(() => letGo(e)) }, 'Delete'))));
+    return show(h('.wrap.stack', {}, h('h1', {}, t('That didn’t work')), h('p', {}, t(e.error)), h('.row', {},
+      h('button.main', { onclick: act(async () => { await api(`employees/${id}/again`, {}); route(); }) }, t('Try again')),
+      h('button', { onclick: act(() => letGo(e)) }, t('Delete')))));
   }
   if (e.status === 'review') return review(e);
-  bar(face(e.name, 1), h('.grow', {}, h('b', { dir: 'auto' }, e.name), h('.soft.small', { dir: 'auto' }, e.job_title)));
+  bar(face(e.face, 's'), h('.grow', {}, h('b', { dir: 'auto' }, e.name), h('.soft.small', {}, auto(e.job_title))));
   const tabs = { chat: ['Chat', chat], know: ['What they know', know], tools: ['Tools', tools], channels: ['Channels', channels] };
   if (!tabs[tab]) tab = 'chat';
   const desk = h('.desk', {}, h('nav', {}, Object.entries(tabs).map(([k, [name]]) =>
-    h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, name))));
+    h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name)))));
   show(desk);
   await tabs[tab][1](e, desk);
 }
 async function letGo(e) {
-  if (!confirm(`Delete ${e.name || 'this employee'}, the conversation and everything they know? This can't be undone.`)) return;
+  if (!confirm(t('Delete {name}, the conversation and everything they know? This can’t be undone.', { name: e.name }))) return;
   await api('employees/' + e.id, null, 'DELETE'); go('/');
 }
 
 function lines(e, reload) {                     // what they know, with edit and delete on every line
   const call = (b) => api(`employees/${e.id}/knowledge`, b).then(reload);
-  const from = i => i.source === 'you' ? 'You wrote this' : i.source.startsWith('night ') ? 'Learned from your chats'
-    : i.kind === 'open' ? 'Will ask you' : i.checked ? 'From your answers' : 'You didn’t say this. Right?';
+  const from = i => i.source === 'you' ? t('You wrote this') : i.source.startsWith('night ') ? t('Learned from your chats')
+    : i.kind === 'open' ? t('Will ask you') : i.checked ? t('From your answers') : t('You didn’t say this. Right?');
   return Object.entries(me.kinds).map(([kind, title]) => {
     const items = e.knowledge.filter(i => i.kind === kind);
-    const add = h('input', { ariaLabel: 'Add a line: ' + title, dir: 'auto', placeholder: 'Add a line', maxLength: 1000 });
-    return h('.part', {}, h('h2', {}, title), h('ul.lines', {}, items.map(i => {
+    const add = h('input', { ariaLabel: t('Add a line') + ': ' + title, dir: 'auto', placeholder: t('Add a line'), maxLength: 1000 });
+    return h('.part', {}, h('h2', {}, t(title)), h('ul.lines', {}, items.map(i => {
       const li = h('li' + (i.checked || kind === 'open' ? '' : '.guess'), {});
       const view = () => li.replaceChildren(...[h('.t', {}, auto(i.text), h('em', {}, from(i))),
-        !i.checked && kind !== 'open' && h('button.plain', { onclick: act(() => call({ action: 'edit', item: i.id, kind, text: i.text })), ariaLabel: 'Yes, right: ' + i.text }, 'Yes'),
-        h('button.plain', { onclick: edit, ariaLabel: 'Edit: ' + i.text }, 'Edit'),
-        h('button.plain', { onclick: act(() => call({ action: 'remove', item: i.id })), ariaLabel: 'Delete: ' + i.text }, 'Delete')].filter(Boolean));
+        !i.checked && kind !== 'open' && h('button.plain', { onclick: act(() => call({ action: 'edit', item: i.id, kind, text: i.text })), ariaLabel: t('Yes') + ': ' + i.text }, t('Yes')),
+        h('button.plain', { onclick: edit, ariaLabel: t('Edit') + ': ' + i.text }, t('Edit')),
+        h('button.plain', { onclick: act(() => call({ action: 'remove', item: i.id })), ariaLabel: t('Delete') + ': ' + i.text }, t('Delete'))].filter(Boolean));
       const edit = () => {
-        const box = h('input', { value: i.text, dir: 'auto', ariaLabel: 'Line', maxLength: 1000 });
+        const box = h('input', { value: i.text, dir: 'auto', ariaLabel: t('Line'), maxLength: 1000 });
         li.replaceChildren(h('form.row.grow', { onsubmit: act(() => call({ action: 'edit', item: i.id, kind, text: box.value })) },
-          h('.grow', {}, box), h('button', {}, 'Save'), h('button.plain', { type: 'button', onclick: view }, 'Cancel')));
+          h('.grow', {}, box), h('button', {}, t('Save')), h('button.plain', { type: 'button', onclick: view }, t('Cancel'))));
         box.focus();
       };
       view(); return li;
-    })), h('form.row', { onsubmit: act(() => call({ action: 'add', kind, text: add.value })) }, h('.grow', {}, add), h('button', {}, 'Add')));
+    })), h('form.row', { onsubmit: act(() => call({ action: 'add', kind, text: add.value })) }, h('.grow', {}, add), h('button', {}, t('Add'))));
   });
 }
 function who(e, reload) {
   const f = {}, p = e.profile;
   const field = (k, label, long) => h('label', {}, label, f[k] = h(long ? 'textarea' : 'input', { value: p[k], dir: 'auto' }));
+  let look = e.face;
   return h('form.stack', { onsubmit: act(async () => {
-    await api(`employees/${e.id}/edit`, Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])));
-    toast('Saved'); await reload();
-  }) }, field('name', 'Name'), field('job_title', 'Job title'), field('job', 'The job', 1), field('character', 'How they work and speak', 1),
-    h('div', {}, h('button', {}, 'Save')));
+    await api(`employees/${e.id}/edit`, { face: look, ...Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])) });
+    toast(t('Saved')); await reload(); $('top').querySelector('img')?.replaceWith(face(look, 's'));
+  }) }, faces(ALL, look, p => { look = p.face; }), field('name', t('Name')), field('job_title', t('Job title')), field('job', t('The job'), 1), field('character', t('How they work and speak'), 1),
+    h('div', {}, h('button', {}, t('Save'))));
 }
 const files = e => {
   const box = h('.stack', {});
   return h('details', { ontoggle: async ev => {
     if (!ev.currentTarget.open || box.children.length) return;
-    try { box.replaceChildren(...(await api(`employees/${e.id}/files`)).map(f => h('div', {}, h('p.small', {}, h('b', {}, f.name), ' ' + f.about), h('pre', { dir: 'auto' }, f.text)))); }
+    try { box.replaceChildren(...(await api(`employees/${e.id}/files`)).map(f => h('div', {}, h('p.small', {}, h('b', {}, t(f.name)), ' ' + t(f.about)), h('pre', { dir: 'auto' }, f.text)))); }
     catch (x) { toast(x.message); }
-  } }, h('summary', {}, 'See the files'), box);
+  } }, h('summary', {}, t('See the files')), box);
 };
 
 function review(e) {
-  bar(h('b', {}, 'Check before they start'));
+  bar(h('b', {}, t('Check before they start')));
   const at = page.scrollTop, reload = async () => { const s = page.scrollTop; review(await api('employees/' + e.id)); page.scrollTop = s; };
   const guessed = e.knowledge.filter(i => !i.checked && i.kind !== 'open').length;
-  show(h('.wrap', {}, h('.row', {}, face(e.name), h('.grow', {}, h('h1', { dir: 'auto' }, 'Meet ' + e.name), h('p.soft', { dir: 'auto' }, `${e.job_title}, ${e.profile.company}`))),
+  show(h('.wrap', {}, h('.row', {}, face(e.face, 'l'), h('.grow', {}, h('h1', {}, t('Meet {name}', e)), h('p.soft', {}, auto(`${e.job_title}, ${e.profile.company}`)))),
     h('p', { className: 'part' }, auto('“' + e.profile.first_message + '”')),
-    guessed > 0 && h('p.small', {}, `${guessed} ${guessed > 1 ? 'lines were' : 'line was'} guessed. Marked in yellow.`),
+    guessed > 0 && h('p.small', {}, guessed === 1 ? t('1 line was guessed. Marked in yellow.') : t('{n} lines were guessed. Marked in yellow.', { n: guessed })),
     lines(e, reload),
-    h('.part', {}, h('h2', {}, 'Who they are'), h('details', {}, h('summary', {}, 'Read and change'), who(e, reload))),
-    h('.part', {}, h('h2', {}, 'Tools'), cards(TOOLS)),
-    h('.part', {}, h('h2', {}, 'Channels'), cards(CHANNELS)),
+    h('.part', {}, h('h2', {}, t('Who they are')), h('details', {}, h('summary', {}, t('Read and change')), who(e, reload))),
+    h('.part', {}, h('h2', {}, t('Tools')), cards(TOOLS)),
+    h('.part', {}, h('h2', {}, t('Channels')), cards(CHANNELS)),
     h('.part', {}, files(e)),
-    h('.end.row', {}, h('button.plain', { onclick: act(() => letGo(e)) }, 'Delete'), h('.grow'),
-      h('button.main', { onclick: act(async () => { await api(`employees/${e.id}/start`, {}); go('/e/' + e.id + '/chat'); }) }, `Start ${e.name}`))));
+    h('.end.row', {}, h('button.plain', { onclick: act(() => letGo(e)) }, t('Delete')), h('.grow'),
+      h('button.main', { onclick: act(async () => { await api(`employees/${e.id}/start`, {}); go('/e/' + e.id + '/chat'); }) }, t('Start {name}', e)))));
   page.scrollTop = at;
 }
 
@@ -216,23 +241,23 @@ const TOOLS = [['Email', 'Read and send'], ['Calendar', 'Book and move meetings'
   ['Payroll', 'Hours, payslips, leave'], ['Invoices', 'Send and follow up']];
 // Tools are what they work with; channels are where people talk to them.
 const CHANNELS = [['Chat', 'Here, in the browser', true], ['WhatsApp', 'Message them like anyone else']];
-const cards = list => h('.tools', {}, list.map(([n, t, on]) => h('div', {}, h('b', {}, n), h('span.soft.small', {}, t), h('span.badge' + (on ? '.go' : ''), {}, on ? 'On' : 'Coming soon'))));
+const cards = list => h('.tools', {}, list.map(([n, what, on]) => h('div', {}, h('b', {}, t(n)), h('span.soft.small', {}, t(what)), h('span.badge' + (on ? '.go' : ''), {}, on ? t('On') : t('Coming soon')))));
 function tools(e, desk) {
-  desk.append(h('.body', {}, h('.wrap.stack', {}, h('h1', {}, 'Tools'),
-    h('p.soft', {}, `For now ${e.name} talks, plans, writes drafts and remembers. You send and book.`), cards(TOOLS))));
+  desk.append(h('.body', {}, h('.wrap.stack', {}, h('h1', {}, t('Tools')),
+    h('p.soft', {}, t('For now {name} talks, plans, writes drafts and remembers. You send and book.', e)), cards(TOOLS))));
 }
 function channels(e, desk) {
-  desk.append(h('.body', {}, h('.wrap.stack', {}, h('h1', {}, 'Channels'),
-    h('p.soft', {}, `Where you and your team talk to ${e.name}.`), cards(CHANNELS))));
+  desk.append(h('.body', {}, h('.wrap.stack', {}, h('h1', {}, t('Channels')),
+    h('p.soft', {}, t('Where you and your team talk to {name}.', e)), cards(CHANNELS))));
 }
 async function know(e, desk) {
   const body = h('.body', {}); desk.append(body);
   const draw = async () => {
     const s = body.scrollTop, x = await api('employees/' + e.id);
-    body.replaceChildren(h('.wrap', {}, h('h1', { dir: 'auto' }, `What ${x.name} knows`), lines(x, draw),
-      h('.part', {}, h('h2', {}, 'Who they are'), h('details', {}, h('summary', {}, 'Read and change'), who(x, draw))),
+    body.replaceChildren(h('.wrap', {}, h('h1', {}, t('What {name} knows', x)), lines(x, draw),
+      h('.part', {}, h('h2', {}, t('Who they are')), h('details', {}, h('summary', {}, t('Read and change')), who(x, draw))),
       h('.part', {}, files(x)),
-      h('.part', {}, h('div', {}, h('button.plain.red', { onclick: act(() => letGo(x)) }, `Delete ${x.name}`)))));
+      h('.part', {}, h('div', {}, h('button.plain.red', { onclick: act(() => letGo(x)) }, t('Delete {name}', x))))));
     body.scrollTop = s;
   };
   await draw();
@@ -241,17 +266,17 @@ async function know(e, desk) {
 // ---- chat ----
 async function chat(e, desk) {
   const talk = h('.talk', { role: 'log' }), body = h('.body', {}, talk);
-  const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: `Message ${e.name}`, ariaLabel: 'Message', maxLength: 8000 });
-  const send = h('button.main', {}, 'Send');
+  const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Message {name}', e), ariaLabel: t('Message'), maxLength: 8000 });
+  const send = h('button.main', {}, t('Send'));
   const form = h('form', {}, h('.grow', {}, box), send);
   desk.append(body, h('.write', {}, form));
   let last = 0, day = '', busy = false;
   const down = () => { body.scrollTop = body.scrollHeight; };
   const bubble = m => {
     const d = new Date(m.created * 1000).toDateString();
-    if (d !== day) { day = d; talk.append(h('.day', {}, d === new Date().toDateString() ? 'Today' : new Date(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))); }
-    const b = h('.msg.' + m.who + (m.status === 'failed' ? '.failed' : ''), { dir: 'auto' }, m.status === 'typing' ? dots() : m.text || 'This answer was lost. Please ask again.');
-    talk.append(b); return b;
+    if (d !== day) { day = d; talk.append(h('.day', {}, d === new Date().toDateString() ? t('Today') : new Date(d).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }))); }
+    const b = h('.msg.' + m.who + (m.status === 'failed' ? '.failed' : ''), { dir: 'auto' }, m.status === 'typing' ? dots() : (m.status === 'failed' ? t(m.text) : m.text) || t('This answer was lost. Please ask again.'));
+    talk.append(m.who === 'employee' ? h('.turn', {}, face(e.face, 's'), b) : b); return b;
   };
   const load = async () => {
     const all = await api(`employees/${e.id}/messages?after=${last}`);
@@ -260,7 +285,7 @@ async function chat(e, desk) {
   };
   const waitFor = (m, b) => every(2000, async () => {      // the page was reloaded while they were answering
     const x = (await api(`employees/${e.id}/messages?after=${m.id - 1}`))[0];
-    if (x.status !== 'typing') { b.textContent = x.text; b.classList.toggle('failed', x.status === 'failed'); return false; }
+    if (x.status !== 'typing') { b.textContent = x.status === 'failed' ? t(x.text) : x.text; b.classList.toggle('failed', x.status === 'failed'); return false; }
   });
   const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 2 + 'px'; };
   form.addEventListener('submit', async ev => {
@@ -273,7 +298,7 @@ async function chat(e, desk) {
     let got = '', id = 0;
     try {
       const r = await fetch(`/api/employees/${e.id}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
-      if (!r.ok) throw Error((await r.json()).error);
+      if (!r.ok) throw Error(t((await r.json()).error));
       const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
       for (let buf = ''; ;) {
         const { value, done } = await rd.read();
@@ -286,13 +311,13 @@ async function chat(e, desk) {
           if (d.id) last = id = d.id;
           if (d.text) b.textContent = got += d.text;
           if (d.doing && got) got += '\n';
-          if (d.done) { b.textContent = d.done.text; b.classList.toggle('failed', d.done.status === 'failed'); }
+          if (d.done) { b.textContent = d.done.status === 'failed' ? t(d.done.text) : d.done.text; b.classList.toggle('failed', d.done.status === 'failed'); }
           if (near) down();
         }
       }
     } catch (x) {
       if (id) { b.replaceChildren(dots()); waitFor({ id }, b); }        // they are still answering
-      else { mine.remove(); b.remove(); box.value = text; fit(); toast(x.message || 'No connection. Try again.'); }
+      else { mine.remove(); b.parentElement.remove(); box.value = text; fit(); toast(x.message || t('No connection. Try again.')); }
     }
     busy = send.disabled = false; box.focus();
   });
@@ -309,9 +334,10 @@ async function route() {
   if (!me.account) return door();
   const [a, id, tab] = location.hash.slice(2).split('/');
   try {
-    if (a === 'hire') hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
+    if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
   } catch (x) { toast(x.message); if (me.account && a) go('/'); }
 }
 async function start() { me = await api('me'); await route(); }
 addEventListener('hashchange', route);
+speak(lang);
 start().catch(x => toast(x.message));

@@ -1,5 +1,6 @@
 """Hiring: a few questions, and the model writes everything a new employee needs from the answers."""
 import json
+import re
 
 from portal import knowledge as k
 from portal.brain import Shape
@@ -17,9 +18,14 @@ QUESTIONS = [
      "hint": "Orders over 2,000 need my OK. Never give out patient details.", "long": True, "skip": True},
     {"id": "people", "ask": "Who will they work with?",
      "hint": "Dana runs the front desk, Omer is our accountant.", "long": True, "skip": True},
-    {"id": "name", "ask": "What should we call your new employee?", "hint": "Noa", "long": False, "skip": True},
+    {"id": "name", "ask": "Who is joining you?", "hint": "Name", "long": False, "skip": True},
 ]
 LIMIT = 4000
+# Face number (static/faces) and the names that go with it, English and Hebrew.
+PEOPLE = {1: ("Noa נועה", "Michal מיכל"), 2: ("Itai איתי", "Eitan איתן"), 3: ("Tamar תמר", "Hila הילה"),
+          4: ("Omer עומר", "Yonatan יונתן"), 5: ("Shira שירה", "Efrat אפרת"), 6: ("Amir אמיר", "Nadav נדב"),
+          7: ("Yael יעל", "Rona רונה"), 8: ("Daniel דניאל", "Guy גיא"), 9: ("Maya מאיה", "Liat ליאת"),
+          10: ("Avi אבי", "Moshe משה"), 11: ("Adi עדי", "Eden עדן"), 12: ("Yoav יואב", "Gil גיל")}
 
 
 class Line(Shape):
@@ -44,7 +50,8 @@ class Files(Shape):
 SYSTEM = """You set up new AI employees for small businesses. From an owner's short answers you write what \
 the employee needs on day one. Write in the language of the owner's answers.
 
-- name: the name the owner gave. If none, a common first name that fits the language.
+- name: the name the owner gave. If none, a common first name that fits the language. In a language with \
+grammatical gender, such as Hebrew, the employee speaks about itself in the gender that fits the name.
 - job_title, company: short. company is the name the owner gave; if there is none, a plain description such as \
 "the dental clinic".
 - job: what they are responsible for and what a normal week looks like, 60 to 120 words, addressed to the \
@@ -63,6 +70,26 @@ useful question. Under 45 words.
 question to the owner."""
 
 
+def suggest(answers: dict, team: list = ()) -> list:
+    """An Israeli name for every face, in the language of the answers, the best first: [{face, name}].
+    Not a name someone in the team or in the answers already has, so nobody is mixed up."""
+    told = " ".join(v for v in answers.values() if isinstance(v, str))
+    he = bool(re.search("[א-ת]", told))
+    words = set(re.findall(r"\w+", " ".join([told, *(e["profile"].get("name", "") for e in team)]).lower()))
+    words |= {w[1:] for w in words if w[0] in "ולבהמש"}                     # "and Omer", "to Omer" in Hebrew
+    used, out = {look(e) for e in team}, []
+    for face, names in PEOPLE.items():
+        pairs = [n.split() for n in names]
+        free = [p for p in pairs if not words & {p[0].lower(), p[1]}]
+        out.append((not free, face in used, face, (free or pairs)[0][he]))
+    return [{"face": f, "name": n} for *_, f, n in sorted(out)]
+
+
+def look(e: dict) -> int:
+    """The employee's face; one hired before there were faces gets the one its number falls on."""
+    return e["profile"].get("face") or e["answers"].get("face") or 1 + int(e["id"], 16) % len(PEOPLE)
+
+
 def clean(answers: dict) -> dict:
     out = {}
     for q in QUESTIONS:
@@ -73,7 +100,15 @@ def clean(answers: dict) -> dict:
         if len(v) > LIMIT:
             raise ValueError("One of the answers is too long.")
         out[q["id"]] = v
+    if answers.get("face"):
+        out["face"] = a_face(answers["face"])
     return out
+
+
+def a_face(n) -> int:
+    if type(n) is not int or n not in PEOPLE:
+        raise ValueError("Please choose a face from the list.")
+    return n
 
 
 def write(brain, employee: str, answers: dict) -> tuple:
@@ -83,7 +118,7 @@ def write(brain, employee: str, answers: dict) -> tuple:
     f = brain.ask(employee, "hire", SYSTEM, f"<answers>\n{told}\n</answers>", Files)
     if answers["name"]:
         f.name = answers["name"]
-    items, texts = [], list(answers.values())
+    items, texts = [], [answers[q["id"]] for q in QUESTIONS]
     for kind, lines in (("fact", f.facts), ("rule", f.rules), ("preference", f.preferences)):
         for x in lines:
             if x.text.strip() and not k.secret(x.text):
@@ -93,6 +128,8 @@ def write(brain, employee: str, answers: dict) -> tuple:
     profile = {"name": f.name.strip()[:60], "job_title": f.job_title.strip()[:80], "company": f.company.strip()[:120],
                "job": f.job.strip(), "character": f.character.strip(),
                "boss": [b.strip() for b in f.about_the_boss if b.strip()], "first_message": f.first_message.strip()}
+    if answers.get("face"):
+        profile["face"] = answers["face"]
     return profile, items
 
 

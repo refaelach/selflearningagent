@@ -452,3 +452,84 @@ def test_deleting_an_employee_deletes_everything(web, tmp_path):
     assert (tmp_path / "employees" / eid).exists()
     assert one.request("DELETE", f"/api/employees/{eid}", json={}).status_code == 200
     assert one.get("/api/employees").json() == [] and not (tmp_path / "employees" / eid).exists()
+
+
+# ---- names, faces and Hebrew ----
+
+STATIC = Path(hire.__file__).with_name("static")
+
+
+def test_every_face_has_a_picture_and_two_names():
+    assert sorted(int(p.stem) for p in (STATIC / "faces").glob("*.svg")) == sorted(hire.PEOPLE)
+    names = [n for two in hire.PEOPLE.values() for pair in two for n in pair.split()]
+    assert len(names) == len(set(names)) == 48
+
+
+def test_suggested_names_are_new_to_the_company():
+    first = hire.suggest({})
+    assert first[0] == {"face": 1, "name": "Noa"} and len(first) == 12
+    noa = {"id": "0" * 16, "profile": {"name": "Noa", "face": 1}, "answers": {}}
+    after = hire.suggest({**story.ANSWERS, "name": ""}, [noa])
+    assert after[0]["name"] == "Itai" and after[-1] == {"face": 1, "name": "Michal"}
+    assert {"Omer", "Maya", "Noa"}.isdisjoint(p["name"] for p in after)      # the accountant, the owner, a colleague
+    he = hire.suggest({**story.HEBREW, "way": "לשאול את דנה ולעדכן את יעל", "name": ""})
+    assert he[0]["name"] == "נועה" and {"עומר", "מאיה", "יעל"}.isdisjoint(p["name"] for p in he)
+
+
+def test_an_employee_always_has_a_name_and_a_face(tmp_path):
+    o = office(tmp_path)
+    acc = o.store.sign_up("Carmel", "a@b.co", "password1")
+    nameless = {**story.ANSWERS, "name": ""}
+
+    def hired(answers):
+        eid = o.hire(acc, answers)
+        until(lambda: o.store.employee(eid)["status"] == "review")
+        e = o.store.employee(eid)
+        return eid, e["profile"]["name"], hire.look(e)
+    eid, *one = hired(nameless)
+    assert one == ["Noa", 1]
+    assert hired(nameless)[1:] == ("Itai", 2)
+    assert hired({**nameless, "face": 9})[1:] == ("Liat", 9)                 # Maya is the owner
+    assert hired({**nameless, "name": "Robin", "face": 5})[1:] == ("Robin", 5)
+    o.edit(eid, {"face": 12})
+    assert hire.look(o.store.employee(eid)) == 12
+    for bad in (13, "2", True, -1, "../x"):
+        with pytest.raises(ValueError):
+            o.edit(eid, {"face": bad})
+        with pytest.raises(ValueError):
+            o.hire(acc, {**nameless, "face": bad})
+    o.close()
+
+
+def test_hiring_in_hebrew(tmp_path):
+    profile, items = hire.write(FakeBrain(Files=story.HEBREW_FILES), "e", hire.clean({**story.HEBREW, "face": 1}))
+    assert (profile["name"], profile["face"]) == ("נועה", 1)
+    assert [i["text"] for i in items if not i["checked"]] == ["המרפאה סגורה בשבת."]
+
+
+def test_two_words_count_only_as_a_whole_sentence():
+    assert k.said("דנה בקבלה", ["דנה בקבלה. עומר רואה החשבון שלנו."]) and k.said("Yes", ["yes!"])
+    assert not k.said("רואה החשבון", ["דנה בקבלה. עומר רואה החשבון שלנו."])
+    assert not k.said("Yes", ["Yes. Order them from Shva."])
+
+
+def test_everything_shown_has_a_hebrew_text():
+    import re
+    page = (STATIC / "app.js").read_text()
+    table = (STATIC / "he.js").read_text()
+    pairs = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", table, re.M)
+    he = {(a or b).replace("\\'", "'"): c for a, b, c in pairs}
+    shown = set(re.findall(r"\bt\('([^']+)'", page))
+    for name in ("STATUS", "TOOLS", "CHANNELS", "tabs"):
+        shown |= set(re.findall(r"'([A-Z][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
+    for q in hire.QUESTIONS:
+        shown |= {q["ask"], q["hint"], *q.get("choices", ())}
+    shown |= set(k.KINDS.values())
+    for f in STATIC.parent.glob("*.py"):
+        text = re.sub(r'"\s*\n\s*"', "", f.read_text())
+        shown |= set(re.findall(r'(?:Refused\(\d+, |ValueError\(|BrainError\(|DeskError\()"([A-Z][^"]+)"', text))
+        shown |= set(re.findall(r'(?:error=|final = .*?|else |return )"([A-Z][^"]+\.)"', text))
+    ours = {"Already asleep.", "Only the last night that was kept can be undone."}      # staff routes
+    assert len(shown) > 120 and sorted(shown - set(he) - ours) == []
+    for en, text in he.items():
+        assert set(re.findall(r"\{\w+\}", en)) == set(re.findall(r"\{\w+\}", text)), en

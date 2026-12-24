@@ -20,9 +20,13 @@ def flat(text: str) -> str:
 
 
 def said(quote: str, texts: list) -> bool:
-    """Was this really said? At least three words (or the whole of a shorter message), in one text."""
+    """Was this really said? In one text: at least three words, or two that are a whole sentence there
+    (Hebrew says "Dana is at the front desk" in two), or the whole of a shorter message."""
     q = flat(quote)
-    return bool(q) and any(f" {q} " in f" {flat(t)} " and (len(q.split()) >= 3 or q == flat(t)) for t in texts)
+    n = len(q.split())
+    return n > 0 and any(
+        q == flat(t) or n > 2 and f" {q} " in f" {flat(t)} "
+        or n == 2 and q in map(flat, re.split(r"[.!?;\n]+(?:\s|$)", t)) for t in texts)
 
 
 def _luhn(digits: str) -> bool:

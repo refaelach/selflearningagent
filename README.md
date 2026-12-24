@@ -35,15 +35,21 @@ A web page where a company answers seven questions and gets an employee it can t
    and undo are for us, under `/staff` with `PORTAL_STAFF_KEY`.
 4. **Tools** (what they work with) are shown as coming soon. Until then: no shell, files, browser or email.
 5. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
+6. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
+7. **Hebrew and English**, by button. Texts: `portal/static/he.js` (a test finds a missing one).
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
 `HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open
 http://127.0.0.1:8000. Settings: `portal/settings.py`. The model is `EMPLOYEE_MODEL` in `sleepcycle/config.py`
 (changing it needs owner approval).
 
-Not done yet: no real model has been called (tests use the real Hermes with a scripted model, so they show
-that the parts work, not how good the employee is); employees are separate processes but not separate
-containers, which must come before a second customer; no hosting, password reset or WhatsApp.
+It is online on one small AWS server behind CloudFront, by invite code. `deploy/setup.sh` sets the server up;
+to update it: `git pull` in `/opt/portal/app`, then run the script again.
+
+Not done yet: no real model has answered (Amazon hasn't opened it for the account; tests use the real Hermes
+with a scripted model, so they show that the parts work, not how good the employee is); employees are separate
+processes but not separate containers, which must come before a second customer; no backups, password reset or
+WhatsApp.
 
 ## One night
 

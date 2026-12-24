@@ -44,6 +44,10 @@ class Office:
 
     def hire(self, account: str, answers: dict, tz: str = "") -> str:
         answers = hire.clean(answers)
+        if not (answers["name"] and answers.get("face")):
+            people = hire.suggest(answers, self.store.employees(account))
+            pick = next((p for p in people if answers.get("face") == p["face"] or answers["name"] == p["name"]), people[0])
+            answers = {**answers, "name": answers["name"] or pick["name"], "face": answers.get("face") or pick["face"]}
         if self.settings.missing():
             raise ValueError(self.settings.missing())
         try:
@@ -79,6 +83,8 @@ class Office:
             v = profile.get(f)
             if isinstance(v, str) and v.strip():
                 new[f] = v.strip()[:most]
+        if profile.get("face"):
+            new["face"] = hire.a_face(profile["face"])
         if self.building.scan([new["job"]]):
             raise ValueError("Please write the job as a plain description.")
         self.store.update(eid, profile=new)
