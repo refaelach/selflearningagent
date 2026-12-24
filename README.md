@@ -37,10 +37,29 @@ A web page where a company tells about itself once (three questions), then hires
    the new handbook. Only a night that does at least as well is kept. Customers don't see any of this: in the
    morning the employee says in the chat what it now knows, and they correct it there. Test results, "sleep now"
    and undo are for us, under `/staff` with `PORTAL_STAFF_KEY`.
-4. **Tools** (what they work with) are shown as coming soon. Until then: no shell, files, browser or email.
-5. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
-6. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
-7. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
+4. **What everyone knows** (company memory): a line any colleague needs (who does what, suppliers, hours, company-wide
+   rules) goes to every employee of the company, from the next message on. Pay, health, anything said in
+   confidence and how one person likes to work stay with whoever heard it; code checks that too, not only the
+   model. The customer sees these lines, corrects them, and moves a line between "everyone" and "only Noa".
+5. **How-tos** (`portal/howto.py`; Hermes calls them skills): when someone explains how they want a job done, or
+   asks for the same job twice, the night writes the steps down. It then does two new jobs of that sort without and
+   with the steps, marked blind, and keeps them only if the work with them is better. The customer sees the steps
+   and can change or delete them. The employee can't write these files itself.
+   **Checked live** (`experiments/models/together.py`, 24 Dec; two employees of one new company, one is told and taught,
+   it sleeps, both are asked), four companies, two in Hebrew and two in English:
+   - The other employee answered 12 of 12 questions about what only the first was told, and 4 of 4 times did not
+     know the salary told in confidence.
+   - An order summary came out as taught from the one that was taught, 4 of 4, and never from the other one (0 of 4).
+   - Three of the four nights kept a how-to: 12 of 12 checks with it against 1 without, 10 of 10 against 1, and 10
+     of 10 against 6. In the fourth, the first English one, it was dropped by mistake (badly copied quotes); the
+     lesson got into the handbook as a line instead. That company also got some lines in Hebrew and some twice.
+     Fixed before the last two. One sort of job was tried, a small check.
+   - Cost: about $0.013 a night to look for how-tos and $0.07 to $0.10 for each one tried: roughly $0.50 more a month.
+     A night with one takes about two minutes, like before.
+6. **Tools** (what they work with) are shown as coming soon. Until then: no shell, files, browser or email.
+7. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
+8. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
+9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
    and forth: 20 of 20). Texts: `portal/static/he.js` (a test finds a missing one).
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then

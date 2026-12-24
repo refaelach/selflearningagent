@@ -531,6 +531,7 @@ def test_company_lines_from_hiring_are_for_everyone(tmp_path):
     o.store.update(twin, knowledge=[{**i, "text": "In other words: " + i["text"]} for i in o.store.employee(twin)["knowledge"]])
     o.start(twin)
     assert len(o.store.employee(eid)["shared"]) == 4
+    assert all("<company_name>Carmel Dental</company_name>" in p for x, p in o.brain.asked if x == "Files")
     assert "- Omer is the accountant." in [p for s, p in o.brain.asked if s == "Files"][1].split("<already_known>")[1]
 
 
@@ -543,6 +544,10 @@ def test_two_nights_at_once_do_not_overwrite_each_other(tmp_path):
     with pytest.raises(ValueError):
         o.change_shared(account, [k.for_all("fact", "C.", "you")], [a])          # someone was first
     assert [i["text"] for i in o.store.shared(account)] == ["B."]
+
+
+def test_two_words_between_commas_are_a_quote():
+    assert k.said("דנה במכירות", ["איציק נהג, דנה במכירות"]) and not k.said("דנה במכירות", ["פגשתי את דנה במכירות אתמול"])
 
 
 def test_the_model_is_told_which_language_to_write_in():

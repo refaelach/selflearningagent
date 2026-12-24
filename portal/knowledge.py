@@ -58,7 +58,7 @@ def said(quote: str, texts: list) -> bool:
     n = len(q.split())
     return n > 0 and any(
         q == flat(t) or n > 2 and f" {q} " in f" {flat(t)} "
-        or n == 2 and q in map(flat, re.split(r"[.!?;\n]+(?:\s|$)", t)) for t in texts)
+        or n == 2 and q in map(flat, re.split(r"[.,!?;\n]+(?:\s|$)", t)) for t in texts)
 
 
 def _luhn(digits: str) -> bool:

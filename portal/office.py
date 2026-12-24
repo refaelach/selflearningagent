@@ -86,7 +86,7 @@ class Office:
 
     def write(self, eid: str, answers: dict, tz: str) -> None:
         try:
-            profile, items = hire.write(self.brain, eid, answers, self.store.employee(eid)["shared"])
+            profile, items = hire.write(self.brain, eid, answers, *(self.store.employee(eid)[f] for f in ("shared", "company")))
             bad = set(self.building.scan([i["text"] for i in items]))
             items = [i for n, i in enumerate(items) if n not in bad]
             self.store.update(eid, status="review", profile={**profile, "tz": tz}, knowledge=items, error="")

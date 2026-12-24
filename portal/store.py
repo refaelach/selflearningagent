@@ -138,7 +138,7 @@ class Store:
         return eid
 
     # An employee always comes with what its whole company knows.
-    WHO = "select e.*, a.shared from employees e join accounts a on a.id=e.account "
+    WHO = "select e.*, a.shared, a.company from employees e join accounts a on a.id=e.account "
 
     def employees(self, account: str = None) -> list:
         if account is None:

@@ -60,7 +60,7 @@ the employee needs on day one. Write in the language of the owner's answers.
 - name: the name the owner gave. If none, a common first name that fits the language. In a language with \
 grammatical gender, such as Hebrew, the employee speaks about itself in the gender that fits the name. \
 Hebrew is the everyday Hebrew of an Israeli office, never formal or translated.
-- job_title, company: short. company is the name the owner gave; if there is none, a plain description such as \
+- job_title, company: short. company is the name you get, as it is; if there is none, a plain description such as \
 "the dental clinic".
 - job: what they are responsible for and what a normal week looks like, 60 to 120 words, addressed to the \
 employee as "you".
@@ -123,11 +123,12 @@ def a_face(n) -> int:
     return n
 
 
-def write(brain, employee: str, answers: dict, shared: list = ()) -> tuple:
+def write(brain, employee: str, answers: dict, shared: list = (), company: str = "") -> tuple:
     """answers -> (profile, what the employee knows). A line whose quote is not in the answers is kept
     but marked unchecked, so the person sees that it was guessed before anyone starts work."""
     told = "\n\n".join(f"{q['ask']}\n{answers[q['id']] or '(no answer)'}" for q in COMPANY + QUESTIONS)
-    f = brain.ask(employee, "hire", SYSTEM, f"<answers>\n{told}\n</answers>"
+    f = brain.ask(employee, "hire", SYSTEM, (f"<company_name>{company}</company_name>\n\n" if company else "")
+                  + f"<answers>\n{told}\n</answers>"
                   + ("\n\n<already_known>\n" + "\n".join(f"- {i['text']}" for i in shared) + "\n</already_known>"
                      if shared else "") + k.write_in(" ".join(map(str, answers.values()))), Files)
     if answers["name"]:
