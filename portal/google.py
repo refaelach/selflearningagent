@@ -33,6 +33,8 @@ TOKEN = "https://oauth2.googleapis.com/token"
 REVOKE = "https://oauth2.googleapis.com/revoke"
 NOT_SHARED, OWNER = "The file is not shared with them.", "This is the owner of the file. It was NOT done."      # only the employee reads these
 CLOSED = "Done. They can no longer open it."
+READY = "Prepared. It is NOT done yet: it waits under your message, with everything on it, until the person presses yes."
+FULL = "Too much is waiting already. It was NOT done and does not wait."
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 PERSON = "+person"                         # after an employee's id: the connection to the person's calendar
 PERSON_SCOPES = {"calendar": SCOPES["calendar"]}
@@ -82,6 +84,7 @@ class Google:
         self.lock = threading.Lock()
         self.begun, self.tokens, self.lists = {}, {}, {}   # sign-ins under way; keys for an hour; Google's tools
         self.keys, self.talks, self.open = {}, {}, {}      # gate key -> employee; employee -> its answer; questions
+        self.later = {}                                    # employee -> what it prepares while nobody is in the chat
         self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
         self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did
         self.waiting = concurrent.futures.ThreadPoolExecutor(64, "ask")    # each open question holds one thread
@@ -251,6 +254,13 @@ class Google:
         for n in left:
             self.decide(eid, n, None)
 
+    def alone(self, eid: str, prepared: list = None) -> None:
+        """The employee works while nobody is in the chat: whatever needs a yes goes into `prepared` and waits there. None: no more."""
+        with self.lock:
+            self.later.pop(eid, None)
+            if prepared is not None:
+                self.later[eid] = prepared
+
     def ask(self, eid: str, what: dict, wait: float = None):
         """-> True, False, or None when nobody answered."""
         with self.lock:
@@ -413,7 +423,11 @@ class Google:
         about = ABOUT.get(tool.name) or (tool.description or "")[:4500]
         return Tool(name=tool.name, description=about + note(tool.name), input_schema=schema)
 
-    async def use(self, eid: str, name: str, args: dict) -> tuple:
+    def do(self, eid: str, name: str, args: dict) -> tuple:
+        """What was prepared earlier, after the person's yes."""
+        return asyncio.run(self.use(eid, name, args, True))
+
+    async def use(self, eid: str, name: str, args: dict, agreed: bool = False) -> tuple:
         """-> (the answer in text, did it go wrong)"""
         have = await self.tools(eid)
         if name not in have:
@@ -436,7 +450,8 @@ class Google:
             if await asyncio.to_thread(file_reaches_out, base64.b64decode(f["content"])):
                 return FETCHES, True
             send = {**send, "base64Content": f["content"], "contentMimeType": f["mimeType"]}
-        agreed = await self._at_once(eid, name, args)
+        prepared = self.later.get(eid)             # what came in from outside set this off, so nothing is done at once
+        agreed = agreed or prepared is None and await self._at_once(eid, name, args)
         if not agreed and (name in ASK[server] or name in FILE):
             shown, about = dict(args), None
             if name in FILE and "requests" in args and not readable(args["requests"]):
@@ -459,6 +474,11 @@ class Google:
                 about = self._event(now)
             if name == "share_file" and self._outside(eid, args.get("emailAddress")):
                 shown["outside"] = "yes"
+            if prepared is not None:
+                if len(prepared) >= 10:
+                    return FULL, True
+                prepared.append((card(name, shown, about), (name, args)))
+                return READY, False
             agreed = said = await self._ask(eid, card(name, shown, about))
             if not said:
                 return ("The person pressed no. It was NOT done. Don't try again unless they ask for it." if said is False else
@@ -471,8 +491,8 @@ class Google:
             text = json.dumps(r.structured_content, ensure_ascii=False)
         if name == "download_file_content" and not r.is_error:
             return await asyncio.to_thread(self._keep, eid, self._read(text))
-        if name in ("create_file", "copy_file") and not r.is_error and (made := self._read(text).get("id")):
-            self.store.make(eid, str(made))
+        if name in ("create_file", "copy_file") and not r.is_error and (made := self._read(text)).get("id"):
+            self.store.make(eid, str(made["id"]), *self._named(made, args.get("title")))
         return (text if len(text) <= MOST else text[:MOST] + "\n[The rest was too long and is left out.]") or "Done.", bool(r.is_error)
 
     @staticmethod
@@ -502,6 +522,27 @@ class Google:
         home = ((self.store.connection(eid) or {}).get("email") or "").lower().split("@")[-1]
         return bool(home) and str(address).lower().split("@")[-1] != home
 
+    @staticmethod
+    def _named(file: dict, title: str = "") -> tuple:
+        """-> (its name, a link that opens it, whatever kind of file it is)"""
+        kind = {"document": "document", "spreadsheet": "spreadsheets", "presentation": "presentation"}.get(str(file.get("mimeType")).rpartition(".")[2])
+        at = urllib.parse.quote(str(file["id"]), safe="")
+        return (" ".join(str(file.get("title") or file.get("name") or title or "").split())[:200],
+                f"https://docs.google.com/{kind}/d/{at}/edit" if kind else f"https://drive.google.com/open?id={at}")
+
+    def name_files(self, eid: str) -> bool:
+        """Files from before we wrote down their names. -> is there a new name?"""
+        new = False
+        for f in reversed(self.store.files(eid)):
+            if not f["name"]:
+                try:
+                    got = self.web(eid, f"{DRIVE}/{urllib.parse.quote(f['file'], safe='')}?fields=id,name,mimeType&supportsAllDrives=true")
+                    self.store.make(eid, f["file"], *self._named(got))
+                    new = True
+                except (GoogleError, OSError, ValueError, KeyError) as x:
+                    print(f"file name {eid}: {x!r}"[:200], flush=True)
+        return new
+
     async def _private(self, eid: str, file) -> bool:
         """Did the employee make this file, and can nobody but the person it works for open it too? When in doubt: no."""
         if not file or not self.store.made(eid, str(file)):
@@ -513,23 +554,24 @@ class Google:
             isinstance(w, dict) and (str(w.get("role")).lower() == "owner" or bool(person) and str(w.get("emailAddress")).lower() == person)
             for w in who)
 
+    def web(self, eid: str, url: str, method: str = "GET") -> dict:
+        """Google's ordinary web interface, for the little that its servers for employees don't have."""
+        head = {"Authorization": f"Bearer {self.token(eid)}", "Accept": "application/json"}
+        with urllib.request.urlopen(urllib.request.Request(url, headers=head, method=method), timeout=20) as got:
+            return json.loads(got.read() or b"{}")
+
     def _stop(self, eid: str, file: str, who: str) -> tuple:
         """Takes access away, at Drive itself."""
         at = f"{DRIVE}/{urllib.parse.quote(file, safe='')}/permissions"
-        head = {"Authorization": f"Bearer {self.token(eid)}", "Accept": "application/json"}
-
-        def ask(url, method="GET"):
-            with urllib.request.urlopen(urllib.request.Request(url, headers=head, method=method), timeout=20) as got:
-                return json.loads(got.read() or b"{}")
         try:
-            have = ask(at + "?supportsAllDrives=true&pageSize=100&fields=permissions(id,type,role,emailAddress)").get("permissions", [])
+            have = self.web(eid, at + "?supportsAllDrives=true&pageSize=100&fields=permissions(id,type,role,emailAddress)").get("permissions", [])
             gone = [p for p in have if (p.get("type") == "anyone" if who == OPEN else str(p.get("emailAddress")).lower() == who.lower())]
             if not gone:
                 return NOT_SHARED, True
             if any(p.get("role") == "owner" for p in gone):
                 return OWNER, True
             for p in gone:
-                ask(f"{at}/{urllib.parse.quote(p['id'], safe='')}?supportsAllDrives=true", "DELETE")
+                self.web(eid, f"{at}/{urllib.parse.quote(p['id'], safe='')}?supportsAllDrives=true", "DELETE")
         except urllib.error.HTTPError as e:
             try:
                 why = json.loads(e.read())["error"]["message"]

@@ -251,7 +251,7 @@ function adding(label, at, reload) {
 function line(e, i, reload, open) {
   const call = b => api(e.at || `employees/${e.id}/knowledge`, { item: i.id, kind: i.kind, ...b }).then(reload);
   const team = e.id && !e.alone && e.status === 'working' && i.kind !== 'open';     // a second employee to share it with
-  const view = h('button.line', { dir: 'auto', title: t('Press to change'), onclick: () => edit() }, i.text.replace(/^Find out: /, ''),
+  const view = h('button.line', { dir: side(i.text), title: t('Press to change'), onclick: () => edit() }, i.text.replace(/^Find out: /, ''),
     team && forAll(i) && h('small', { dir: lang === 'he' ? 'rtl' : 'ltr' }, t('everyone')));
   const edit = back => {
     const box = h('textarea', { rows: 1, value: i.text, dir: 'auto', ariaLabel: t('Line'), maxLength: 1000 });
@@ -263,7 +263,7 @@ function line(e, i, reload, open) {
     (back || view).replaceWith(form); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
   };
   if (!open) return view;
-  const ask = h('.guess', {}, h('p', { dir: 'auto' }, i.text), h('.row', {},
+  const ask = h('.guess', {}, h('p', { dir: side(i.text) }, i.text), h('.row', {},
     h('button.go', { onclick: act(() => call({ action: 'edit', text: i.text })), ariaLabel: `${t('Right')}: ${i.text}` }, t('Right')),
     h('button.link', { onclick: () => edit(ask), ariaLabel: `${t('Not exactly')}: ${i.text}` }, t('Not exactly'))));
   return ask;
@@ -291,6 +291,7 @@ function howTos(e, reload) {
   };
   return e.how_tos.length > 0 && h('section.part', {}, h('h2', {}, t('How {name} does things', e)), e.how_tos.map(one));
 }
+const madeBy = e => e.made?.length > 0 && h('section.part', {}, h('h2', {}, t('Files {name} made', e)), e.made.map(f => h('p.line', { dir: side(f.name) }, web(f.link, f.name))));
 const guesses = (e, reload) => e.knowledge.some(guessed) && h('section.part', {}, h('h2', {}, t('I guessed this. Is it right?')), e.knowledge.filter(guessed).map(i => line(e, i, reload, true)));
 function about(e) {                              // name, face, job: closed until asked for
   const f = {}, p = e.profile, box = h('section.part');
@@ -315,7 +316,7 @@ const review = (first, paper) => redraw(first, paper, (e, reload) => paper.repla
 const know = (first, paper) => redraw(first, paper, (e, reload) => {
   paper.replaceChildren(h('.sheet', {}, h('h1', {}, t('What {name} knows', e)),
     adding(t('Something else {name} should know', e), `employees/${e.id}/knowledge`, reload),
-    guesses(e, reload), howTos(e, reload), lines(e, reload), about(e)));
+    guesses(e, reload), madeBy(e), howTos(e, reload), lines(e, reload), about(e)));
 });
 
 const TOOLS = ['Email', 'Calendar', 'Files', 'Payroll', 'Invoices'];
@@ -336,6 +337,7 @@ function googling(e, reload) {
       h('ul.big.apps', {}, Object.entries(GOOGLE).map(([k, n]) => h('li' + (state(k) === 'on' ? '' : '.soon'), {}, t(n), h('small', {}, t(state(k)))))),
       missing && !g.yours && h('p', {}, t('Google gave permission for only part of it. Connect again and tick everything.')), g.down.some(x => x !== 'theirs') && refused,
       h('p', {}, t('Before {name} sends an email, invites someone or shares a file, you see it in the chat and press yes.', e)),
+      g.can.includes('mail') && h('p', {}, t('New email: {name} looks every minute, and writes to you in the chat when something needs you.', e)),
       h('.row', {}, missing && !g.yours && toGoogle(e, 'own', 'tools', t('Add what’s missing')), unlink(e, 'own', t('Disconnect Google? {name} will no longer have email, files or a calendar.', e), reload)));
   } else hers = part(h('h2', {}, t('{name}’s own email', e)), h('p', {}, t(g.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : 'An address of their own, with a calendar, Drive and Docs, like everyone at the company.', e)),
     g.status !== 'ended' && newAddress(e), h('.row', {}, toGoogle(e, 'own', 'tools', t('Connect {name}’s email', e))));
@@ -405,7 +407,10 @@ async function tools(e, paper) {
 const channels = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Channels')), h('p', {}, t('Where you talk to {name}.', e)), big(CHANNELS, 'Chat')));
 
 // ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
-const side = x => (x.match(/[A-Za-zא-ת]/) || [''])[0] >= 'א' ? 'rtl' : 'ltr';
+const side = x => {                             // by most of its letters: a Hebrew line may well start with an English name
+  const he = (x.match(/[א-ת]/g) || []).length, en = (x.match(/[A-Za-z]/g) || []).length;
+  return he === en ? (lang === 'he' ? 'rtl' : 'ltr') : he > en ? 'rtl' : 'ltr';
+};
 // A link says where it goes: a file at Google by what it is, everything else by its whole address.
 const FILES = { spreadsheets: 'Open in Google Sheets', document: 'Open in Google Docs', presentation: 'Open in Google Slides' };
 const web = (url, name) => {
@@ -454,8 +459,8 @@ function rich(text, whole) {              // whole: text to copy and send keeps 
       const n = x.match(/^\s*(\d+)[.)]\s/); j = run(/^\s*([-*•]|\d+[.)])\s/, i);
       out.push(h(n ? 'ol' : 'ul', { dir: side(x), ...(n && { start: +n[1] }) }, L.slice(i, j).map(y => h('li', {}, inline(y.replace(/^\s*([-*•]|\d+[.)])\s+/, ''), whole)))));
     }
-    else if (/^#+ /.test(x)) out.push(h('p', { dir: 'auto' }, h('b', {}, x.replace(/^#+ /, '').replace(/\*\*/g, ''))));
-    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !(bars(L[j]) && bars(L[j]) === bars(L[j + 1] || '')) && !rule.test(L[j])) j++; out.push(h('p', { dir: 'auto' }, inline(L.slice(i, j).join('\n'), whole))); }
+    else if (/^#+ /.test(x)) out.push(h('p', { dir: side(x) }, h('b', {}, x.replace(/^#+ /, '').replace(/\*\*/g, ''))));
+    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !(bars(L[j]) && bars(L[j]) === bars(L[j + 1] || '')) && !rule.test(L[j])) j++; out.push(h('p', { dir: side(L.slice(i, j).join(' ').replace(/https?:\S+/g, '')) }, inline(L.slice(i, j).join('\n'), whole))); }
   }
   return out;
 }
@@ -480,11 +485,11 @@ const when = x => {                              // as it was written, with a ti
   return [new Date(Date.UTC(m[1], m[2] - 1, m[3])).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), m[4],
     m[5] && off !== -new Date(x.slice(0, 25).split(' ')[0]).getTimezoneOffset() && `(UTC${m[5] === 'Z' ? '' : m[5]})`, m[6]].filter(Boolean).join(' ');
 };
-function askCard(e, a) {
+function askCard(e, a, then) {
   const [title, yes] = ASKS[a.what.tool] || ['Do this?', 'Yes'], open = a.status === 'open';
-  const say = ok => act(async () => { await api(`employees/${e.id}/answer`, { id: a.id, yes: ok }); });
+  const say = ok => act(async () => { then(await api(`employees/${e.id}/answer`, { id: a.id, yes: ok })); });
   const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
-  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.' }[a.status];
+  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: 'You said yes, but Google refused. Nothing was sent or changed.' }[a.status];
   return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(said))),
     h('dl', {}, a.what.about && Object.entries(a.what.about).filter(([, v]) => v).map(([k, v]) => row(k, v)), a.what.lines.map(([k, v]) => row(k, v))),
     a.what.text && h('.letter', { dir: 'auto' }, a.what.text),
@@ -501,7 +506,7 @@ async function chat(e, paper) {
   let last = 0, day = '', busy = false;
   const down = () => { body.scrollTop = body.scrollHeight; };
   const fill = (b, m) => {
-    b.classList.toggle('failed', m.status === 'failed');
+    b.classList.toggle('failed', m.status === 'failed'); if (m.text) b.dir = side(m.text);
     if (m.status === 'typing') b.replaceChildren(dots());
     else if (m.status === 'failed' || !m.text) b.replaceChildren(t(m.text) || t('This answer was lost. Please ask again.'));
     else if (m.who === 'person') b.textContent = m.text;
@@ -513,13 +518,14 @@ async function chat(e, paper) {
     if (d !== day) { day = d; talk.append(h('.day', {}, d === new Date().toDateString() ? t('Today') : new Date(d).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }))); }
     const b = fill(h('.msg.' + m.who, { dir: 'auto' }), m);
     if (m.who === 'person') starts.remove();
+    if (m.channel === 'mail') talk.append(h('.day', {}, t('New email')));
     talk.append(b); (m.asks || []).forEach(a => asking(a, b)); return b;
   };
   const cards = {};                              // an open question stands under the answer it stops, a closed one above it
   const asking = (a, b) => {
     const was = cards[a.id];
     if (was && was.status === a.status) return;
-    const card = askCard(e, a); was?.card.remove(); cards[a.id] = { card, status: a.status };
+    const card = askCard(e, a, now => asking(now, b)); was?.card.remove(); cards[a.id] = { card, status: a.status };
     if (a.status === 'open') b.after(card); else b.before(card);
   };
   const load = async () => {

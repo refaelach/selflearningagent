@@ -32,7 +32,9 @@ A web page where a company tells about itself once (three questions), then hires
    computer is really started once and has to answer.
 2. **Chat** in the browser. Each employee is its own full Hermes: own folder, port, key and memory. What it is
    told, it writes down at once, and the person sees it under "New from your chats", to correct or delete; the night
-   then moves it into the handbook. Checked live (`experiments/models/remember.py`): 16 of 16 things to keep were
+   then moves it into the handbook. What it missed is written down in the background: when a conversation has come to rest, at
+   most once an hour, the employee goes over it, adds what is new (only with someone's own words) and closes the open questions that got their answer.
+   Files it made in Google Drive are listed by code, on the page and in the handbook. Checked live (`experiments/models/remember.py`): 16 of 16 things to keep were
    written, 0 of 8 that were not.
 3. **Night**: a hosted model can't be trained by us, so the employee learns in its handbook. It goes over the
    day, proposes changes with quotes (code drops what nobody said), and takes the same test with the old and
@@ -93,15 +95,21 @@ Google Admin), connected right after hiring or on the Tools page. Besides that t
 calendar, and only that. They only sign in at Google. There is one Google app for the whole product: we enter
 it once, on a page with a one-time link (`PORTAL_GOOGLE_SETUP`). Until then customers see email and calendar as coming soon.
 Hermes never gets the Google keys: it talks to a gate in the portal, on this machine only. Reading, drafts, tasks and new files
-(private until shared) go through, and so do changes in a file that the employee made and nobody else can open. Sending an email,
+(private until shared) go through, and so do changes in a file that the employee made and only the person it works for can open too, and
+sharing such a file with that person. A file is never opened to everyone with the link, whatever anyone says, and the employee can end a sharing
+itself (`stop_sharing`, our own tool: Google's server has none). Sending an email,
 adding, changing or cancelling a meeting, sharing, moving or renaming a file, and changing any other file wait until someone
 presses yes in the chat on exactly what will go out; the gate holds the call, so it does not depend on what the employee was told
 or read in an email. Nothing that makes Google open a web address by itself gets into a file. Tools that are not on our list do
 not exist for the employee (no delete, no filters, no `reply` or `forward`, which name a message only by its number). The keys are
 locked with `PORTAL_KEY`. Tested against a stand-in (`tests/fake_google.py`), also with the real Hermes. With real Google, on 24 December 2026:
 email and calendar were used in a chat; an employee's own account with all eight apps and the owner's calendar were connected, and
-each app answered. **Writing in Drive, Docs, Sheets, Slides and Tasks has not been tried with real Google yet.** Not there
-yet: Google Chat, and new email waking the employee up by itself.
+each app answered, and a sheet was made and shared. **Writing in Docs, Slides and Tasks has not been tried with real Google yet.** Not there
+yet: Google Chat.
+
+**New email** (`portal/inbox.py`): the portal looks in the employee's own inbox once a minute, without the model. When something came in, the
+employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
+the message until someone presses yes, for days if need be. Newsletters and notices are left out. At most 40 times a day, so strangers can't run up the bill.
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
 `HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open

@@ -213,7 +213,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if request.method == "DELETE":
             return office.let_go(e["id"])
         return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
-                "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"],
+                "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"], "made": e["made"],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
                 "google": google_of(e) if office.google.client() else None}
 
@@ -264,9 +264,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def answer(request, body, account, e):
         """Yes or no to something the employee wants to do outside."""
-        if not (isinstance(body.get("id"), int) and isinstance(body.get("yes"), bool)
-                and office.google.decide(e["id"], body["id"], body["yes"])):
+        if not (isinstance(body.get("id"), int) and isinstance(body.get("yes"), bool)):
             raise ValueError("This question is already closed.")
+        return office.decide(e["id"], body["id"], body["yes"])
 
     def files(request, body, account, e):
         if not e["profile"]:
@@ -294,7 +294,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             office.wake(e["id"])
         after = int(after) if after.isdigit() else 0
         asks = store.asks(e["id"], after)
-        return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created")},
+        return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel")},
                  "asks": [a for a in asks if a["message"] == m["id"]]} for m in store.messages(e["id"], after)]
 
     def chat(request, body, account, e):
@@ -367,6 +367,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if watch:
             office.refresh_all()
             threading.Thread(target=office.watch, daemon=True).start()
+            threading.Thread(target=office.watch_mail, daemon=True).start()
         yield
         await run_in_threadpool(office.close)
 

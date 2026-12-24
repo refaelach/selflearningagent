@@ -1040,3 +1040,64 @@ def test_a_new_employee_gets_a_computer_only_if_it_works(tmp_path):
 
 def test_people_never_see_where_the_folder_is():
     assert "never write /workspace" in k.soul({"name": "Noa", "job_title": "Office manager", "company": "Carmel", "job": "x", "character": "x"}, True)
+
+
+# ---- writing things down during the day ----
+
+def test_notes_during_the_day(tmp_path):
+    talk_ = [("We keep the petty cash in a spreadsheet called Petty cash, from now on.", "I made it. Every expense goes in with a receipt."),
+             ("Thanks", "You're welcome.")]
+    brain = FakeBrain(Notes={"new": [
+        {"kind": "rule", "text": "Petty cash is kept in the spreadsheet Petty cash.", "quote": "We keep the petty cash in a spreadsheet called Petty cash"},
+        {"kind": "fact", "text": "The clinic has a new owner.", "quote": "the clinic was sold"},
+        {"kind": "rule", "text": "Every expense needs a receipt.", "quote": "Every expense goes in with a receipt"}],      # its own words
+        "answered": [{"id": "k9", "quote": "Every expense goes in with a receipt"}, {"id": "k2", "quote": "Every expense goes in with a receipt"},
+                     {"id": "k8", "quote": "words that nobody said"}]})
+    o = office(tmp_path, brain)
+    eid = hired(o)
+    before = o.store.employee(eid)
+    assert next(i for i in before["knowledge"] if i["id"] == "k9")["kind"] == "open"
+    assert not o.note(eid, time.time() + 500)                              # nobody has said anything
+    for said, answer in talk_:
+        o.store.say(eid, "person", said)
+        o.store.say(eid, "employee", answer)
+    now = time.time()
+    assert not o.note(eid, now + 60) and o.note(eid, now + 130)               # not while they are still talking
+    e = o.store.employee(eid)
+    new = [i for i in e["knowledge"] if i not in before["knowledge"]]
+    assert [i["text"] for i in new] == ["Petty cash is kept in the spreadsheet Petty cash."] and new[0]["source"].startswith("night 20")
+    assert {i["id"] for i in before["knowledge"]} - {i["id"] for i in e["knowledge"]} == {"k9"}
+    desk = o.building.desk(eid)
+    assert e["session"] == before["session"] and not desk.outdated(e)        # the conversation goes on, the next one knows
+    assert "spreadsheet Petty cash" in (desk.home / "work/AGENTS.md").read_text()
+    o.store.say(eid, "person", "One more thing")
+    asked = len(brain.asked)
+    assert not o.note(eid, now + 1000) and o.note(eid, now + 4000) and not o.note(eid, now + 9000)      # once an hour, and only for something new
+    assert len(brain.asked) == asked + 1 and "petty cash in a spreadsheet" in brain.asked[-1][1]
+    assert o.store.nights(eid) == [] and o.store.employee(eid)["slept_to"] == 0      # the night still reads all of it
+    o.close()
+
+
+def test_notes_wait_when_something_goes_wrong(tmp_path):
+    o = office(tmp_path, FakeBrain(Notes=BrainError("down")))
+    eid = hired(o)
+    o.store.say(eid, "person", "Ruth cleans on Fridays")
+    now = time.time()
+    assert o.note(eid, now + 130) and not o.note(eid, now + 200)
+    o.brain = FakeBrain(Notes={"new": [{"kind": "fact", "text": "Ruth cleans on Fridays.", "quote": "Ruth cleans on Fridays"}], "answered": []})
+    assert o.note(eid, now + 4000)
+    assert "Ruth cleans on Fridays." in [i["text"] for i in o.store.employee(eid)["knowledge"]]
+    o.company_knows(o.store.employee(eid)["account"], "add", text="We close at noon on Fridays.")
+    e = o.store.employee(eid)
+    o.quietly(eid, knowledge=[])
+    assert o.building.desk(eid).outdated(e)                                # what a colleague heard still opens a new conversation
+    o.close()
+
+
+def test_the_night_closes_what_was_done_together():
+    items = [{"id": "k1", "kind": "open", "text": "Find out: which program holds the expenses?", "source": "x", "quote": ""},
+             {"id": "k2", "kind": "fact", "text": "Dana runs the desk.", "source": "x", "quote": ""}]
+    take = lambda n: night.Change(action="remove", target=n, kind="open", text="", quote="It is all in Google Sheets now", everyone=False)
+    out, done, dropped = night.apply(items, night.Review(changes=[take("k1"), take("k2")], notes=[], summary=""), ["Make a list please"], "night x",
+                                     talk=["[Noa] It is all in Google Sheets now"])
+    assert [i["id"] for i in out] == ["k2"] and len(done) == 1 and dropped[0]["why"] == "nobody said this"

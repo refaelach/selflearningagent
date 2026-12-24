@@ -31,6 +31,9 @@ create table if not exists usage(
 create table if not exists connections(
   employee text primary key references employees(id), email text not null, can text not null, secret text not null,
   status text not null default 'on', created real);
+create table if not exists inbox(
+  employee text primary key, place text not null default '', seen real, day text not null default '', turns integer not null default 0);
+create table if not exists looked_back(employee text primary key, upto integer not null, at real not null);
 create table if not exists made(employee text not null, file text not null, primary key(employee, file));
 create table if not exists asks(
   id integer primary key autoincrement, employee text not null, message integer not null, what text not null,
@@ -61,7 +64,7 @@ class Store:
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
-                                         ("messages", "files", "[]")):
+                                         ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", "")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
         os.chmod(path, 0o600)
@@ -154,13 +157,16 @@ class Store:
 
     def employees(self, account: str = None) -> list:
         if account is None:
-            return self._all(self.WHO + "order by e.created")
-        return self._all(self.WHO + "where e.account=? order by e.created", account)
+            return [self._made(e) for e in self._all(self.WHO + "order by e.created")]
+        return [self._made(e) for e in self._all(self.WHO + "where e.account=? order by e.created", account)]
+
+    def _made(self, e: dict) -> dict:
+        return {**e, "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]]}
 
     def employee(self, eid: str, account: str = None):
         """account: whose employee it must be. None only for the portal's own work (nights, replies)."""
         e = self._one(self.WHO + "where e.id=?", eid)
-        return e if e and (account is None or e["account"] == account) else None
+        return self._made(e) if e and (account is None or e["account"] == account) else None
 
     def update(self, eid: str, **values) -> None:
         cols = [k for k in values if k in {"status", "answers", "profile", "knowledge", "carry", "session",
@@ -172,7 +178,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from employees where id=?", (eid,))
@@ -186,6 +192,8 @@ class Store:
         self._do("insert or replace into ours values('google',?)", sealed)
 
     def connect(self, eid: str, email: str, can: list, sealed: str) -> None:
+        if (self.connection(eid) or {}).get("email") != email:
+            self._do("delete from inbox where employee=?", eid)         # another mailbox than before
         self._do("insert or replace into connections(employee,email,can,secret,created) values(?,?,?,?,?)",
                  eid, email, json.dumps(can), sealed, time.time())
 
@@ -200,10 +208,23 @@ class Store:
 
     def disconnect(self, eid: str) -> None:
         self._do("delete from connections where employee=?", eid)
+        self._do("delete from inbox where employee=?", eid)
 
-    def make(self, eid: str, file: str) -> None:
+    def make(self, eid: str, file: str, name: str = "", link: str = "") -> None:
         """A file in Google Drive that this employee made."""
-        self._do("insert or ignore into made values(?,?)", eid, file)
+        self._do("insert or replace into made(employee,file,name,link) values(?,?,?,?)", eid, file, name, link)
+
+    def files(self, eid: str) -> list:
+        """The files it made, the newest first."""
+        return self._all("select file, name, link from made where employee=? order by rowid desc limit 30", eid)
+
+    def looked_back(self, eid: str) -> tuple:
+        """-> (the last message whose news is written down, when that was)"""
+        r = self._one("select * from looked_back where employee=?", eid)
+        return (r["upto"], r["at"]) if r else (0, 0)
+
+    def look_back(self, eid: str, upto: int, at: float) -> None:
+        self._do("insert or replace into looked_back values(?,?,?)", eid, upto, at)
 
     def made(self, eid: str, file: str) -> bool:
         return bool(self._one("select 1 as x from made where employee=? and file=?", eid, file))
@@ -211,9 +232,31 @@ class Store:
     # What an employee wanted to do outside, and what the person answered. Kept: it is the record of who said yes.
     ASKED = "select id, message, what, status, answered from asks where employee=? "
 
-    def ask(self, eid: str, mid: int, what: dict) -> int:
-        return self._do("insert into asks(employee,message,what,created) values(?,?,?,?)", eid, mid,
-                        json.dumps(what, ensure_ascii=False), time.time()).lastrowid
+    def ask(self, eid: str, mid: int, what: dict, call: tuple = None) -> int:
+        """call: (tool, arguments) of something that waits for a yes without anybody waiting for it."""
+        return self._do("insert into asks(employee,message,what,created,call) values(?,?,?,?,?)", eid, mid,
+                        json.dumps(what, ensure_ascii=False), time.time(), json.dumps(call, ensure_ascii=False) if call else "").lastrowid
+
+    def take(self, eid: str, n: int, status: str):
+        """The first press counts. -> (tool, arguments) that waited for it, or None"""
+        with self._lock:
+            row = self._one("select call from asks where employee=? and id=? and status='open' and call!=''", eid, n)
+            if row:
+                self.answer(n, status)
+        return tuple(json.loads(row["call"])) if row else None
+
+    def went(self, n: int, status: str) -> None:
+        self._do("update asks set status=? where id=?", status, n)
+
+    def pressed(self, eid: str, since: float) -> list:
+        """What was decided on the page while nobody was talking."""
+        return self._all(self.ASKED + "and call!='' and status!='open' and answered>? order by id", eid, since)
+
+    def inbox(self, eid: str) -> dict:
+        return self._one("select * from inbox where employee=?", eid) or {"place": "", "seen": 0, "day": "", "turns": 0}
+
+    def read_to(self, eid: str, place: str, seen: float, day: str, turns: int) -> None:
+        self._do("insert or replace into inbox values(?,?,?,?,?)", eid, place, seen, day, turns)
 
     def asked(self, eid: str, n: int):
         return self._one(self.ASKED + "and id=?", eid, n)
@@ -256,7 +299,7 @@ class Store:
     def after_restart(self) -> None:
         """What was under way when the portal stopped did not finish; say so instead of waiting forever."""
         self._do("update messages set status='failed' where status='typing'")
-        self._do("update asks set status='late' where status='open'")
+        self._do("update asks set status='late' where status='open' and call=''")
         self._do("update nights set status='failed', ended=? where status='asleep'", time.time())
         self._do("update employees set status='failed', error='The portal restarted while writing the files.' "
                  "where status='writing'")

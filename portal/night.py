@@ -42,6 +42,22 @@ class Review(Shape):
     summary: str
 
 
+class New(Shape):
+    kind: Literal["fact", "rule", "preference"]
+    text: str
+    quote: str
+
+
+class Answered(Shape):
+    id: str
+    quote: str
+
+
+class Notes(Shape):
+    new: list[New]
+    answered: list[Answered]
+
+
 class Question(Shape):
     about: Literal["today", "before", "unknown"]
     question: str
@@ -84,7 +100,7 @@ new line.
 - One short sentence per line, understandable by itself, with names instead of "she" or "they". Full numbers, \
 dates and addresses, exactly as given. Never guess one.
 - quote: the exact words a person (not you) said today, or the notebook line, that this comes from. Copied \
-letter for letter, in the original language.
+letter for letter, in the original language. When an open question or job is removed: the words that settle it, yours too.
 - everyone: true when any colleague at the company would need this line to do their work right: people and what \
 they do, suppliers, hours, addresses, rules for the whole company. false when it is about your own job only, \
 about how one person likes to work with you, or an open job. Always false for pay, health, complaints about \
@@ -100,6 +116,19 @@ is newer than the conversation. Never write them down again, in any wording.
 "outdated" if it is no longer true, otherwise "keep".
 - summary: what you learned today, to the person you work for, one or two short sentences, no lists.
 Few good lines are better than many. An ordinary day may have none. Write in the language of the conversation."""
+
+NOTE = """You are {name}, {job}. You have just talked with someone at work. Write down what is new, so that you know it from now on.
+
+- new: what will still matter in a week or later and is not in your handbook or notebook yet, in any wording: facts about the business and its \
+people, how things must be done, how people like things, and which file, list or tool is used for what from now on. Leave out what was for today \
+only, and what you did or said yourself unless it is now how things are done here. When something contradicts a handbook line, leave it out: you go over that later.
+- One short sentence per line, understandable by itself, with names instead of "she" or "they". Full numbers, dates and addresses, exactly as given. Never guess one.
+- quote for new: the exact words a person (not you) wrote, copied letter for letter, in the original language.
+- answered: handbook lines of kind "open" that this conversation settles, by what someone said or by what was done together in it. id is the line's \
+id; quote is the exact words that settle it, from either side. Only when the whole question is settled: with half an answer it stays. What the answer is goes into new as well.
+- struck_out: the person corrected or deleted these. Never write them down again, in any wording.
+- Never write down passwords, card numbers or anything about someone's health.
+Few good lines are better than many. Often there is nothing: then both lists are empty. Write in the language of the conversation."""
 
 QUIZ = """You write a short test for an office employee, to see whether they remember what they should. You \
 get the handbook as it was this morning and today's conversation.
@@ -137,8 +166,8 @@ def listed(items: list) -> str:
     return "\n".join(f"{i['id']} ({i['kind']}): {i['text']}" for i in items) or "(empty)"
 
 
-def apply(items: list, review: Review, said: list, source: str, scan=lambda texts: [], struck=(), by: str = "") -> tuple:
-    """items: the employee's own lines and the company's. -> (the new list, what changed, what was dropped and why)."""
+def apply(items: list, review: Review, said: list, source: str, scan=lambda texts: [], struck=(), by: str = "", talk=()) -> tuple:
+    """items: the employee's own lines and the company's. talk: what both sides said, which is enough to close something open. -> (the new list, what changed, what was dropped and why)."""
     out, done, dropped = [dict(i) for i in items], [], []
     blocked = {n for n in scan([c.text for c in review.changes])}
     for n, c in enumerate(review.changes):
@@ -149,7 +178,8 @@ def apply(items: list, review: Review, said: list, source: str, scan=lambda text
         same = next((i for i in out if c.action == "add" and k.flat(i["text"]) == k.flat(text)), None)
         if same and everyone and not k.is_for_all(same):
             old, same = same, None                # known to one, and now it is for all: it moves
-        why = ("nobody said this" if not k.said(c.quote, said)
+        closes = c.action == "remove" and old and old["kind"] == "open"
+        why = ("nobody said this" if not k.said(c.quote, [*said, *talk] if closes else said)
                else "the line it changes does not exist" if c.action != "add" and not old
                else "empty" if c.action != "remove" and not text
                else "the person struck this out" if text and k.flat(text) in map(k.flat, struck)
@@ -249,7 +279,7 @@ def lines(brain, e: dict, day: str, said: list, notebook: list, date: str, scan)
     pages += out_of + k.write_in(" ".join(said))
     system = REVIEW.format(name=p["name"], job=f"{p['job_title']} at {p['company']}")
     review = brain.ask(e["id"], "night", system, pages, Review, "high")
-    change = lambda r: apply(items, r, said, f"night {date}", scan, struck, e["id"])
+    change = lambda r: apply(items, r, said, f"night {date}", scan, struck, e["id"], [day])
     new, done, dropped = change(review)
 
     def forget():
@@ -281,3 +311,24 @@ def lines(brain, e: dict, day: str, said: list, notebook: list, date: str, scan)
         return {**out, "status": "not kept"}
     own, everyone = split(new)
     return {**out, "status": "kept", "knowledge": own, "shared": everyone, "forget": forget()}
+
+
+def note(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda texts: []) -> list:
+    """During the day, after a conversation: what is new goes into the employee's own lines at once, and open questions that
+    got their answer are closed. -> its lines, changed or not. Changing what is already known, sharing it with
+    colleagues and testing all of it is left to the night, which reads the same conversation again."""
+    p, items = e["profile"], e["knowledge"]
+    everything = items + e.get("shared", [])
+    day, said = day_text(messages, p["name"]), [m["text"] for m in messages if m["who"] == "person"]
+    struck = p.get("struck", [])
+    review = brain.ask(e["id"], "note", NOTE.format(name=p["name"], job=f"{p['job_title']} at {p['company']}"),
+                       f"<handbook>\n{listed(everything)}\n</handbook>\n\n<notebook>\n" + ("\n".join(f"- {t}" for t in notebook) or "(empty)")
+                       + "\n</notebook>\n\n<struck_out>\n" + ("\n".join(f"- {t}" for t in struck) or "(none)")
+                       + f"\n</struck_out>\n\n<conversation>\n{day}\n</conversation>" + k.write_in(" ".join(said)), Notes, "medium")
+    waiting = {i["id"]: i for i in items if i["kind"] == "open"}
+    done = {c.id for c in review.answered if c.id in waiting and k.said(c.quote, [m["text"] for m in messages])}
+    new = Review(changes=[Change(action="add", target="", kind=c.kind, text=c.text, quote=c.quote, everyone=False) for c in review.new], notes=[], summary="")
+    known = {k.flat(t) for t in notebook}
+    new.changes = [c for c in new.changes if k.flat(c.text) not in known]
+    out, _, _ = apply(everything, new, said, f"night {date}", scan, struck, e["id"])
+    return [i for i in out if not k.is_for_all(i) and i["id"] not in done]

@@ -1,5 +1,6 @@
 """What the product does, whatever the way in: hire, talk, sleep, undo. The web page is one way in;
 WhatsApp will be another caller of `receive`."""
+import json
 import queue
 import re
 import threading
@@ -7,16 +8,18 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from portal import hire, knowledge as k, night
+from portal import hire, inbox, knowledge as k, night
 from portal.brain import Brain, BrainError
 from portal.folder import Folder
 from portal.google import Google
+from portal.hire import works_with_google
 from portal.runtime import Building, DeskError, computers_off
 from portal.settings import Settings
 from portal.store import Store
 from sleepcycle.config import EMPLOYEE_TEST_MODELS
 
 LOOK_BACK = 14 * 86400             # how far back the night looks for jobs that came up before
+NOTE_EVERY, NOTE_REST = 3600, 120    # seconds: how often it writes down what is new, and how long nobody has written by then
 CARRY = 6                          # messages of the last conversation that the next day starts with
 
 
@@ -29,6 +32,7 @@ class Office:
         self.building = building or Building(settings, self.settings_of)
         self.google = self.building.google = Google(self.store, settings, self.folder)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
+        self.not_before = {}               # when to look for new email again after something went wrong
         self.has_computer = set()          # new employees whose computer was started and answered
 
     def refresh_all(self) -> None:
@@ -310,7 +314,7 @@ class Office:
                 before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2)
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
                 self.google.talking(eid, mid, parts)
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", k.in_its_language(text, before)):
+                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + k.in_its_language(text, before)):
                     if kind == "done":
                         status, final, u = "done", value["text"], value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
@@ -319,6 +323,7 @@ class Office:
                             did.append(value)
                         parts.put({kind: value})
                 files = [f for f in self.stamps(e["account"]) if f not in had][:6]
+                self.quietly(eid, made=e["made"])
         except DeskError as e:
             final = str(e)
         except Exception as e:
@@ -327,6 +332,118 @@ class Office:
         files = [path for path, *_ in files]
         self.store.finish(mid, final, status, did, files)
         parts.put({"done": {"id": mid, "text": final, "status": status, "did": did, "files": files}})
+
+    def quietly(self, eid: str, **was) -> None:
+        """The employee learned something in the conversation it is having: its files get it for the next one, and this one goes on.
+        was: how that part looked before. Anything else that changed still needs a new conversation (see `refresh`)."""
+        e, desk = self.store.employee(eid), self.building.desk(eid)
+        if e["status"] == "working" and any(e[f] != x for f, x in was.items()) and not desk.outdated({**e, **was}):
+            desk.write(e)
+
+    # ---- writing things down during the day ----
+
+    def note(self, eid: str, now: float = None) -> bool:
+        """Once an hour at most, when the conversation has come to rest and something was said. -> did it look?"""
+        now, (upto, at) = now or time.time(), self.store.looked_back(eid)
+        e = self.store.employee(eid)
+        if e["status"] != "working" or now - at < NOTE_EVERY:
+            return False
+        upto = max(upto, e["slept_to"])
+        last = self.store.messages(eid, limit=1)
+        if not last or last[0]["id"] <= upto or last[0]["status"] == "typing" or now - last[0]["created"] < NOTE_REST:
+            return False
+        talk = [m for m in self.store.messages(eid, limit=200) if m["status"] == "done" and m["channel"] != "mail"]
+        new = [m for m in talk if m["id"] > upto]
+        if not any(m["who"] == "person" for m in new):
+            return False
+        talk = [m for m in talk if m["id"] <= upto][-CARRY:] + new
+        try:
+            lines = night.note(self.brain, e, talk, self.building.desk(eid).notebook(), self.today(e).isoformat(), self.building.scan)
+        except BrainError as x:
+            print(f"note {eid}: {x}", flush=True)
+            self.store.look_back(eid, self.store.looked_back(eid)[0], now)             # the same again in an hour
+            return True
+        with self.lock(eid):
+            if self.store.employee(eid)["knowledge"] != e["knowledge"]:
+                return True                                                             # the person is changing lines: a minute later
+            if lines != e["knowledge"]:
+                self.store.update(eid, knowledge=lines)
+                self.quietly(eid, knowledge=e["knowledge"])
+        self.store.look_back(eid, last[0]["id"], now)
+        return True
+
+    # ---- new email ----
+
+    def mail(self, eid: str) -> None:
+        """Is there new email? Then the employee reads it now, and writes in the chat what matters."""
+        lock = self.lock(eid)
+        if time.time() < self.not_before.get(eid, 0) or not lock.acquire(blocking=False):
+            return
+        try:
+            e, was = self.store.employee(eid), self.store.inbox(eid)
+            began, day = time.time(), inbox.today()
+            turns = was["turns"] if was["day"] == day else 0
+            if e["status"] != "working" or "mail" not in works_with_google(e) or turns >= inbox.A_DAY:
+                return
+            place, mails = inbox.new(self.google, eid, was["place"], was["seen"] or began)
+            if mails:
+                self.read(eid, mails)
+            self.store.read_to(eid, place, began, day, turns + bool(mails))
+        except Exception as x:                     # the place stays where it was: the same email again, a little later
+            self.not_before[eid] = time.time() + 300
+            print(f"mail {eid}: {x!r}"[:400], flush=True)
+        finally:
+            lock.release()
+
+    def read(self, eid: str, mails: list) -> None:
+        if self.building.desk(eid).outdated(self.store.employee(eid)):
+            self.refresh(eid)
+        e, prepared, final, did = self.store.employee(eid), [], "", []
+        before = [m["text"] for m in self.store.messages(eid, limit=CARRY) if m["status"] == "done" and re.search(r"[^\W\d_]", m["text"])]
+        hebrew = k.hebrew(before[-1] if before else e["profile"]["job_title"])
+        self.google.alone(eid, prepared)
+        try:
+            for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", inbox.task(mails, "Hebrew" if hebrew else "the language they write in")):
+                if kind == "done":
+                    final, u = value["text"], value["usage"]
+                    self.store.used(eid, "mail", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
+                elif kind == "doing" and value and value not in did:
+                    did.append(value)
+        finally:
+            self.google.alone(eid)
+        if inbox.nothing(final):
+            if not prepared:
+                return
+            final = "הגיע מייל, והכנתי תשובה:" if hebrew else "An email came in, and I prepared an answer:"
+        mid = self.store.say(eid, "employee", "", "typing", "mail")
+        for what, call in prepared:
+            self.store.ask(eid, mid, what, call)
+        self.store.finish(mid, final, "done", did)
+
+    def decide(self, eid: str, n: int, yes: bool) -> dict:
+        """Someone pressed yes or no: under an answer that waits for it, or on something prepared earlier."""
+        if not self.google.decide(eid, n, yes):
+            call = self.store.take(eid, n, "yes" if yes else "no")
+            if not call:
+                raise ValueError("This question is already closed.")
+            if yes:
+                e = self.store.employee(eid)
+                try:
+                    text, bad = self.google.do(eid, *call)
+                except Exception as x:
+                    text, bad = repr(x), True
+                self.quietly(eid, made=e["made"])
+                if bad:
+                    print(f"later {eid} {call[0]}: {text}"[:300], flush=True)
+                    self.store.went(n, "failed")
+        return self.store.asked(eid, n)
+
+    def pressed(self, eid: str, asked: int) -> str:
+        """What the employee has to know before it answers: what became of the things it prepared."""
+        last = [m["created"] for m in self.store.messages(eid, limit=40) if m["who"] == "person" and m["id"] < asked]
+        had = self.store.pressed(eid, last[-1] if last else 0)
+        how = {"yes": "they pressed yes and it was done", "no": "they pressed no, it was not done", "failed": "they pressed yes, but Google refused, it was NOT done"}
+        return "".join(f"[From the page: {a['what']['tool']} {json.dumps(dict(a['what']['lines'][:3]), ensure_ascii=False)}: {how.get(a['status'], a['status'])}.]\n" for a in had) + "\n" * bool(had)
 
     # ---- Google ----
 
@@ -373,7 +490,7 @@ class Office:
     def _night(self, eid: str, nid: int) -> None:
         try:
             e, desk = self.store.employee(eid), self.building.desk(eid)
-            day = [m for m in self.store.messages(eid, e["slept_to"], 1000) if m["status"] == "done"]
+            day = [m for m in self.store.messages(eid, e["slept_to"], 1000) if m["status"] == "done" and m["channel"] != "mail"]
             if not any(m["who"] == "person" for m in day):
                 return self.store.end_night(nid, "quiet", {"summary": "Nobody talked to me since the last night."})
             earlier = [m["text"] for m in self.store.messages(eid, 0, 400) if m["who"] == "person"
@@ -445,6 +562,19 @@ class Office:
                 and not (nights and now - nights[0]["started"] < 12 * 3600)
                 and any(m["who"] == "person" for m in self.store.messages(e["id"], e["slept_to"])))
 
+    def watch_mail(self, every: float = 60) -> None:
+        """Runs beside the web server as well, one employee after the other: each one that reads takes memory."""
+        for e in self.store.employees():
+            if works_with_google(e) and self.google.name_files(e["id"]):
+                self.quietly(e["id"], made=e["made"])
+        while not self.closing.wait(every):
+            try:
+                for e in self.store.employees():
+                    if "mail" in works_with_google(e) and not self.closing.is_set():
+                        self.mail(e["id"])
+            except Exception as e:
+                print(f"watch mail: {e!r}", flush=True)
+
     def watch(self, every: float = 60) -> None:
         """Runs beside the web server: puts employees to sleep at night, one at a time, and switches off
         those nobody talks to."""
@@ -454,5 +584,7 @@ class Office:
                 for e in self.store.employees():
                     if self.due(e):
                         self.sleep(e["id"], wait=True)
+                    else:
+                        self.note(e["id"])
             except Exception as e:
                 print(f"watch: {e!r}", flush=True)
