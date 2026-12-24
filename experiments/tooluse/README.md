@@ -1064,3 +1064,7 @@ about 04:31 UTC. If this night also goes round in circles, the week stops again.
   night, and this check, tightened on the morning of the restart, allowed none. From night 3 one job less than the base model
   passes, two do not (the stopped week's night 1 had two less). Night 2 itself is not judged again: the dreamer takes the
   day-2 exam and works day 3 with night 1's learning. Its facts, rules and lessons come back on night 3.
+- **Day-2 exam** (dreamer with night 1's learning only): dreamer 46, regular 28 of 61 (only dreamer 20, only regular 2,
+  p = 0.0001). By type, dreamer/regular: business 14/11 of 16, how-to 11/9 of 12, action 7/4 of 11, preference 5/3 of 10,
+  unknown 9/1 of 9, changed 0/0 of 3. Eight of the 18 points come from "unknown". The lead is 30 points out of 100, on day 1
+  it was 44. The change to the whole-job check (above) went on the machine after this exam, at the start of day 3.
