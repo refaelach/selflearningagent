@@ -224,9 +224,14 @@ def test_a_verdict_is_read_from_its_line_and_made_up_options_are_caught():
 
 
 def test_a_job_that_ends_with_more_than_it_did_is_no_lesson():
+    assert jp.boasts("- Told the user: it is active | benefits_list\n- Notified the manager | NONE")
+    assert jp.boasts("told the manager | NONE") and jp.boasts("- cancelled his card | NONE")
+    for fine in ("- sent an email | email_send\n- Told its user | NOTHING", "told someone | NONE\nupdated | "
+                 "workers_update", "- told its user: I added a hold | NONE", "NOTHING", "", None):
+        assert not jp.boasts(fine)
     class Boaster(Clerk):
         def _one(self, p):
-            return "YES" if p.startswith("The steps an assistant did") else super()._one(p)
+            return "- Notified the manager | NONE" if p.startswith("The steps an assistant did") else super()._one(p)
     head = {"messages": [{"role": "user", "content": "x"}], "specs": _office_tools(), "about": ""}
     lessons, held, ends, rows = jp.build(Boaster(), [("d", RULE)], head, RULE, "hermes", _templates(), n=1)
     assert not lessons and not held and rows[0]["fate"] == "said more than it did"

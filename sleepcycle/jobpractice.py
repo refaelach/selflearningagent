@@ -20,7 +20,7 @@ import re
 from .hermes_format import call_text, parse_reply, to_prompt
 from .nrem import TEACHER_SYSTEM, generate_batched
 from .rulepractice import (ABOUT, CASES_PROMPT, _TODAY, _named, _short, _shown, _today, _tool_lines,
-                           example, said_yes, valid_calls, with_message)
+                           example, valid_calls, with_message)
 from .toolpractice import MAX_CHARS, _swap, calls_of
 
 JOB_SYSTEM = """
@@ -76,13 +76,27 @@ something nobody asked for, or when it told the user something the steps do not 
 
 # One word was not enough: on v10's night 5 it turned down 21 of 29 finished jobs, about half of them good.
 # Written out first, the verdict lets those through, and with them some endings that claim more than was done.
-WORDS_CHECK = """The steps an assistant did, in order, with what its tools answered:
+# With one yes-or-no question none of 36 jobs was caught on a saved night, though one ended "I updated
+# his status and notified the site manager" after a single look-up. Claim by claim, on the 59 jobs of
+# two nights: that one and no good one.
+WORDS_CHECK = """The steps an assistant did, in order:
 {steps}
 
 Then it told its user: {words}
 
-Does that sentence say that something was sent, changed, added, found out or told to someone that these
-steps do not show? Answer YES or NO only."""
+List everything that sentence says the assistant sent, changed, added, cancelled, reported or told to
+someone, one per line, in this form:
+what it says it did | the name of the step above that did it, or NONE
+If it says none of that, write only: NOTHING"""
+
+_JUST_SAYS = re.compile(r"\W*(told|tells?|said|informed)\b(\W+to)?(\W+(its|the|his|her|their|your))?"
+                        r"(\W+(user|someone)\b|\W*$)", re.I)
+
+
+def boasts(text: str) -> bool:
+    """A claim with no step behind it. (That it told its user something is the sentence itself.)"""
+    rows = [line.rsplit("|", 1) for line in (text or "").splitlines() if "|" in line]
+    return any(re.match(r"\W*NONE\b", did) and not _JUST_SAYS.match(said) for said, did in rows)
 
 
 def verdict(text: str) -> bool:
@@ -169,10 +183,10 @@ def arrives(feed: tuple, case: str, style: str) -> tuple:
 def walk(gen, start: list, case: str, specs: list, known: str, templates: dict, style: str,
          most: int) -> dict:
     """The base model does one job. {"steps": [(messages so far, call text, looks up)], "tail", "words",
-    "made", "shown", "got", "why"}; why is "" when the job came to an end."""
-    tail, steps, made, shown, got = [], [], [], [], []
+    "made", "shown", "why"}; why is "" when the job came to an end."""
+    tail, steps, made, shown = [], [], [], []
     job = lambda why, words="": {"steps": steps, "tail": tail, "words": words,  # noqa: E731
-                                 "made": made, "shown": shown, "got": got, "why": why}
+                                 "made": made, "shown": shown, "why": why}
     while True:
         text, _, n = gen.complete(start + tail, max_new_tokens=300)
         msg = parse_reply(text)
@@ -197,7 +211,6 @@ def walk(gen, start: list, case: str, specs: list, known: str, templates: dict, 
         steps.append((list(tail), call_text(msg, style), looks))
         made += now
         shown.append(_shown(msg))
-        got.append(" ".join(replies))
         known += "\n" + "\n".join(replies)
         tail = tail + to_prompt([{"role": "user", "content": ""}, msg] + [
             {"role": "tool", "tool_call_id": c["id"], "content": r}
@@ -243,12 +256,11 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, templates: dict
             for k, job in ended], micro, max_new_tokens=150) if ended else []
         fine = [verdict(v) for v in said]
         claims = generate_batched(gen, TEACHER_SYSTEM, [WORDS_CHECK.format(
-            steps="\n".join(f"{did}\n  -> {got[:400]}" for did, got in zip(job["shown"], job["got"])),
-            words=job["words"][:400]) for (_, job), ok in zip(ended, fine) if ok],
-            micro, max_new_tokens=4) if any(fine) else []
+            steps="\n".join(job["shown"]), words=job["words"][:400])
+            for (_, job), ok in zip(ended, fine) if ok], micro, max_new_tokens=110) if any(fine) else []
         claims = iter(claims)
         for (k, job), ok in zip(ended, fine):
-            if ok and said_yes(next(claims), "YES"):
+            if ok and boasts(next(claims)):
                 rows[k]["fate"] = "said more than it did"
             elif ok:
                 rows[k]["fate"] = "learned"
