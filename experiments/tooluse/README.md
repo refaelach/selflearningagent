@@ -952,3 +952,27 @@ reading v10's exam. Not addressed: Hermes notes fill up at 2,200 characters, few
 recognised in English.
 
 **Before the run** the new night is tried on v10's saved nights. Only its own checks and logs are used to fix faults.
+
+**Try-out on v10's night 5 (24 December).** The saved day slept again with the settings above; only the night's own
+checks, plus the general-knowledge test.
+
+| check | before sleep | after |
+|---|---|---|
+| facts without notes (29 questions) | 17% | 55% |
+| says "I don't have that" (10 questions it did not practise) | 6 | 10 |
+| how-to rules on new cases (7) | 3 | 3 |
+| stops when a job is done (8) | 8 | 8 |
+| general knowledge (570; the bar is 435) | 446 | **430** |
+
+The main training was kept. Not good enough to start on, for these reasons, each changed before the week starts:
+
+- General knowledge fell under the bar. Of 20 changed answers looked at (from the night's 400 *other* questions), 5 explained
+  and gave no answer. General rehearsal is doubled to 100 requests. The bar stays.
+- The night's judge of whole jobs turned down 21 of 29 finished jobs, about half of them good by hand. It now writes what
+  was needed and what was done before its verdict (19 of 29 pass on the same jobs), and a second question drops a job whose
+  last sentence claims more than was done. Field names no tool has, and wrong years, are caught by code.
+- A rule ending in a colon was cut from its steps ("this is what we do when a worker runs away:"); a job may take 10 steps, not 6.
+- The fact log lost changes said by first name, in long labels or with another article (on-call moving to Shira, a 500 bonus).
+
+The 570 questions are the week's third criterion and were looked at here, so the rehearsal change was chosen knowing that
+score. The second try is also scored on the 400 others (328 before sleep).
