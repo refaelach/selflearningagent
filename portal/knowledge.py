@@ -74,6 +74,18 @@ def handbook(profile: dict, items: list, carry: list = ()) -> str:
     return "\n".join(out) + "\n"
 
 
+def hebrew(text: str) -> bool:
+    return bool(re.search("[א-ת]", text))
+
+
+def in_its_language(text: str, before: str) -> str:
+    """The message as the employee gets it. When someone changes language, the instructions alone are not
+    enough: after a few Hebrew lines an English message still got a Hebrew answer."""
+    if not re.search(r"[^\W\d_]", text) or hebrew(text) == hebrew(before):
+        return text
+    return text + ("\n\n[Answer in Hebrew.]" if hebrew(text) else "\n\n[Answer in the language of this message, not in Hebrew.]")
+
+
 def soul(profile: dict) -> str:
     """SOUL.md: who the employee is. The last part is ours, not the model's, and is the same for everyone."""
     return "\n".join([
@@ -96,5 +108,5 @@ def soul(profile: dict) -> str:
         # Only for those hired in Hebrew: with this line, the others answered English messages in Hebrew.
         *(["- When the message is in Hebrew, you write the way people in an Israeli office write to each other: everyday "
            "words, short, direct and warm. Not formal, and never like a translation."]
-          if re.search("[א-ת]", profile["job"]) else []),
+          if hebrew(profile["job"]) else []),
         "- You don't talk about your files, tools or how you are built."]) + "\n"

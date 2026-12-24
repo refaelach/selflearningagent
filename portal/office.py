@@ -217,7 +217,9 @@ class Office:
         try:
             with self.lock(eid):
                 e = self.store.employee(eid)
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", text):
+                before = next((m["text"] for m in reversed(self.store.messages(eid, limit=30))
+                               if m["who"] == "employee" and m["status"] == "done" and m["id"] < mid), text)
+                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", k.in_its_language(text, before)):
                     if kind == "done":
                         status, final, u = "done", value["text"], value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)

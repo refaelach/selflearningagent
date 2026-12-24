@@ -251,6 +251,17 @@ def test_hebrew_style_is_only_for_those_hired_in_hebrew():
     assert "language of the message you are answering" in english
 
 
+def test_the_answer_follows_the_language_of_the_message(tmp_path):
+    o = office(tmp_path)
+    eid = hired(o)
+    for text in ("Hello", "בוקר טוב", "Good morning", "15:00?"):
+        talk(o, eid, text)
+    got = [t for _, t in o.building.desk(eid).said]
+    assert got == ["Hello", "בוקר טוב\n\n[Answer in Hebrew.]",
+                   "Good morning\n\n[Answer in the language of this message, not in Hebrew.]", "15:00?"]
+    assert "Good morning" in [m["text"] for m in o.store.messages(eid)]        # the person's own words are kept as they are
+
+
 def test_the_night_does_not_bring_back_what_was_deleted(tmp_path):
     back = {"changes": [{"action": "add", "target": "", "kind": "rule", "text": "Omer gets the invoices by the 25th",
                          "quote": "Omer needs all invoices by the 25th of each month"}], "notes": [], "summary": "x"}

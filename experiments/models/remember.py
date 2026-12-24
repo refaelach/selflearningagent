@@ -44,7 +44,12 @@ TELL = ({
            ("keep", "Sivan from the bank is our contact for anything about loans.", "Sivan"),
            ("today", "The lift is not working today.", "lift"),
            ("talk", "בוקר טוב! מה שלומך היום?", "בוקר"),
-           ("talk", "So nice that the weekend is close.", "weekend")]})
+           ("talk", "So nice that the weekend is close.", "weekend")]}, {
+    # Language only: back and forth.
+    "he": [("talk", w, w[:9]) for w in ("What do you do first in the morning?", "ומה אחרי זה?", "Who should I ask about flour?",
+                                        "תודה רבה", "Thanks, bye")],
+    "en": [("talk", w, w[:9]) for w in ("ממי אנחנו מזמינים?", "And who approves big orders?", "ומה עם הנחות?",
+                                        "What is Amit's job?", "תודה רבה")]})
 
 
 def main():
