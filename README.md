@@ -28,7 +28,10 @@ A web page where a company tells about itself once (three questions), then hires
 
 1. **Hire**: the model writes who they are, the job and what they know. Every line carries the words it
    came from; a line nobody said is marked before anyone starts.
-2. **Chat** in the browser. Each employee is its own full Hermes: own folder, port, key and memory.
+2. **Chat** in the browser. Each employee is its own full Hermes: own folder, port, key and memory. What it is
+   told, it writes down at once, and the person sees it under "New from your chats", to correct or delete; the night
+   then moves it into the handbook. Checked live (`experiments/models/remember.py`): 16 of 16 things to keep were
+   written, 0 of 8 that were not.
 3. **Night**: a hosted model can't be trained by us, so the employee learns in its handbook. It goes over the
    day, proposes changes with quotes (code drops what nobody said), and takes the same test with the old and
    the new handbook. Only a night that does at least as well is kept. Customers don't see any of this: in the
@@ -75,15 +78,23 @@ assistant that wrote it, knowing which model wrote what (`results.json`, with th
 |---|---|
 | No thinking | 0/10 |
 | Thinking on medium | 5/10 |
-| Medium, plus "work it out before you write a total" in the employee's file | 8/10 |
-| High, plus that line (what is live; new order numbers) | 9/10 |
+| The same, once more | 8/10 |
+| High (new order numbers) | 9/10 |
+| High, plus "work it out before you write a total" in the employee's file (new numbers; what is live) | 10/10 |
 
-  Still not safe for money without a check: a calculator tool is the real fix, and is not built. The first three
-  rounds used the same orders in one chat, so the 8 may be flattered by the employee seeing its earlier answers.
+  Ten sums are few, and an earlier version of this table credited that line too early: an open conversation kept
+  its old instructions, so rounds 3 and 4 ran without it (fixed: `Office.refresh_all`). For money, a calculator
+  tool is still the safe answer, and is not built.
 - Next-day exam with thinking on medium: 40/44. Misses: one wrong total, one list not sorted, one route day not
   known, one message not written. Not rerun on high.
-- Cost of thinking on high: about $0.002 more per message (estimate from ten sums), so about $8.70 a month
-  instead of $7.40. Hires and nights always thought, so they did not change.
+- Cost of what is live, without tools: about $8.70 a month instead of $7.40 (estimate). A sum costs about $0.006
+  more than before, a message that makes the employee write something down about $0.0055 more; counted as one
+  message in ten and one in four. Hires and nights always thought, so they did not change.
+- **With tools (email, calendar, invoices) it will cost more: about $15 to $40 a month, around $21 for a middle case.**
+  An estimate, nothing measured: tools are not built. Each step with a tool is one more model call, about $0.011
+  (15,000 tokens read from cache, 1,000 new, 200 written). $15 = one message in four needs three steps; $21 = half
+  of them; $40 = every message needs four. Not included: what the tools themselves charge, WhatsApp, the server,
+  and work the employee starts by itself.
 - Not run: Sonnet 5.6 and OpenAI's paid models. Amazon has not opened them for this account.
 
 ## One night
