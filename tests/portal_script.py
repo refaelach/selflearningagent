@@ -79,6 +79,9 @@ def reply(body: dict):
     if "answers" in shape:
         book, asked = said.split("<questions>")
         return json.dumps({"answers": [answer(q, book) for q in re.findall(r"^\d+\. (.+)$", asked, re.M)]})
+    if "message" in shape:
+        return json.dumps({"message": "From now on I order gloves from Shva Medical, and Omer gets all invoices by "
+                                      "the 25th of each month. Is that right?"})
     if "marks" in shape:
         marks = []
         for n, block in enumerate(said.split("\n\n"), 1):

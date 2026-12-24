@@ -14,9 +14,9 @@ MiniMax). Adding a model needs owner approval.
 """
 from dataclasses import dataclass, field
 
-# The hosted model the MVP's employees run on (portal/), as its plain Claude id. Empty until the
-# owner approves one by name; the portal says so and does not start employees without it.
-EMPLOYEE_MODEL = ""
+# The hosted model the MVP's employees run on (portal/), as its plain Claude id. Approved by the owner
+# on 24 Dec 2026; "" = the portal says that none is chosen and starts nobody.
+EMPLOYEE_MODEL = "claude-sonnet-5-6"
 
 
 @dataclass(frozen=True)

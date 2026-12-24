@@ -7,13 +7,14 @@ it goes over the day, writes down what changed, and is tested before anything is
   4. answers  the same questions, once with yesterday's handbook and once with the new one
   5. gate     kept only if the new handbook does at least as well (one slip on old things is allowed);
               one second try with the mistakes shown; otherwise yesterday's handbook stays
+  6. morning  the employee says in the chat what it now knows, so a mistake can be corrected there
 
 No answer key from outside: the quiz comes from the day itself."""
 import random
 from typing import Literal
 
 from portal import knowledge as k
-from portal.brain import Shape
+from portal.brain import BrainError, Shape
 
 KIND = Literal["fact", "rule", "preference", "open"]
 
@@ -61,6 +62,10 @@ class Marks(Shape):
     marks: list[Mark]
 
 
+class Morning(Shape):
+    message: str
+
+
 REVIEW = """You are {name}, {job}. The working day is over. Go over it and update your handbook, so that \
 tomorrow you work better.
 
@@ -101,6 +106,12 @@ GRADE = """You mark a test. For every question you get the right answer and two 
 right if it says the same thing as the right answer, whatever the wording or language. A missing or different \
 number, name, date or condition is wrong. When the right answer is "I don't know", only an answer that says so \
 is right."""
+
+
+MORNING = """You are {name}, {job}. Write the short chat message you send this morning to the person you work \
+for: what you now know or will do differently, so that they can correct you. Use only the lines you get; with more \
+than three, take the most important ones. One or two short sentences, then ask if that's right. Under 45 words, \
+plain text, in the language of the lines. Don't mention a handbook, notes, a test or the night."""
 
 
 def day_text(messages: list, name: str) -> str:
@@ -169,6 +180,20 @@ def keep(result: dict) -> bool:
             and n["before"] + n["unknown"] >= o["before"] + o["unknown"] - 1)
 
 
+def morning(brain, e: dict, changes: list) -> str:
+    """Written from what was really kept, not from what was proposed. "" when there is nothing to tell,
+    or when the message fails: that is no reason to lose a good night."""
+    p, new = e["profile"], [c for c in changes if c["action"] != "remove"]
+    if not new:
+        return ""
+    lines = "\n".join(f"- {c['text']}" + (f" (before: {c['was']})" if c["was"] else "") for c in new)
+    try:
+        return brain.ask(e["id"], "night", MORNING.format(name=p["name"], job=f"{p['job_title']} at {p['company']}"),
+                         lines, Morning, "low").message.strip()[:1000]
+    except BrainError:
+        return ""
+
+
 def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda texts: []) -> dict:
     """-> {status: quiet|kept|not kept, summary, changes, dropped, test, knowledge, forget}. Changes
     nothing by itself: the caller stores the new list and removes the notebook lines in `forget`."""
@@ -205,5 +230,5 @@ def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda
         return {**out, "status": "not kept"}
     gone = {n.number for n in review.notes if n.where != "keep"}
     lost = [d["quote"] for d in dropped]          # a note whose change was dropped stays in the notebook
-    return {**out, "status": "kept", "knowledge": new,
+    return {**out, "status": "kept", "knowledge": new, "morning": morning(brain, e, done),
             "forget": [t for n, t in enumerate(notebook, 1) if n in gone and not any(k.said(q, [t]) for q in lost)]}

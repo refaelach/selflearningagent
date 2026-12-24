@@ -30,13 +30,15 @@ A web page where a company answers seven questions and gets an employee it can t
 2. **Chat** in the browser. Each employee is its own full Hermes: own folder, port, key and memory.
 3. **Night**: a hosted model can't be trained by us, so the employee learns in its handbook. It goes over the
    day, proposes changes with quotes (code drops what nobody said), and takes the same test with the old and
-   the new handbook. Only a night that does at least as well is kept, and it can be undone.
+   the new handbook. Only a night that does at least as well is kept. Customers don't see any of this: in the
+   morning the employee says in the chat what it now knows, and they correct it there. Test results, "sleep now"
+   and undo are for us, under `/staff` with `PORTAL_STAFF_KEY`.
 4. **Tools** are shown as coming soon. Until then: no shell, files, browser or email.
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
 `HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open
-http://127.0.0.1:8000. Settings: `portal/settings.py`. The model is `EMPLOYEE_MODEL` in `sleepcycle/config.py`,
-empty until the owner approves one.
+http://127.0.0.1:8000. Settings: `portal/settings.py`. The model is `EMPLOYEE_MODEL` in `sleepcycle/config.py`
+(changing it needs owner approval).
 
 Not done yet: no real model has been called (tests use the real Hermes with a scripted model, so they show
 that the parts work, not how good the employee is); employees are separate processes but not separate

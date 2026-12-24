@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import queue
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -52,7 +53,7 @@ class Tries:
 def create(office: Office, watch: bool = True) -> Starlette:
     store, settings, tries = office.store, office.settings, Tries()
 
-    def api(fn, public: bool = False):
+    def api(fn, public: bool = False, staff: bool = False):
         """Every request: who is it, is it from our own page, and is this employee theirs."""
         async def run(request):
             try:
@@ -71,12 +72,18 @@ def create(office: Office, watch: bool = True) -> Starlette:
                     body = json.loads(raw or b"{}")
                     if not isinstance(body, dict):
                         raise Refused(400, "Not a valid request.")
-                account = await run_in_threadpool(store.account, request.cookies.get(COOKIE, ""))
-                if not public and not account:
+                if staff:
+                    given = request.headers.get("authorization", "").encode()
+                    if not settings.staff_key or not secrets.compare_digest(
+                            given, f"Bearer {settings.staff_key}".encode()):
+                        raise Refused(404, "Not found.")
+                account = None if staff else await run_in_threadpool(store.account, request.cookies.get(COOKIE, ""))
+                if not public and not staff and not account:
                     raise Refused(401, "Please log in.")
                 e = None
                 if "eid" in request.path_params:
-                    e = await run_in_threadpool(store.employee, request.path_params["eid"], account["id"])
+                    e = await run_in_threadpool(store.employee, request.path_params["eid"],
+                                                account and account["id"])
                     if not e:
                         raise Refused(404, "Not found.")
                 out = await run_in_threadpool(fn, request, body, account, e)
@@ -127,16 +134,13 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def me(request, body, account, e):
         return {"account": account and {f: account[f] for f in ("company", "email")}, "missing": settings.missing(),
-                "invite": bool(settings.invite), "questions": hire.QUESTIONS, "kinds": KINDS,
-                "night_hour": settings.night_hour}
+                "invite": bool(settings.invite), "questions": hire.QUESTIONS, "kinds": KINDS}
 
     # ---- employees ----
 
     def card(e: dict) -> dict:
-        nights = store.nights(e["id"])
         return {"id": e["id"], "status": e["status"], "error": e["error"], "name": e["profile"].get("name", ""),
-                "job_title": e["profile"].get("job_title", "") or e["answers"].get("job", ""),
-                "asleep": bool(nights and nights[0]["status"] == "asleep"), "nights_on": bool(e["nights_on"])}
+                "job_title": e["profile"].get("job_title", "") or e["answers"].get("job", "")}
 
     def employees(request, body, account, e):
         if request.method == "GET":
@@ -198,7 +202,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def index(request):
         return FileResponse(STATIC / "index.html", headers={**HEADERS, "Cache-Control": "no-cache"})
 
-    one = "/api/employees/{eid}"
+    # Customers see what an employee knows, not how it learns: nights are for us only.
+    one, staff = "/api/employees/{eid}", "/staff/employees/{eid}"
     routes = [
         Route("/", index), Mount("/static", StaticFiles(directory=STATIC)),
         Route("/api/me", api(me, public=True)),
@@ -214,11 +219,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
         Route(one + "/messages", api(messages)),
         Route(one + "/chat", api(chat), methods=["POST"]),
-        Route(one + "/nights", api(nights)),
-        Route(one + "/nights_on", api(switch), methods=["POST"]),
-        Route(one + "/sleep", api(lambda r, b, a, e: {"id": office.sleep(e["id"])}), methods=["POST"]),
-        Route(one + "/nights/{nid:int}/undo",
-              api(lambda r, b, a, e: office.undo(e["id"], r.path_params["nid"])), methods=["POST"]),
+        Route(staff + "/nights", api(nights, staff=True)),
+        Route(staff + "/nights_on", api(switch, staff=True), methods=["POST"]),
+        Route(staff + "/sleep", api(lambda r, b, a, e: {"id": office.sleep(e["id"])}, staff=True), methods=["POST"]),
+        Route(staff + "/nights/{nid:int}/undo",
+              api(lambda r, b, a, e: office.undo(e["id"], r.path_params["nid"]), staff=True), methods=["POST"]),
     ]
 
     @contextlib.asynccontextmanager

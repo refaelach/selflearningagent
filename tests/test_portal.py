@@ -231,6 +231,9 @@ def test_a_night_learns_forgets_and_can_be_undone(tmp_path):
     book = (tmp_path / "employees" / eid / "work/AGENTS.md").read_text()
     assert "gloves from Shva Medical" in book and "How the last conversation ended" in book
     assert e["session"] == was["session"] + 1
+    told = o.store.messages(eid)[-1]                    # said in the chat, and the new conversation knows it
+    assert told["who"] == "employee" and "Shva Medical" in told["text"] and f"You said: {told['text']}" in book
+    assert "Morning" == o.brain.asked[-1][0] and "two days" not in o.brain.asked[-1][1]      # only what was kept
 
     o.know(eid, "add", text="Parking is behind the clinic.")            # the person's own edits after the night stay
     o.know(eid, "remove", "k5")
@@ -271,6 +274,14 @@ def test_the_second_try_can_pass(tmp_path):
     o.sleep(eid, wait=True)
     n = o.store.nights(eid)[0]
     assert (n["status"], n["report"]["tries"]) == ("kept", 2)
+
+
+def test_a_night_is_kept_without_its_morning_message(tmp_path):
+    o = office(tmp_path, FakeBrain(Morning=BrainError("The model is busy.")))
+    eid = hired(o)
+    day(o, eid)
+    o.sleep(eid, wait=True)
+    assert o.store.nights(eid)[0]["status"] == "kept" and len(o.store.messages(eid)) == 5
 
 
 def test_quiet_and_failed_nights_change_nothing(tmp_path):
@@ -351,7 +362,7 @@ def test_a_restart_leaves_nothing_hanging(tmp_path):
 
 @pytest.fixture
 def web(tmp_path):
-    o = office(tmp_path, invite="carmel")
+    o = office(tmp_path, invite="carmel", staff_key="ours")
     app = create(o, watch=False)
     with TestClient(app) as one:
         two = TestClient(app)
@@ -370,15 +381,15 @@ def test_another_company_sees_nothing(web):
     stranger = TestClient(app)
     seen = 0
     for r in app.routes:
-        if "{eid}" not in getattr(r, "path", ""):
+        if not getattr(r, "path", "").startswith("/api/employees/{eid}"):
             continue
-        path = r.path.replace("{eid}", eid).replace("{nid:int}", "1")
+        path = r.path.replace("{eid}", eid)
         for m in r.methods - {"HEAD"}:
             kw = {} if m == "GET" else {"json": {"text": "hi", "action": "add"}}
             assert two.request(m, path, **kw).status_code == 404, (m, path)
             assert stranger.request(m, path, **kw).status_code == 401, (m, path)
             seen += 1
-    assert seen == 13 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+    assert seen == 9 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
 
 
 def test_signing_up_and_in(web):
@@ -397,9 +408,34 @@ def test_signing_up_and_in(web):
 
 def test_other_sites_cannot_act_for_the_person(web):
     one, _, eid, _ = web
-    path = f"/api/employees/{eid}/sleep"
+    path = f"/api/employees/{eid}/start"
     assert one.post(path, json={}, headers={"Origin": "https://evil.example"}).status_code == 403
     assert one.post(path, content="{}", headers={"Content-Type": "text/plain"}).status_code == 415
+
+
+def test_nights_are_for_us_only(web):
+    one, _, eid, _ = web
+    ours = {"Authorization": "Bearer ours"}
+    for path, body in (("nights", None), ("sleep", {}), ("nights_on", {"on": False}), ("nights/1/undo", {})):
+        for key in ({}, {"Authorization": "Bearer guess"}):
+            r = one.request("GET" if body is None else "POST", f"/staff/employees/{eid}/{path}", headers=key,
+                            **({} if body is None else {"json": body}))
+            assert r.status_code == 404
+        assert one.get(f"/api/employees/{eid}/{path}").status_code == 404
+    for text, _ in story.DAY:
+        one.post(f"/api/employees/{eid}/chat", json={"text": text})
+    assert one.post(f"/staff/employees/{eid}/sleep", json={}, headers=ours).status_code == 200
+    nights = lambda: one.get(f"/staff/employees/{eid}/nights", headers=ours).json()
+    until(lambda: nights()[0]["status"] == "kept")
+    assert one.post(f"/staff/employees/{eid}/nights/{nights()[0]['id']}/undo", json={}, headers=ours).status_code == 200
+    assert "night" not in one.get(f"/api/employees/{eid}").text.replace('"source":"night ', "")
+
+
+def test_no_key_means_no_staff_door(tmp_path):
+    o = office(tmp_path)
+    eid = hired(o)
+    with TestClient(create(o, watch=False)) as c:
+        assert c.get(f"/staff/employees/{eid}/nights", headers={"Authorization": "Bearer "}).status_code == 404
 
 
 def test_chat_over_the_web(web):

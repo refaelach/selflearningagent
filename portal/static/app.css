@@ -79,20 +79,10 @@ main{flex:1;min-height:0;overflow-y:auto}
 .write form{max-width:760px;margin:0 auto;display:flex;gap:10px;align-items:end}
 .write textarea{min-height:46px;max-height:180px;resize:none}
 
-.sleep{background:var(--deep);color:#fff;border-radius:18px;padding:22px;display:grid;gap:14px}
-.sleep .soft{color:#c9dcda}
-.sleep button{background:var(--sun);border-color:var(--sun);color:var(--ink);font-weight:650}
-.night{border-top:1px solid var(--line);padding:20px 0;display:grid;gap:10px}
-.night ul{margin:0;padding-inline-start:20px;display:grid;gap:6px}
-.night s{color:var(--soft)}
 details summary{cursor:pointer;color:var(--teal);min-height:32px}
 details[open] summary{margin-bottom:8px}
-.quiz{display:grid;gap:12px}
 .tools{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
 .tools div{border:1px solid var(--line);border-radius:16px;padding:16px;display:grid;gap:4px;align-content:start}
 .tools .badge{justify-self:start;margin-top:8px}
 pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--wash);border-radius:12px;padding:16px;font:14px/1.55 ui-monospace,Menlo,Consolas,monospace}
 @media(max-width:760px){.door{grid-template-columns:minmax(0,1fr)}.door>section{align-content:start}.msg{max-width:90%}}
-input.tick{width:22px;height:22px;min-height:0;accent-color:var(--sun);flex:none}
-.sleep label{font-weight:400}
-.sleep .dots i{background:var(--sun)}

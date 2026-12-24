@@ -56,11 +56,11 @@ function door(mode = 'signup') {
   const f = {}, up = mode === 'signup';
   const field = (id, label, a = {}) => h('label', {}, label, f[id] = h('input', { id, required: true, dir: 'auto', ...a }));
   show(h('.door', {},
-    h('section.pitch', {}, h('h1', {}, 'Hire an employee who gets better every night'),
+    h('section.pitch', {}, h('h1', {}, 'Hire an employee who gets better every day'),
       h('ol', {},
         h('li', {}, h('b', {}, 'Answer a few questions'), h('span', {}, 'About your company and the job.')),
         h('li', {}, h('b', {}, 'Check what they know, and start'), h('span', {}, 'You can correct every line.')),
-        h('li', {}, h('b', {}, 'Talk to them like anyone on the team'), h('span', {}, 'At night they go over the day and learn from it.')))),
+        h('li', {}, h('b', {}, 'Talk to them like anyone on the team'), h('span', {}, 'They learn from every conversation.')))),
     h('section', {}, h('h2', {}, up ? 'Create your company' : 'Log in'),
       h('form', { onsubmit: act(async () => {
         await api(mode, Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])));
@@ -92,8 +92,8 @@ async function team() {
     me.missing && h('p.red.small', {}, me.missing + ' Employees can’t start until this is set.'),
     h('.team', {}, list.map(e => h('button', { onclick: () => go('/e/' + e.id) }, face(e.name || e.job_title),
       h('.grow', {}, h('b', { dir: 'auto' }, e.name || 'New employee'), h('.soft.small', { dir: 'auto' }, e.job_title)),
-      h('span.badge' + (e.status === 'review' ? '.go' : ''), {}, e.asleep ? 'Asleep' : STATUS[e.status]))))));
-  if (list.some(e => e.status === 'writing' || e.asleep)) every(3000, async () => { await team(); return false; });
+      h('span.badge' + (e.status === 'review' ? '.go' : ''), {}, STATUS[e.status]))))));
+  if (list.some(e => e.status === 'writing')) every(3000, async () => { await team(); return false; });
 }
 
 // ---- hiring, one question at a time ----
@@ -142,7 +142,7 @@ async function employee(id, tab) {
   }
   if (e.status === 'review') return review(e);
   bar(face(e.name, 1), h('.grow', {}, h('b', { dir: 'auto' }, e.name), h('.soft.small', { dir: 'auto' }, e.job_title)));
-  const tabs = { chat: ['Chat', chat], know: ['What they know', know], nights: ['Nights', nights], tools: ['Tools', tools] };
+  const tabs = { chat: ['Chat', chat], know: ['What they know', know], tools: ['Tools', tools] };
   if (!tabs[tab]) tab = 'chat';
   const desk = h('.desk', {}, h('nav', {}, Object.entries(tabs).map(([k, [name]]) =>
     h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, name))));
@@ -156,7 +156,7 @@ async function letGo(e) {
 
 function lines(e, reload) {                     // what they know, with edit and delete on every line
   const call = (b) => api(`employees/${e.id}/knowledge`, b).then(reload);
-  const from = i => i.source === 'you' ? 'You wrote this' : i.source.startsWith('night ') ? 'Learned on the night of ' + i.source.slice(6)
+  const from = i => i.source === 'you' ? 'You wrote this' : i.source.startsWith('night ') ? 'Learned from your chats'
     : i.kind === 'open' ? 'Will ask you' : i.checked ? 'From your answers' : 'You didn’t say this. Right?';
   return Object.entries(me.kinds).map(([kind, title]) => {
     const items = e.knowledge.filter(i => i.kind === kind);
@@ -294,43 +294,6 @@ async function chat(e, desk) {
   await load();
   every(5000, () => busy ? null : load());
   box.focus();
-}
-
-// ---- nights ----
-const RESULT = { kept: 'Learned', quiet: 'Nothing new to learn', 'not kept': 'Not kept', undone: 'Undone', failed: 'Didn’t work', asleep: 'Asleep' };
-async function nights(e, desk) {
-  const body = h('.body', {}); desk.append(body);
-  let seen = '';
-  const draw = async () => {
-    const list = await api(`employees/${e.id}/nights`), key = JSON.stringify(list);
-    const asleep = list[0]?.status === 'asleep';
-    if (key === seen) return asleep;
-    seen = key;
-    const on = h('input', { type: 'checkbox', checked: e.nights_on, id: 'on', onchange: act(async () => { await api(`employees/${e.id}/nights_on`, { on: on.checked }); e.nights_on = on.checked; }) });
-    on.className = 'tick';
-    body.replaceChildren(h('.wrap.stack', {},
-      h('.sleep', {}, h('h1', {}, asleep ? `${e.name} is asleep` : `What ${e.name} learns at night`),
-        h('p.soft', {}, 'They go over the day, update what they know, and take a short test. Only what passes is kept.'),
-        h('.row', {}, asleep ? dots() : h('button', { onclick: act(async () => { await api(`employees/${e.id}/sleep`, {}); await draw(); watch(); }) }, 'Sleep now'),
-          h('label.row', { htmlFor: 'on' }, on, `Every night at ${String(me.night_hour).padStart(2, '0')}:00`))),
-      h('div', {}, list.filter(n => n.status !== 'asleep').map(n => night(e, n, draw)),
-        !list.length && h('p.soft', {}, 'No nights yet. Talk to them first.'))));
-    return asleep;
-  };
-  const watch = () => every(2500, async () => (await draw()) || false);
-  if (await draw()) watch();
-}
-function night(e, n, draw) {
-  const r = n.report, t = r.test;
-  const right = side => t.rows.filter(x => x[side + '_right']).length;
-  return h('.night', {}, h('.row', {}, h('b.grow', {}, new Date(n.started * 1000).toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })),
-    h('span.badge' + (n.status === 'kept' ? '.go' : ''), {}, RESULT[n.status])),
-    r.summary && h('p', { dir: 'auto' }, r.summary),
-    r.changes?.length > 0 && h('ul', {}, r.changes.map(c => h('li', { dir: 'auto' }, c.action !== 'add' && h('s', {}, c.was), c.action === 'replace' && ' → ', c.text))),
-    t && h('details', {}, h('summary', {}, `Test: ${right('old')} of ${t.rows.length} before, ${right('new')} of ${t.rows.length} after`),
-      h('.quiz', {}, t.rows.map(x => h('div', {}, h('b', { dir: 'auto' }, x.question), h('div', { dir: 'auto' }, (x.old_right ? '✓ ' : '✗ ') + 'Before: ' + x.old),
-        h('div', { dir: 'auto' }, (x.new_right ? '✓ ' : '✗ ') + 'After: ' + x.new))))),
-    n.can_undo && h('div', {}, h('button', { onclick: act(async () => { await api(`employees/${e.id}/nights/${n.id}/undo`, {}); toast('Undone'); await draw(); }) }, 'Undo this night')));
 }
 
 // ---- which screen ----

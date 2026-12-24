@@ -211,6 +211,8 @@ class Office:
                     desk.stop()                    # Hermes writes the same notebook; it wakes on a message
                     before = {"knowledge": e["knowledge"], "after": new, "notebook": desk.forget(forget)}
                     self.store.update(eid, knowledge=new)
+                    if r["morning"]:               # before refresh, so that the new conversation knows it
+                        self.store.say(eid, "employee", r["morning"])
                     self.refresh(eid)
                 self.store.update(eid, slept_to=day[-1]["id"])
                 self.store.end_night(nid, r["status"], r, before)
