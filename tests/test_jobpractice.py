@@ -164,21 +164,20 @@ class _Clerks(_RuleTrainer):
         return g
 
 
-@pytest.mark.parametrize("bad", [False, True])
-def test_a_night_with_the_pilots_settings(tmp_path, bad):
+def _a_night(tmp_path, bad=False, **settings):
     from sleepcycle.agent import Sleeper
     from sleepcycle.config import DEFAULT, OrganizerConfig
     tools, day = _office_tools(), _mail_day()
     ps = toolpractice.probes(_probe_history(), "SYSTEM", tools)
     ex = toolpractice.examples(day, "SYSTEM", tools) + toolpractice.finished(day, "SYSTEM", tools)
     ex += [{"kind": "head", "messages": toolpractice.head("THE WHOLE PROMPT", tools),
-            "system": "THE WHOLE PROMPT", "tools": tools}]
+            "system": "THE WHOLE PROMPT", "tools": tools, "history": day}]
     cfg = dataclasses.replace(DEFAULT, organizer=OrganizerConfig(method="factlog"),
                               sleep=dataclasses.replace(
                                   DEFAULT.sleep, howto_practice=3, unknown_practice=1, unknown_hold=1,
                                   unknown_real=4, rehearse=0, drift_items=0, real_setting=6,
                                   job_rules=12, rem_candidate=False, nrem_candidate=False,
-                                  one_slip=True, rounds=1, weaken_on_drift=0))
+                                  one_slip=True, rounds=1, weaken_on_drift=0, **settings))
     seen, tr = {}, _Clerks()
     tr.bad = bad
     inner = tr.train_lora
@@ -187,7 +186,12 @@ def test_a_night_with_the_pilots_settings(tmp_path, bad):
     row = sl.nap(f"clinic = Medica\nbank = Leumi\n{ELI_RULE}\n{FLAT_RULE}", tool_examples=ex,
                  behavior_probes=ps)
     assert not row.get("error"), row
-    rep = json.load(open(tmp_path / "nap0" / "report.json"))
+    return json.load(open(tmp_path / "nap0" / "report.json")), seen
+
+
+@pytest.mark.parametrize("bad", [False, True])
+def test_a_night_with_the_pilots_settings(tmp_path, bad):
+    rep, seen = _a_night(tmp_path, bad)
     assert not any(name.startswith("round") for name in seen)      # nothing smaller is trained or kept
     assert rep["rounds"][0]["selected"] and not rep["rounds"][0]["kept"]
     main = seen["consolidated"]
@@ -235,3 +239,94 @@ def test_a_job_that_ends_with_more_than_it_did_is_no_lesson():
     head = {"messages": [{"role": "user", "content": "x"}], "specs": _office_tools(), "about": ""}
     lessons, held, ends, rows = jp.build(Boaster(), [("d", RULE)], head, RULE, "hermes", _templates(), n=1)
     assert not lessons and not held and rows[0]["fate"] == "said more than it did"
+
+
+class _Worker:
+    """An agent that looks 2041 up, emails, ends; `circle` = it looks 2041 up for ever; `more` = it never
+    ends but does another thing each time."""
+    def __init__(self, how=""):
+        self.how, self.n = how, 0
+
+    def complete(self, messages, max_new_tokens=0, temperature=0.0):
+        done = sum(m["role"] == "tool" for m in messages)
+        if self.how == "circle":
+            return _say("workers_find", query="2041"), 1, 9
+        if self.how == "more":
+            return _say("workers_find", query=str(done)), 1, 9
+        return ([_say("workers_find", query="2041"), _say("email_send", to="eli@x.co.il", subject="s", body="b"),
+                 "Done, I told Eli."][done]), 1, 9
+
+
+def test_an_agent_that_goes_round_in_circles_does_not_pass():
+    item = {"prompt": "2041 ran away", "messages": [{"role": "user", "content": "2041 ran away"}]}
+    rows = []
+    assert jp.finish_score(_Worker(), [item], _templates(), "hermes") == 1.0
+    assert jp.finish_score(_Worker("circle"), [item], _templates(), "hermes", samples=rows) == 0.0
+    assert rows[0]["why"] == "did a step twice" and rows[0]["steps"] == 2
+    assert jp.finishes(_Worker("more"), item, {}, "hermes", 4)[0] == "never ended"
+    assert jp.finish_score(None, [], {}, "hermes") == 1.0
+
+
+def test_the_whole_job_check_takes_todays_work_and_cases_not_studied():
+    log_rows = [{"job": True, "case": "a", "fate": "learned"}, {"job": True, "case": "b", "fate": "no call"},
+                {"case": "not a job", "fate": "learned"}, {"job": True, "case": "c", "fate": "held out"}]
+    hist = [{"role": "user", "content": "send it"},
+            {"role": "assistant", "content": None, "tool_calls": [_call("1", "email_send", {"to": "x"})]},
+            {"role": "tool", "tool_call_id": "1", "content": "{}"}, {"role": "assistant", "content": "sent"},
+            {"role": "user", "content": "the bank is Leumi"},
+            {"role": "assistant", "content": None, "tool_calls": [_call("2", "memory", {"action": "add"})]},
+            {"role": "tool", "tool_call_id": "2", "content": "{}"}, {"role": "assistant", "content": "ok"}]
+    top = [{"role": "system", "content": "ALL"}]
+    got = jp.to_finish(log_rows, hist, top, 4, "memory")
+    assert [x["prompt"] for x in got] == ["send it", "b", "c", "a"]
+    assert got[0]["messages"] == top + [{"role": "user", "content": "send it"}]
+    assert [x["prompt"] for x in jp.to_finish(log_rows, hist, top, 2, "memory")] == ["send it", "b"]
+
+
+def test_a_step_done_twice_keeps_its_right_next_step():
+    msgs = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "CALL"},
+            {"role": "tool", "content": "R"}]
+    x = toolpractice.twice({"messages": msgs, "completion": "Done.", "kind": "done"})
+    assert [m["content"] for m in x["messages"]] == ["q", "CALL", "R", "CALL", "R"]
+    assert x["completion"] == "Done." and x["kind"] == "chat"
+    assert toolpractice.twice({"messages": msgs[:1], "completion": "x"}) is None
+
+
+def test_a_job_that_does_more_than_was_asked_is_no_lesson_and_its_words_follow_its_steps():
+    assert jp.beyond("1 | set him as runaway\n2 | NONE") and jp.beyond("2. | none")
+    assert not jp.beyond("1 | set him as runaway\n2 | tell Eli") and not jp.beyond("NO") and not jp.beyond("")
+
+    class Eager(Clerk):
+        more = "2 | NONE"
+
+        def _one(self, p):
+            if p.startswith("How things are done") and "the words that ask for it" in p:
+                assert "1. workers_update" in p and "workers_find" not in p.split("changed or sent")[1]
+                return "1 | set him as runaway\n" + self.more
+            if p.startswith("An assistant finished a job"):
+                return "I set him as runaway and emailed Eli."
+            return super()._one(p)
+    head = {"messages": [{"role": "user", "content": "x"}], "specs": _office_tools(), "about": ""}
+    args = ([("d", RULE)], head, RULE, "hermes", _templates())
+    lessons, held, ends, rows = jp.build(Eager(), *args, n=1)
+    assert not lessons and rows[0]["fate"] == "did more than was asked"
+    fine = Eager()
+    fine.more = "2 | tell Eli"
+    lessons, held, ends, rows = jp.build(fine, *args, n=1)
+    assert rows[0]["fate"] == "learned" and lessons[0]["completion"] == "I set him as runaway and emailed Eli."
+
+
+@pytest.mark.parametrize("circles", [False, True])
+def test_a_night_whose_agent_goes_round_in_circles_is_not_kept(tmp_path, monkeypatch, circles):
+    """The night checks whole jobs, and teaches the way out of a repeated step under the real prompt."""
+    asked = []
+    monkeypatch.setattr(jp, "finish_score", lambda *a, **k: (
+        asked.append(1), 0.5 if circles and len(asked) > 1 else 1.0)[1])      # the base model comes first
+    rep, seen = _a_night(tmp_path, run_check=6, stuck_practice=6, end_real=4)
+    main = seen["consolidated"]
+    assert rep["whole_jobs"]["candidates"][0]["kept"] is (not circles) and rep["slept"] is (not circles)
+    assert rep["whole_jobs"]["held"] > 0 and rep["whole_jobs"]["base"] == 1.0
+    assert rep["consolidation"]["after_a_repeat"] > 0
+    double = [e for e in main if len(e.get("messages") or []) > 4
+              and e["messages"][-2:] == e["messages"][-4:-2]]
+    assert double and any("THE WHOLE PROMPT" in e["messages"][0]["content"] for e in double)

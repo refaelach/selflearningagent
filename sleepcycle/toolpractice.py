@@ -273,6 +273,17 @@ def stop_score(gen, items: list, max_new_tokens: int = 200, samples: list = None
     return ok / len(items)
 
 
+def twice(item: dict):
+    """The same lesson after its last step was done a second time and answered the same: what is right
+    next stays right (the next step, or the closing words). None when no step came before it. Pilot v11,
+    day 2: the agent looked one worker up 30 times; no lesson had ever shown it a step already done."""
+    msgs = item["messages"]
+    if not msgs or msgs[-1]["role"] != "tool":
+        return None
+    last = max((i for i, m in enumerate(msgs) if m["role"] == "assistant"), default=None)
+    return None if last is None else dict(item, messages=msgs + msgs[last:], kind="chat")
+
+
 def _short_ids(m: dict) -> dict:
     """The message with 9-character call ids (Mistral's length), numbered by position."""
     return dict(m, tool_calls=[dict(c, id=f"call{i:05d}") for i, c in enumerate(m["tool_calls"])])

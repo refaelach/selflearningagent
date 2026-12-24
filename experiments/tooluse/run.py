@@ -407,6 +407,8 @@ def pilot_sleep(sleep, rounds: int = 1, dreams: int = 60, keep: int = 15):
         # checks, and three times the practice in saying "I don't have that", with a check of its own.
         job_rules=12, howto_replay_cap=72, rem_candidate=False, one_slip=True, unknown_hold=10,
         unknown_real=12,
+        # After day 2 of v11's first week, where the agent went round in circles.
+        run_check=10, stuck_practice=18, end_real=12,
         # The held-out questions' facts are already taught in other words; learning the questions
         # too is a second long training (22 of a night's 70 minutes) that changed nothing on night 1.
         train_on_holdout=False)

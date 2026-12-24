@@ -18,6 +18,7 @@ Outputs in --out: adapter/ (the night's best), kept.jsonl (replay for tomorrow),
 dreams.jsonl (every dream with its band, expert and why it was kept or dropped).
 """
 import argparse
+import itertools
 import json
 import os
 import random
@@ -287,7 +288,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
     # RULE PRACTICE: how-to rules used on new cases with the real tools, by the base model with
     # the notes open. The student learns the action without the notes.
     howto, rule_train, rule_hold, chat, unknown, note_hold = [], [], [], [], [], []
-    job_ends, unknown_hold = [], []
+    job_ends, unknown_hold, rule_log = [], [], []
     prefs = ([(first_id, l) for l in new_prefs]
              + [(longterm.MEMORY_ID, l) for l in old_prefs])[:s.preference_rules]
     if new_howto or old_howto or prefs:
@@ -392,6 +393,10 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         done_hold = toolpractice.closings(base_gen, held_jobs)
         log(f"FINISHING: {len(done_train)} finished job(s) to learn, {len(done_hold)} held out "
             f"({len(ended)} from today's work, the rest from rule practice)")
+    run_hold = []
+    if s.run_check and at_work:
+        run_hold = jobpractice.to_finish(rule_log, at_day.get("history") or [], real_head, s.run_check,
+                                         s.notes_tool)
 
     # DEEP SLEEP: comprehension by the base model, every line covered; a share held out.
     probes = nrem.comprehend(base_gen, episodes, s)
@@ -470,6 +475,13 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                                "floor": s.stop_floor, "candidates": []}
         report["finishing"]["bedtime"] = toolpractice.stop_score(self_gen, done_hold)
         log(f"gate before sleep: stops when done {report['finishing']['bedtime']:.3f}")
+    if run_hold:
+        # Against the base model, not bedtime: an agent that already goes round is no measure.
+        report["whole_jobs"] = {"held": len(run_hold), "floor": s.run_floor, "candidates": [],
+                                "base": jobpractice.finish_score(base_gen, run_hold, templates,
+                                                                 cfg.tool_format, s.job_steps)}
+        log(f"whole jobs brought to an end by the base model: {report['whole_jobs']['base']:.3f} "
+            f"of {len(run_hold)}")
     if unknown_hold:
         report["not_known"] = {"train": len(unknown), "held": len(unknown_hold),
                                "floor": s.unknown_floor, "candidates": []}
@@ -503,6 +515,17 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             report["finishing"]["candidates"].append(
                 {"adapter": str(adapter), "score": b, "kept": ok})
             log(f"stops when done: {b:.3f} (floor {s.stop_floor}) -> {'pass' if ok else 'FAIL'}")
+            if not ok:
+                return False
+        if run_hold:
+            rows = []
+            b = jobpractice.finish_score(trainer.generator_with(adapter), run_hold, templates,
+                                         cfg.tool_format, s.job_steps, rows)
+            _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
+                          [dict(r, adapter=str(adapter)) for r in rows])
+            ok = b >= min(s.run_floor, report["whole_jobs"]["base"])
+            report["whole_jobs"]["candidates"].append({"adapter": str(adapter), "score": b, "kept": ok})
+            log(f"whole jobs brought to an end: {b:.3f} (floor {s.run_floor}) -> {'pass' if ok else 'FAIL'}")
             if not ok:
                 return False
         if note_hold:
@@ -798,6 +821,16 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 max(len(tool_set) + len(rule_set) - len(chat), len(unknown)), s.seed)
             chat += here
         endings = [dict(e, kind="chat") for e in done_train]      # not kept: made fresh each night
+        # The way out of a circle: endings and next steps, once more after the last step was repeated.
+        after = [e for e in reversed(rule_set) if e.get("job") and e["messages"][-1]["role"] == "tool"]
+        closes = [e for e in after if not toolpractice.calls_of(e["completion"])]
+        closes = [e for pair in itertools.zip_longest(closes, endings) for e in pair if e]
+        goes_on = [e for e in after + tool_set[::-1] if toolpractice.calls_of(e["completion"])
+                   and e["messages"][-1]["role"] == "tool"]
+        third = s.stuck_practice // 3
+        stuck = [toolpractice.twice(e) for e in closes[:s.stuck_practice - third] + goes_on[:third]]
+        if stuck:
+            log(f"FINISHING: +{len(stuck)} lesson(s) that start after a step was done twice")
         tools_in, rules_in, chat_in = tool_set, rule_set, chat
         if at_work:                        # what is kept for later nights stays short
             third = s.real_setting // 3    # questions not told, questions told, rules
@@ -815,17 +848,23 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             moved.update({id(e): toolpractice.in_setting(
                 e, at_day["system"], at_day["tools"], s.real_setting_chars, s.seed + len(some) + i,
                 cfg.tool_format) for i, e in enumerate(also)})
+            shown = [e for pair in itertools.zip_longest(closes, stuck) for e in pair if e][:s.end_real]
+            moved.update({id(e): toolpractice.in_setting(
+                e, at_day["system"], at_day["tools"], s.real_setting_chars, s.seed + 1000 + i,
+                cfg.tool_format) for i, e in enumerate(shown)})
+            endings = [moved.get(id(e), e) for e in endings]
+            stuck = [moved.get(id(e), e) for e in stuck]
             tools_in = [moved.get(id(e), e) for e in tool_set]
             rules_in = [moved.get(id(e), e) for e in rule_set]
             chat_in = [moved.get(id(e), e) for e in chat]
             log(f"REAL SETTING: {len(moved)} practice case(s) under the agent's own prompt, "
                 f"{len(noting[-(s.real_setting // 4):])} of them writing a note")
-        cons_examples = replay + distilled + tools_in + rules_in + chat_in + endings
+        cons_examples = replay + distilled + tools_in + rules_in + chat_in + endings + stuck
         cons = train(cons_examples, "consolidated")
         entry = {"examples": len(cons_examples), "recall": None, "retention": None,
                  "drift": None, "kept": False, "tool_examples": len(tool_set),
                  "rule_examples": len(rule_set), "plain_under_tools": len(chat),
-                 "finished_jobs": len(endings)}
+                 "finished_jobs": len(endings), "after_a_repeat": len(stuck)}
         if cons is not None:
             entry["recall"], entry["retention"], entry["kept"], entry["drift"] = judge_(
                 cons, best_recall, strict=False)

@@ -1001,3 +1001,37 @@ Changed after this second try, tested on its saved replies but not in a whole ni
 - A field name the tool does not list is refused, also when a stand-in reply showed it.
 
 **The 5-day run started on 24 December, about 02:20 UTC**, with this code. The method is not changed during the week.
+
+**First week: stopped on day 2, about 04:05 UTC.** Day 1 and night 1, kept here as they came out:
+
+| | with sleep | regular |
+|---|---|---|
+| day-1 office tasks | 7 of 7 | 7 of 7 |
+| day-1 exam, after night 1 (32 questions) | 25 | 13 |
+| general knowledge after night 1 (570; the bar is 435) | **433** | 446 (never sleeps) |
+| day-2 office tasks | stopped | 7 of 10 |
+
+On day 2 the agent that slept went round in circles on three of its first four messages, up to Hermes's limit of 40 steps:
+one worker looked up 30 times, then the same eight changes to one row four times over, with fields nobody asked for, and
+a runaway worker's status overwritten with "left". v10 had none of this on its day 2, so v11's night made it worse.
+
+Why, as far as the logs show:
+
+- One accepted practice job did eight steps where the rule asks for one (a family doctor's note practised as a worker who
+  leaves the country). It gave 7 of the night's 48 tool-call lessons, and its steps are the ones that went round.
+- Nothing taught what to do after a step that is already done, and no lesson on ending a job used the agent's real prompt.
+- The night's check read one reply after a job done right. It passed with 7 of 8, one slip allowed.
+- Hermes warns about a repeated successful call but does not stop the turn, so the limit is the only brake.
+
+Two practised jobs also ended with a claim about something not done; the claim-by-claim check above had let them through.
+
+**Changed (24 December), before the dreamer's week starts again from day 1:**
+
+- The night's check has the agent do up to 10 whole jobs under its real prompt, with stand-in tools. A step done twice or
+  more than 10 steps is a failure; 90% must come to an end (or as many as the base model manages), with no slip on top.
+- A practice job is dropped when a step in it is asked for neither by the rule nor by the message.
+- The last sentence of a practised job is written from its steps alone.
+- 18 lessons a night start after a step was done twice; 12 lessons on ending or going on use the real prompt.
+
+This is a change of method during the run, made after seeing day 1's exam and part of day 2. The proof rule stays. The
+regular agent never sleeps and none of this touches it, so its days 1 and 2 and its day-1 exam are kept.

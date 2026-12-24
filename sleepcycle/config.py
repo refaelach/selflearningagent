@@ -161,6 +161,16 @@ class SleepConfig:
     # least as well as the agent did at bedtime. Pilot v10 threw out nights 4 and 5 without it: 12 of
     # 17 against a bar of 80% where the agent at bedtime had 11, and 8 of 9 against 90%.
     one_slip: bool = False
+    # Whole jobs in the check (jobpractice.finish_score): a kept adapter does up to run_check jobs from
+    # the message to the end, under the agent's real prompt with stand-in tools, and must bring them to
+    # an end without doing a step twice at least run_floor of the time, or as often as the base model
+    # does. No slip allowed on top. Pilot v11, night 1 passed every other check and then looped. 0 = off.
+    run_check: int = 0
+    run_floor: float = 0.9
+    # Lessons in which the last step was already done twice (toolpractice.twice), a night; and how many
+    # endings, these among them, are studied under the agent's real prompt.
+    stuck_practice: int = 0
+    end_real: int = 0
 
     # REM — dreaming (orig DreamConfig): 60 dreams per round, keep Top-(k-b) + b random across
     # the whole round, temperature 1.0 with a hotter "wild" band, a random low-rank expert per

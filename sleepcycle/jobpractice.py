@@ -21,7 +21,7 @@ from .hermes_format import call_text, parse_reply, to_prompt
 from .nrem import TEACHER_SYSTEM, generate_batched
 from .rulepractice import (ABOUT, CASES_PROMPT, _TODAY, _named, _short, _shown, _today, _tool_lines,
                            example, valid_calls, with_message)
-from .toolpractice import MAX_CHARS, _swap, calls_of
+from .toolpractice import MAX_CHARS, _same, _swap, calls_of, tasks_of
 
 JOB_SYSTEM = """
 
@@ -89,6 +89,31 @@ someone, one per line, in this form:
 what it says it did | the name of the step above that did it, or NONE
 If it says none of that, write only: NOTHING"""
 
+# Pilot v11, night 1: "he had no sick days, he needs to see a family doctor" was practised as a worker who
+# leaves the country: status, date, report, benefits cancelled, eight steps where the rule asks for one.
+# The check above called it RIGHT. On day 2 the agent went round those very steps on every message.
+STEPS_CHECK = """How things are done:
+{fact}
+
+New message:
+{request}
+
+An assistant changed or sent these things:
+{steps}
+
+For each numbered line, copy the few words above (from "How things are done" or from the message) that ask
+for that step, one per line, in this form:
+number | the words that ask for it, or NONE
+Write NONE when nothing above asks for that step, even if it could make sense."""
+
+TELL_PROMPT = """An assistant finished a job for its user. The steps it did, in order, all of them:
+{steps}
+
+The user had asked: {request}
+
+Write the one short sentence the assistant tells its user now: what it did, in plain words, and nothing
+that is not one of these steps. Write only the sentence."""
+
 _JUST_SAYS = re.compile(r"\W*(told|tells?|said|informed)\b(\W+to)?(\W+(its|the|his|her|their|your))?"
                         r"(\W+(user|someone)\b|\W*$)", re.I)
 
@@ -97,6 +122,11 @@ def boasts(text: str) -> bool:
     """A claim with no step behind it. (That it told its user something is the sentence itself.)"""
     rows = [line.rsplit("|", 1) for line in (text or "").splitlines() if "|" in line]
     return any(re.match(r"\W*NONE\b", did) and not _JUST_SAYS.match(said) for said, did in rows)
+
+
+def beyond(text: str) -> bool:
+    """A step that neither the rule nor the message asks for."""
+    return bool(re.search(r"^\W*\d+\W*\|\W*NONE\b", text or "", re.M | re.I))
 
 
 def verdict(text: str) -> bool:
@@ -217,6 +247,73 @@ def walk(gen, start: list, case: str, specs: list, known: str, templates: dict, 
             for c, r in zip(msg["tool_calls"], replies)], None, style)[1:]
 
 
+def stand_in(call: dict, templates: dict) -> str:
+    """What a tool answers in the check below: its own real reply with the new values, or just "ok"."""
+    seen = templates.get(call["function"]["name"])
+    if not seen:
+        return json.dumps({"status": "ok"})
+    try:
+        args = json.loads(call["function"].get("arguments") or "{}")
+    except ValueError:
+        args = {}
+    old, reply = seen
+    return json.dumps(_swap(reply, {str(v): args[k] for k, v in old.items() if k in args}), ensure_ascii=False)
+
+
+def finishes(gen, item: dict, templates: dict, style: str, most: int = 10) -> tuple:
+    """The agent does one job from the message to the end, every tool answering that it worked.
+    (what went wrong or "", the calls it made). Only the end counts, not whether the job was right."""
+    tail, made = [], []
+    while True:
+        msg = parse_reply(gen.complete(item["messages"] + tail, max_new_tokens=300)[0])
+        if not msg.get("tool_calls"):
+            return "", made
+        msg = _short(msg)
+        now = calls_of(call_text(msg, style))
+        if any(_same([c], [m]) for c in now for m in made):
+            return "did a step twice", made + now
+        if len(made) + len(now) > most:
+            return "never ended", made + now
+        made += now
+        tail = tail + to_prompt([{"role": "user", "content": ""}, msg] + [
+            {"role": "tool", "tool_call_id": c["id"], "content": stand_in(c, templates)}
+            for c in msg["tool_calls"]], None, style)[1:]
+
+
+def finish_score(gen, items: list, templates: dict, style: str, most: int = 10,
+                 samples: list = None) -> float:
+    """Share of whole jobs the agent brings to an end. toolpractice.stop_score looks at one reply after
+    a job done right; pilot v11's night 1 passed it (7 of 8), and on day 2 the agent went round in
+    circles on all of its first three messages."""
+    if not items:
+        return 1.0
+    ok = 0
+    for x in items:
+        why, made = finishes(gen, x, templates, style, most)
+        ok += not why
+        if samples is not None:
+            samples.append({"request": x["prompt"][:300], "ends": not why, "why": why, "check": "whole jobs",
+                            "steps": len(made), "last": [list(c) for c in made[-3:]]})
+    return ok / len(items)
+
+
+def to_finish(log_rows: list, history: list, top: list, n: int, notes_tool: str = "") -> list:
+    """Up to n messages for that check, each under the agent's real prompt: half are today's own that
+    took office work, the rest tonight's practice cases, those not studied first. Nobody has to know
+    the right answer to them."""
+    mine = []
+    for task in tasks_of(history):
+        used = {c["function"]["name"] for m in task[1:] for c in m.get("tool_calls") or []} - {notes_tool}
+        if used and isinstance(task[0].get("content"), str):
+            mine.append(task[0]["content"])
+    new = [r["case"] for r in sorted((r for r in log_rows if r.get("job")),
+                                     key=lambda r: r["fate"] == "learned")]
+    mine, new = list(dict.fromkeys(mine)), list(dict.fromkeys(new))
+    k = max(min(n // 2, len(mine)), n - len(new))
+    return [{"prompt": p, "messages": list(top) + [{"role": "user", "content": p}]}
+            for p in (mine[:k] + new)[:n]]
+
+
 def build(gen, rules: list, probe: dict, notes: str, style: str, templates: dict, n: int = 4,
           most: int = 6, micro: int = 6, people: dict = None, reads: list = (),
           max_chars: int = MAX_CHARS) -> tuple:
@@ -255,6 +352,26 @@ def build(gen, rules: list, probe: dict, notes: str, style: str, templates: dict
                 [{"function": {"name": name}} for name, _ in job["made"]], specs))
             for k, job in ended], micro, max_new_tokens=150) if ended else []
         fine = [verdict(v) for v in said]
+        did = [[x for x, (_, _, looks) in zip(job["shown"], job["steps"]) if not looks]
+               for _, job in ended]
+        # Each thing it changed or sent must be asked for, by the rule or by the message.
+        ask = [i for i, ok in enumerate(fine) if ok and did[i]]
+        for i, v in zip(ask, generate_batched(gen, TEACHER_SYSTEM, [STEPS_CHECK.format(
+                fact=rules[cases[ended[i][0]][0]][1], request=cases[ended[i][0]][1],
+                steps="\n".join(f"{j}. {x}" for j, x in enumerate(did[i], 1))) for i in ask],
+                micro, max_new_tokens=300) if ask else []):
+            if beyond(v):
+                fine[i] = False
+                rows[ended[i][0]]["fate"] = "did more than was asked"
+        # And its last words are written from the steps alone.
+        ask = [i for i in ask if fine[i]]
+        for i, v in zip(ask, generate_batched(gen, TEACHER_SYSTEM, [TELL_PROMPT.format(
+                steps="\n".join(did[i]), request=cases[ended[i][0]][1]) for i in ask],
+                micro, max_new_tokens=80) if ask else []):
+            v = (v or "").strip().strip('"')
+            if len(v.split()) >= 4 and "\n" not in v:
+                ended[i][1]["words"] = v
+                rows[ended[i][0]]["words"] = v[:300]
         claims = generate_batched(gen, TEACHER_SYSTEM, [WORDS_CHECK.format(
             steps="\n".join(job["shown"]), words=job["words"][:400])
             for (_, job), ok in zip(ended, fine) if ok], micro, max_new_tokens=110) if any(fine) else []
