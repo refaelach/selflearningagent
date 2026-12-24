@@ -98,8 +98,9 @@ adding, changing or cancelling a meeting, sharing, moving or renaming a file, an
 presses yes in the chat on exactly what will go out; the gate holds the call, so it does not depend on what the employee was told
 or read in an email. Nothing that makes Google open a web address by itself gets into a file. Tools that are not on our list do
 not exist for the employee (no delete, no filters, no `reply` or `forward`, which name a message only by its number). The keys are
-locked with `PORTAL_KEY`. Tested against a stand-in (`tests/fake_google.py`), also with the real Hermes. With real Google: email
-and calendar were connected and used on 24 December 2026; **the other apps, and an employee's own account, not yet.** Not there
+locked with `PORTAL_KEY`. Tested against a stand-in (`tests/fake_google.py`), also with the real Hermes. With real Google, on 24 December 2026:
+email and calendar were used in a chat; an employee's own account with all eight apps and the owner's calendar were connected, and
+each app answered. **Writing in Drive, Docs, Sheets, Slides and Tasks has not been tried with real Google yet.** Not there
 yet: Google Chat, and new email waking the employee up by itself.
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then

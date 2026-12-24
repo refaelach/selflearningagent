@@ -93,7 +93,7 @@ def test_the_way_to_google_and_back(o, fake):
         r = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert r.headers["location"] == f"/#/e/{eid}/tools"
         got = c.get(one).json()["google"]
-        assert got == {"status": "on", "email": HERS, "can": list(APPS), "down": [], "checking": False, "trouble": "", "said": "",
+        assert got == {"status": "on", "email": HERS, "can": list(APPS), "down": [], "checking": False, "trouble": "", "said": "", "yours": False,
                        "like": "noa@example.com", "theirs": {"status": None, "email": None}}
         again = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert again.headers["location"] == "/" and fake.forms[0]["code_verifier"]       # each sign-in counts once
@@ -413,6 +413,18 @@ def test_disconnect_and_let_go(o, eid, fake):
     until(lambda: "# Google" not in (o.building.desk(eid).home / "SOUL.md").read_text())
     o.let_go(second)
     assert [f for f in fake.forms if "revoke" in f] == [{"revoke": "refresh-1"}] and o.store.connection(second) is None
+
+
+def test_the_page_says_when_it_is_your_own_address(o, eid, fake):
+    account = o.store.employee(eid)["account"]
+    with TestClient(create(o, watch=False)) as c:
+        c.cookies.set("portal", o.store.log_in(account))
+        yours = lambda: c.get(f"/api/employees/{eid}").json()["google"]["yours"]
+        assert yours() is False
+        o.store._do("update accounts set email=? where id=?", HERS, account)                   # connected with the owner's own
+        assert yours() is True
+        o.disconnected(eid)
+        assert yours() is False
 
 
 def test_the_gate_wants_its_key(o, eid):

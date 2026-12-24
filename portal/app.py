@@ -222,6 +222,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def google_of(e: dict) -> dict:
         checking = "on" in (e["google"], e["their_calendar"]) and office.google.look(e["id"])
         return {"status": e["google"], "email": e["google_email"], "checking": checking,
+                "yours": bool(e["google_email"]) and e["google_email"].lower() in (e["company_email"].lower(), (e["their_email"] or "").lower()),
                 "can": hire.works_with_google(e), "down": office.google.down.get(e["id"], []), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], ""),
                 "like": hire.address((e["profile"] or e["answers"]).get("name", ""), e["company_email"]),
                 "theirs": {"status": e["their_calendar"], "email": e["their_email"]}}

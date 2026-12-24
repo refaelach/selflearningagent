@@ -332,10 +332,11 @@ function googling(e, reload) {
   if (on) {
     const state = k => !g.can.includes(k) ? 'no permission' : g.down.includes(k) ? (g.checking ? 'checking' : 'not yet') : 'on', missing = Object.keys(GOOGLE).some(k => !g.can.includes(k));
     hers = part(h('h2', {}, t('{name}’s own Google account', e)), g.email && h('p', {}, h('bdi', {}, g.email)),
+      g.yours && [h('p', {}, notHers(e)), h('.row', {}, toGoogle(e, 'own', 'tools', t('Connect {name}’s email', e)))],
       h('ul.big.apps', {}, Object.entries(GOOGLE).map(([k, n]) => h('li' + (state(k) === 'on' ? '' : '.soon'), {}, t(n), h('small', {}, t(state(k)))))),
-      missing && h('p', {}, t('Google gave permission for only part of it. Connect again and tick everything.')), g.down.some(x => x !== 'theirs') && refused,
+      missing && !g.yours && h('p', {}, t('Google gave permission for only part of it. Connect again and tick everything.')), g.down.some(x => x !== 'theirs') && refused,
       h('p', {}, t('Before {name} sends an email, invites someone or shares a file, you see it in the chat and press yes.', e)),
-      h('.row', {}, missing && toGoogle(e, 'own', 'tools', t('Add what’s missing')), unlink(e, 'own', t('Disconnect Google? {name} will no longer have email, files or a calendar.', e), reload)));
+      h('.row', {}, missing && !g.yours && toGoogle(e, 'own', 'tools', t('Add what’s missing')), unlink(e, 'own', t('Disconnect Google? {name} will no longer have email, files or a calendar.', e), reload)));
   } else hers = part(h('h2', {}, t('{name}’s own email', e)), h('p', {}, t(g.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : 'An address of their own, with a calendar, Drive and Docs, like everyone at the company.', e)),
     g.status !== 'ended' && newAddress(e), h('.row', {}, toGoogle(e, 'own', 'tools', t('Connect {name}’s email', e))));
   const mine = g.theirs, kept = mine.status === 'on';
@@ -346,12 +347,13 @@ function googling(e, reload) {
   if (g.checking) every(2500, async () => { if (!(await api('employees/' + e.id)).google.checking) { reload(); return false; } });
   return [hers, yours];
 }
+const notHers = e => t('This is your own address. {name} needs a separate one: at Google, choose “Use another account” and sign in as {name}.', e);
 // Right after hiring: an email address of their own, then your calendar. Both can wait.
 function signUp(e) {
-  const g = e.google, on = g.status === 'on', kept = g.theirs.status === 'on', chat = () => go(`/e/${e.id}/chat`);
+  const g = e.google, on = g.status === 'on' && !g.yours, kept = g.theirs.status === 'on', chat = () => go(`/e/${e.id}/chat`);
   const step = (done, title, ...rest) => h('li' + (done ? '.done' : ''), {}, h('span.mark'), h('div', {}, h('b', {}, title), ...rest));
   show(h(`.full.moving.c${e.face}`, {}, h('h1', {}, t(on ? '{name} has an email address' : '{name} needs an email address', e)), h('ol.steps.two', {},
-    step(on, t('{name}’s own email', e), on ? h('p', {}, h('bdi', {}, g.email)) : [newAddress(e), h('.row', {}, toGoogle(e, 'own', 'email', t('Connect {name}’s email', e)))]),
+    step(on, t('{name}’s own email', e), on ? h('p', {}, h('bdi', {}, g.email)) : [g.yours ? h('p', {}, h('bdi', {}, g.email), ' · ', notHers(e)) : newAddress(e), h('.row', {}, toGoogle(e, 'own', 'email', t('Connect {name}’s email', e)))]),
     step(kept, t('Your calendar'), kept ? h('p', {}, h('bdi', {}, g.theirs.email)) : [h('p', {}, t('{name} keeps it for you, like a personal assistant. Only the calendar: your email stays yours.', e)), h('.row', {}, toGoogle(e, 'theirs', 'email', t('Connect my calendar'), !on))])),
     h('.row', {}, on && kept ? h('button.go', { onclick: chat }, t('Start working with {name}', e)) : h('button.link', { onclick: chat }, t(on || kept ? 'Go on without it' : 'Later'))), face(e.face)));
   if (g.said) toast(t(g.said));

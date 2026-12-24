@@ -148,6 +148,7 @@ const HE = {
   'Add {name} in Google Admin, like any new employee, then sign in to Google as {name}.': 'פותחים ל{name} משתמש בניהול של Google, כמו לכל עובד חדש, ואז נכנסים ל-Google בתור {name}.',
   'For example:': 'למשל:',
   'Open Google Admin': 'לפתוח את הניהול של Google',
+  'This is your own address. {name} needs a separate one: at Google, choose “Use another account” and sign in as {name}.': 'זו הכתובת שלך. {name} {צריכה|צריך} כתובת נפרדת: ב-Google בוחרים "שימוש בחשבון אחר" ונכנסים בתור {name}.',
   'Connect {name}’s email': 'לחבר את המייל של {name}',
   'Before {name} sends an email, invites someone or shares a file, you see it in the chat and press yes.': 'לפני ש{name} {שולחת|שולח} מייל, {מזמינה|מזמין} מישהו או {משתפת|משתף} קובץ, זה מופיע אצלך בצ׳אט ומחכה לאישור.',
   'Google gave permission for only part of it. Connect again and tick everything.': 'Google אישרה רק חלק. צריך לחבר שוב ולסמן הכול.',
