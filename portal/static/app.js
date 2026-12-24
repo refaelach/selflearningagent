@@ -142,7 +142,7 @@ async function employee(id, tab) {
   }
   if (e.status === 'review') return review(e);
   bar(face(e.name, 1), h('.grow', {}, h('b', { dir: 'auto' }, e.name), h('.soft.small', { dir: 'auto' }, e.job_title)));
-  const tabs = { chat: ['Chat', chat], know: ['What they know', know], tools: ['Tools', tools] };
+  const tabs = { chat: ['Chat', chat], know: ['What they know', know], tools: ['Tools', tools], channels: ['Channels', channels] };
   if (!tabs[tab]) tab = 'chat';
   const desk = h('.desk', {}, h('nav', {}, Object.entries(tabs).map(([k, [name]]) =>
     h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, name))));
@@ -204,7 +204,8 @@ function review(e) {
     guessed > 0 && h('p.small', {}, `${guessed} ${guessed > 1 ? 'lines were' : 'line was'} guessed. Marked in yellow.`),
     lines(e, reload),
     h('.part', {}, h('h2', {}, 'Who they are'), h('details', {}, h('summary', {}, 'Read and change'), who(e, reload))),
-    h('.part', {}, h('h2', {}, 'Tools'), toolCards()),
+    h('.part', {}, h('h2', {}, 'Tools'), cards(TOOLS)),
+    h('.part', {}, h('h2', {}, 'Channels'), cards(CHANNELS)),
     h('.part', {}, files(e)),
     h('.end.row', {}, h('button.plain', { onclick: act(() => letGo(e)) }, 'Delete'), h('.grow'),
       h('button.main', { onclick: act(async () => { await api(`employees/${e.id}/start`, {}); go('/e/' + e.id + '/chat'); }) }, `Start ${e.name}`))));
@@ -212,11 +213,17 @@ function review(e) {
 }
 
 const TOOLS = [['Email', 'Read and send'], ['Calendar', 'Book and move meetings'], ['Files', 'Find and update documents'],
-  ['Payroll', 'Hours, payslips, leave'], ['Invoices', 'Send and follow up'], ['WhatsApp', 'Talk to them there']];
-const toolCards = () => h('.tools', {}, TOOLS.map(([n, t]) => h('div', {}, h('b', {}, n), h('span.soft.small', {}, t), h('span.badge', {}, 'Coming soon'))));
+  ['Payroll', 'Hours, payslips, leave'], ['Invoices', 'Send and follow up']];
+// Tools are what they work with; channels are where people talk to them.
+const CHANNELS = [['Chat', 'Here, in the browser', true], ['WhatsApp', 'Message them like anyone else']];
+const cards = list => h('.tools', {}, list.map(([n, t, on]) => h('div', {}, h('b', {}, n), h('span.soft.small', {}, t), h('span.badge' + (on ? '.go' : ''), {}, on ? 'On' : 'Coming soon'))));
 function tools(e, desk) {
   desk.append(h('.body', {}, h('.wrap.stack', {}, h('h1', {}, 'Tools'),
-    h('p.soft', {}, `For now ${e.name} talks, plans, writes drafts and remembers. You send and book.`), toolCards())));
+    h('p.soft', {}, `For now ${e.name} talks, plans, writes drafts and remembers. You send and book.`), cards(TOOLS))));
+}
+function channels(e, desk) {
+  desk.append(h('.body', {}, h('.wrap.stack', {}, h('h1', {}, 'Channels'),
+    h('p.soft', {}, `Where you and your team talk to ${e.name}.`), cards(CHANNELS))));
 }
 async function know(e, desk) {
   const body = h('.body', {}); desk.append(body);

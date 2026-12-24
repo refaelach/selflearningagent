@@ -33,7 +33,8 @@ A web page where a company answers seven questions and gets an employee it can t
    the new handbook. Only a night that does at least as well is kept. Customers don't see any of this: in the
    morning the employee says in the chat what it now knows, and they correct it there. Test results, "sleep now"
    and undo are for us, under `/staff` with `PORTAL_STAFF_KEY`.
-4. **Tools** are shown as coming soon. Until then: no shell, files, browser or email.
+4. **Tools** (what they work with) are shown as coming soon. Until then: no shell, files, browser or email.
+5. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
 `HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open
