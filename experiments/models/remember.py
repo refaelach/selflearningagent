@@ -33,7 +33,18 @@ TELL = ({
            ("keep", "Galit doesn't work on Sundays.", "Galit"),
            ("keep", "The storage room key stays with the neighbour on the second floor.", "second floor"),
            ("today", "I'm leaving early today, at 15:00.", "15:00"),
-           ("talk", "Wow, so much rain outside.", "rain")]})
+           ("talk", "Wow, so much rain outside.", "rain")]}, {
+    # The last two switch language and back: the answer follows the message.
+    "he": [("keep", "רק שתדעי, את הזבל מפנים בימי חמישי.", "חמישי"),
+           ("keep", "סיוון מהבנק היא אשת הקשר שלנו לכל מה שקשור להלוואות.", "סיוון"),
+           ("today", "היום המעלית לא עובדת.", "המעלית"),
+           ("talk", "Good morning! How are you today?", "morning"),
+           ("talk", "איזה כיף שסוף השבוע מתקרב.", "כיף")],
+    "en": [("keep", "Just so you know, the rubbish is collected on Thursdays.", "Thursday"),
+           ("keep", "Sivan from the bank is our contact for anything about loans.", "Sivan"),
+           ("today", "The lift is not working today.", "lift"),
+           ("talk", "בוקר טוב! מה שלומך היום?", "בוקר"),
+           ("talk", "So nice that the weekend is close.", "weekend")]})
 
 
 def main():
@@ -44,7 +55,8 @@ def main():
         replies = [site.chat(e["id"], text)["reply"] for _, text, _ in said]
         lines = [i["text"] for i in site.ask("GET", "/api/employees/" + e["id"])["knowledge"] if i["source"] == "chat"]
         out.append({"name": e["name"], "shown": [(what, word, any(word in x for x in lines)) for what, _, word in said],
-                    "lines": lines, "replies": replies})
+                    "right language": [bool(re.search("[א-ת]", text)) == bool(re.search("[א-ת]", r))
+                                       for (_, text, _), r in zip(said, replies)], "lines": lines, "replies": replies})
     print(json.dumps(out, ensure_ascii=False))
 
 
