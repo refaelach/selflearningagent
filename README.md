@@ -70,6 +70,14 @@ A web page where a company tells about itself once (three questions), then hires
    whole company, on the Tools page and by "+" in the chat; files made during an answer show under it. It has a limit
    of 25 MB a file, checked on upload, not a hard limit for the employee. Email, calendar and the rest are shown as
    coming soon.
+   Checked live on 24 Dec with one real employee per language (`experiments/models/files.py`): from an uploaded list of
+   six invoices, make Excel, CSV, a Word letter and a PDF, show a table, and be asked to email it.
+   - First round: 4 of 4 files in Hebrew, 2 of 4 in English (she asked for details before writing the letter). She also
+     called invoices overdue that were not, and showed the folder's internal path.
+   - After three changes to her instructions: 4 of 4 in both, open invoices and total right, no wrong "overdue", no
+     path. She said she cannot send email both times. The other company could not see or download the files.
+   - The first file takes about 45 seconds, the next ones 5 to 17. One small job and one try per language, so a sign
+     that it works, not a measure of how often.
 7. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
 8. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
 9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
