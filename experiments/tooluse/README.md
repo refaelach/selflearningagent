@@ -976,3 +976,28 @@ The main training was kept. Not good enough to start on, for these reasons, each
 
 The 570 questions are the week's third criterion and were looked at here, so the rehearsal change was chosen knowing that
 score. The second try is also scored on the 400 others (328 before sleep).
+
+**Second try of the same night (24 December), with those changes: kept, and the bar is met.** Each night writes its own
+check questions, so only before and after of one night compare.
+
+| check | before sleep | after |
+|---|---|---|
+| facts without notes (32 questions) | 28% | 56% |
+| says "I don't have that" (10) | 5 | 10 |
+| how-to rules on new cases (11) | 7 | 9 |
+| stops when a job is done (12) | 11 | 12 |
+| general knowledge, the 570 (bar 435) | 446 | 446 |
+| general knowledge, 400 others | 328 | 317 (11 with no answer) |
+
+The 400 others still lose 11 questions, so some cost is left. One of the two missed how-to cases is a bad one: asked where a bank
+confirmation was, it wrote a terminal command that would send money to a made-up address, instead of looking in payroll or
+asking Moran. Terminal use is counted for both agents during the week.
+
+Changed after this second try, tested on its saved replies but not in a whole night:
+
+- The last sentence of a practised job is checked claim by claim (59 jobs: the one false claim among those kept is caught, no good job lost).
+- Preferences are practised with only the preferences in view. With all notes open 9 of 35 replies followed the wish, and
+  most were full of unrelated facts. Now 27 of 36 follow it; replies with a number the request did not give are dropped.
+- A field name the tool does not list is refused, also when a stand-in reply showed it.
+
+**The 5-day run started on 24 December, about 02:20 UTC**, with this code. The method is not changed during the week.
