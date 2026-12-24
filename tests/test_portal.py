@@ -268,6 +268,9 @@ def test_the_answer_follows_the_language_of_the_message(tmp_path):
     got = [t for _, t in o.building.desk(eid).said]
     assert got == ["Hello", "בוקר טוב\n\n[Answer in Hebrew.]",
                    "Good morning\n\n[Answer in the language of this message, not in Hebrew.]", "15:00?"]
+    o.store.say(eid, "person", "היא נועה מה שלומך?")                           # and this one never got its answer
+    talk(o, eid, "What is new?")
+    assert o.building.desk(eid).said[-1][1].endswith("not in Hebrew.]")
     assert "Good morning" in [m["text"] for m in o.store.messages(eid)]        # the person's own words are kept as they are
 
 
@@ -884,7 +887,7 @@ def test_everything_shown_has_a_hebrew_text():
     pairs = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", table, re.M)
     he = {(a or b).replace("\\'", "'"): c for a, b, c in pairs}
     shown = set(re.findall(r"\b(?:t|fill)\('([^']+)'", page))
-    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "NUMBERS"):
+    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS"):
         shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
     shown |= set(re.findall(r"(?:yes|no|late): '([A-Z][^']+)'", page))
     for q in hire.COMPANY + hire.QUESTIONS:

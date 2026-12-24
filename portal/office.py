@@ -1,6 +1,7 @@
 """What the product does, whatever the way in: hire, talk, sleep, undo. The web page is one way in;
 WhatsApp will be another caller of `receive`."""
 import queue
+import re
 import threading
 import time
 from datetime import datetime
@@ -305,8 +306,8 @@ class Office:
                 if self.building.desk(eid).outdated(e):     # the company knows something new since the last message
                     self.refresh(eid, before=asked)
                     e = self.store.employee(eid)
-                before = next((m["text"] for m in reversed(self.store.messages(eid, limit=30))
-                               if m["who"] == "employee" and m["status"] == "done" and m["id"] < mid), text)
+                before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2)
+                          if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
                 self.google.talking(eid, mid, parts)
                 for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", k.in_its_language(text, before)):
                     if kind == "done":

@@ -440,8 +440,10 @@ const STARTS = ['What can you take off my plate this week?', 'Write a message to
 const ASKS = { send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
   delete_event: ['Cancel this meeting?', 'Cancel the meeting'], respond_to_event: ['Send this answer to the invitation?', 'Send'], google: ['Google asks', 'Yes'] };
 const WHAT = { to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
-  attendees: 'Invited', attendeeEmails: 'Invited', location: 'Where', timeZone: 'Time zone' };
-const NUMBERS = { eventId: 1, replyThreadId: 'Answers an email in the same conversation', replyToMessageId: 'Answers an email in the same conversation' };   // of no use to a person
+  attendees: 'Invited', addedAttendees: 'Also invited', removedAttendeeEmails: 'No longer invited', location: 'Where', timeZone: 'Time zone', allDay: 'All day',
+  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message' };
+const VALUES = { yes: 'Yes', no: 'No', accepted: 'Coming', declined: 'Not coming', tentative: 'Maybe' };
+const NUMBERS = { eventId: 1, replyThreadId: 'Answers an email in the same conversation' };   // of no use to a person
 const when = x => {                              // as it was written, with a time zone only when it is not the one here
   const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d:\d\d)(?::[\d.]+)?(Z|[+-]\d\d:\d\d)?)?( .+)?$/.exec(x);
   if (!m) return x;
@@ -452,7 +454,7 @@ const when = x => {                              // as it was written, with a ti
 function askCard(e, a) {
   const [title, yes] = ASKS[a.what.tool] || ['Do this?', 'Yes'], open = a.status === 'open';
   const say = ok => act(async () => { await api(`employees/${e.id}/answer`, { id: a.id, yes: ok }); });
-  const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, when(v))));
+  const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
   const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.' }[a.status];
   return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(said))),
     h('dl', {}, a.what.about && Object.entries(a.what.about).filter(([, v]) => v).map(([k, v]) => row(k, v)), a.what.lines.map(([k, v]) => row(k, v))),

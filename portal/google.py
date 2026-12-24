@@ -37,7 +37,14 @@ FREE = {"mail": {"search_threads", "get_thread", "get_message", "list_labels", "
 # Waits for a person. Google's `reply` and `forward` are left out: they name a message by its number, so nobody
 # could see on the page what would go out. send_message says it all, and can answer in the same thread.
 ASK = {"mail": {"send_message"}, "calendar": {"create_event", "update_event", "delete_event", "respond_to_event"}}
-UNSEEN = {"send_message": {"draftId", "htmlBody"}}     # the same reason: no "send draft 17", and nothing hidden in a web page
+# And of those, only the fields a person can check on the page: no "send draft 17", no web page with something hidden in it.
+FIELDS = {"send_message": ("to", "cc", "bcc", "subject", "body", "replyThreadId"),
+          "create_event": ("summary", "startTime", "endTime", "allDay", "timeZone", "attendees", "location", "description",
+                           "addGoogleMeetUrl", "recurrenceData", "calendarId"),
+          "update_event": ("eventId", "calendarId", "summary", "startTime", "endTime", "allDay", "timeZone", "addedAttendees",
+                           "removedAttendeeEmails", "location", "description", "addGoogleMeetUrl"),
+          "delete_event": ("eventId", "calendarId"),
+          "respond_to_event": ("eventId", "calendarId", "responseStatus", "responseComment")}
 WAIT = 600                                  # seconds a question stays open
 MOST = 60_000                               # letters of one answer from Google that the employee gets
 
@@ -69,6 +76,8 @@ def post(url: str, form: dict) -> dict:
 
 def plain(v) -> str:
     """Any value as words a person can read, with nothing left out."""
+    if isinstance(v, bool):
+        return "yes" if v else "no"
     if isinstance(v, list):
         return ", ".join(map(plain, v))
     if isinstance(v, dict):
@@ -346,9 +355,16 @@ class Google:
         from mcp_types import Tool
         schema = json.loads(json.dumps(tool.input_schema))
         props = schema.get("properties", {})
-        for gone in UNSEEN.get(tool.name, ()):
-            props.pop(gone, None)
-        if props.pop("attachments", None) is not None and tool.name in ASK["mail"] and self.settings.computer:
+        files = props.pop("attachments", None) is not None and tool.name in ASK["mail"]
+        if tool.name in FIELDS:
+            props = schema["properties"] = {f: p for f, p in props.items() if f in FIELDS[tool.name]}
+        used = json.dumps(props)
+        defs = schema.pop("$defs", {})
+        if guest := defs.get("Attendee"):
+            guest["properties"] = {f: p for f, p in guest["properties"].items() if f in ("email", "displayName", "optionalAttendee")}
+        if defs := {n: d for n, d in defs.items() if f'"#/$defs/{n}"' in used}:
+            schema["$defs"] = defs
+        if files and self.settings.computer:
             props["files"] = {"type": "array", "items": {"type": "string"},
                               "description": "Names of files in the company's folder to send along."}
         schema["required"] = [r for r in schema.get("required", []) if r in props]
@@ -393,10 +409,11 @@ class Google:
             e = json.loads(text)
             e = e.get("event", e)
             when = lambda x: (x or {}).get("dateTime") or (x or {}).get("date") or "" if isinstance(x, dict) or not x else str(x)
-            got = {"summary": e.get("summary") or "", "start": when(e.get("start") or e.get("startTime"))}
+            got = {"summary": e.get("summary") or "", "start": when(e.get("start") or e.get("startTime")),
+                   "attendees": plain([a.get("email", "") for a in e.get("attendees") or []]), "recurrenceData": plain(e.get("recurrence") or "")}
         except (ValueError, AttributeError):
             got = {}
-        return got if any(got.values()) else {"summary": text[:300]}
+        return {f: v for f, v in got.items() if v} or {"summary": text[:300]}
 
     def _files(self, eid: str, names: list) -> list:
         folder, out, size = self.folder(self.store.employee(eid)["account"]), [], 0

@@ -13,8 +13,11 @@ MAIL = {"search_threads": {"query": TEXT}, "get_thread": {"threadId": TEXT}, "cr
                          "replyThreadId": TEXT, "attachments": {"type": "array", "items": {"type": "object"}}},
         "reply": {"messageId": TEXT, "body": TEXT}, "trash_thread": {"threadId": TEXT}, "create_filter": {"from": TEXT}}
 CALENDAR = {"list_events": {"startTime": TEXT, "endTime": TEXT}, "get_event": {"eventId": TEXT},
-            "create_event": {"summary": TEXT, "startTime": TEXT, "endTime": TEXT, "attendees": LIST},
-            "delete_event": {"eventId": TEXT}}
+            "create_event": {"summary": TEXT, "startTime": TEXT, "endTime": TEXT, "attendees": {"type": "array", "items": {"$ref": "#/$defs/Attendee"}},
+                             "colorId": TEXT, "guestPermissions": {"$ref": "#/$defs/GuestPermissions"}},
+            "delete_event": {"eventId": TEXT, "notificationLevel": TEXT}}
+DEFS = {"Attendee": {"type": "object", "properties": {"email": TEXT, "id": TEXT}, "required": ["email"]},
+        "GuestPermissions": {"type": "object", "properties": {"guestsCanModify": {"type": "boolean"}}}}
 
 
 class FakeGoogle:
@@ -95,7 +98,7 @@ class FakeGoogle:
                                TextContent, Tool)
 
         async def listed(ctx, params):
-            return ListToolsResult(tools=[Tool(name=n, description=f"Google's {n}.", input_schema={"type": "object", "properties": p})
+            return ListToolsResult(tools=[Tool(name=n, description=f"Google's {n}.", input_schema={"type": "object", "properties": p, "$defs": DEFS})
                                           for n, p in tools.items()])
 
         async def called(ctx, params):

@@ -139,6 +139,10 @@ def test_the_tools_are_ours_to_choose(o, eid):
                          "create_event", "delete_event"}
     fields = have["send_message"][1].input_schema["properties"]
     assert "files" in fields and not {"attachments", "htmlBody", "draftId"} & set(fields)
+    meeting = have["create_event"][1].input_schema
+    assert set(meeting["properties"]) == {"summary", "startTime", "endTime", "attendees"}
+    assert set(meeting["$defs"]) == {"Attendee"} and set(meeting["$defs"]["Attendee"]["properties"]) == {"email"}
+    assert set(have["delete_event"][1].input_schema["properties"]) == {"eventId"} and "$defs" not in fields
     for name in ("reply", "trash_thread", "create_filter", "nothing"):
         assert use(o, eid, name, messageId="1") == (g.NONE, True)
 
@@ -185,6 +189,9 @@ def test_a_question_closes_when_the_answer_ends(o, eid, fake):
 
 
 def test_what_is_not_on_the_card_is_refused(o, eid, fake):
+    p = Person(o, eid, True)
+    assert not use(o, eid, "create_event", summary="Sales", startTime="2026-12-28T10:00:00", attendees=[{"email": "dan@x.example"}])[1]
+    assert ["attendees", "dan@x.example"] in p.seen[0]["what"]["lines"] and len(o.store.asks(eid)) == 1
     for hidden in ({"draftId": "d1"}, {"htmlBody": "<b>x</b>"}, {"attachments": []}, {"surprise": "x"}):
         Person(o, eid, True)
         text, bad = use(o, eid, "send_message", **LETTER, **hidden)
@@ -192,7 +199,7 @@ def test_what_is_not_on_the_card_is_refused(o, eid, fake):
     for path in ("../../../portal.db", "/etc/passwd", "missing.csv"):
         with pytest.raises(ValueError):
             use(o, eid, "send_message", **LETTER, files=[path])
-    assert fake.did("send_message") == [] and o.store.asks(eid) == []
+    assert fake.did("send_message") == [] and len(o.store.asks(eid)) == 1
 
 
 def test_a_meeting_is_shown_by_name(o, eid, fake):

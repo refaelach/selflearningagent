@@ -122,10 +122,10 @@ def write_in(text: str) -> str:
     return "\n\nWrite everything in the language people used above (English if they wrote in English), not in Hebrew."
 
 
-def in_its_language(text: str, before: str) -> str:
+def in_its_language(text: str, before: list) -> str:
     """The message as the employee gets it. When someone changes language, the instructions alone are not
-    enough: after a few Hebrew lines an English message still got a Hebrew answer."""
-    if not re.search(r"[^\W\d_]", text) or hebrew(text) == hebrew(before):
+    enough: after a few Hebrew lines an English message still got a Hebrew answer. before: the last things either side wrote."""
+    if not re.search(r"[^\W\d_]", text) or all(hebrew(text) == hebrew(b) for b in before):
         return text
     return text + ("\n\n[Answer in Hebrew.]" if hebrew(text) else "\n\n[Answer in the language of this message, not in Hebrew.]")
 
