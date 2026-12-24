@@ -565,11 +565,11 @@ class Working(FakeBrain):
         self.good = good
 
     def ask(self, employee, kind, system, prompt, shape, effort="medium"):
-        if shape is howto.Work:
-            self.also["Work"] = {"reply": "GOOD" if self.good(system) else "POOR"}
+        if shape is howto.Work:                    # these come from several threads at once
+            return howto.Work(reply="GOOD" if self.good(system) else "POOR")
         if shape is howto.Checks:
             first, second = (("GOOD" in x) for x in prompt.split("<second>"))
-            self.also["Checks"] = {"checks": [{"number": n, "first": first, "second": second} for n in (1, 2)]}
+            return howto.Checks(checks=[{"number": n, "first": first, "second": second} for n in (1, 2)])
         return super().ask(employee, kind, system, prompt, shape, effort)
 
 

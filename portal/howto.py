@@ -10,6 +10,7 @@ than once. Hermes calls these skills: one small file each, opened when the job c
 An employee that already does the job right gets no how-to for it."""
 import random
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 from portal import knowledge as k
@@ -130,6 +131,12 @@ def refuse(h: HowTo, skills: list, told: list, today: list, struck: list, scan) 
             else "not a plain description of the work" if scan([whole]) else "")
 
 
+def side_by_side(fn, items: list) -> list:
+    """The jobs don't depend on each other: done at once, the night is minutes shorter."""
+    with ThreadPoolExecutor(max(len(items), 1)) as pool:
+        return list(pool.map(fn, items))
+
+
 def try_out(brain, e: dict, day: str, new: dict, old: dict | None, seed: int) -> dict:
     """The same jobs with what the employee has now and with the new how-to; the marker sees no names."""
     p = e["profile"]
@@ -141,9 +148,8 @@ def try_out(brain, e: dict, day: str, new: dict, old: dict | None, seed: int) ->
         how = f"\n## How you do this job\n{text(s)}\n" if s else ""
         return brain.ask(e["id"], "how-to", WORK.format(soul=k.soul(p), book=book, how=how), job.request, Work, "medium").reply
 
-    rows = []
-    for n, job in enumerate(jobs):
-        a, b = work(job, old), work(job, new)
+    def one(n: int, job: Job) -> dict:
+        a, b = side_by_side(lambda s: work(job, s), [old, new])
         swap = random.Random(seed + n).random() < 0.5
         first, second = (b, a) if swap else (a, b)
         listed = "\n".join(f"{i}. {c}" for i, c in enumerate(job.checks, 1))
@@ -152,8 +158,10 @@ def try_out(brain, e: dict, day: str, new: dict, old: dict | None, seed: int) ->
             f"{second}\n</second>\n\n<list>\n{listed}\n</list>", Checks, "low").checks}
         marks = [(got[i].first, got[i].second) for i in range(1, len(job.checks) + 1) if i in got]
         without, with_ = [sum(m[side] for m in marks) for side in ((1, 0) if swap else (0, 1))]
-        rows.append({"request": job.request, "checks": job.checks, "out_of": len(marks), "without": without,
-                     "with": with_, "reply_without": a, "reply_with": b})
+        return {"request": job.request, "checks": job.checks, "out_of": len(marks), "without": without,
+                "with": with_, "reply_without": a, "reply_with": b}
+
+    rows = side_by_side(lambda x: one(*x), list(enumerate(jobs)))
     return {"jobs": rows, "without": sum(r["without"] for r in rows), "with": sum(r["with"] for r in rows),
             "out_of": sum(r["out_of"] for r in rows)}
 
