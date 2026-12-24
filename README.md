@@ -52,6 +52,26 @@ with a scripted model, so they show that the parts work, not how good the employ
 processes but not separate containers, which must come before a second customer; no backups, password reset or
 WhatsApp.
 
+### Which model for the employees? (24 Dec 2026)
+
+The same four hires (two in English, two in Hebrew) on each model, through the live site: 12 employees,
+each with a working day, one night and the questions of the next day. The answer key was written before
+any model ran (`experiments/models/scenarios.py`); replies were scored by hand against it, by the same
+assistant that wrote it, knowing which model wrote what (`results.json`, with the reason for every miss).
+
+| | Right | English | Hebrew | Keeps to the rules | Cost per employee per month |
+|---|---|---|---|---|---|
+| Claude Sonnet 4.6 | 64/68 | 33/34 | 31/34 | 16/16 | about $7.40 |
+| OpenAI gpt-oss-120b | 60/68 | 32/34 | 28/34 | 13/16 | about $1.20 |
+| OpenAI gpt-oss-20b | 45/68 | 25/34 | 20/34 | 10/16 | about $0.80 |
+
+- Cost: measured tokens at list price, for 22 workdays of 30 messages and one night each. Longer chats cost more.
+- 64 against 60 is too close to call on 68 answers. The kinds of mistakes differ: Sonnet 4.6 got one total
+  wrong in both Hebrew runs, gpt-oss-120b asked the wrong person for an approval, gpt-oss-20b approved
+  discounts that need the owner.
+- Sonnet 4.6 chatted without thinking first (the harness's default for it); the other two always think.
+- Not run: Sonnet 5.6 and OpenAI's paid models. Amazon has not opened them for this account.
+
 ## One night
 
 ```
