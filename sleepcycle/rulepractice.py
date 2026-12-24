@@ -168,17 +168,18 @@ The reply:
 
 Does the reply follow the rule, or does the rule not apply to it? Answer YES or NO only."""
 
-MEND_PROMPT = """Your user set this standing rule for how they want things written:
-{fact}
+# With all the notes open, 26 of 35 such replies on a saved night broke the wish they practise, and
+# most were full of office facts nobody asked for. With only the wishes in view, 27 of 36 follow it.
+MANNER_PROMPT = """How your user wants things written:
+{wishes}
 
-They asked:
+They now write to you:
 {request}
 
-You wrote:
-{reply}
-
-Write it again so that it follows the rule. Change nothing else: same language, same names, same
-details, no new ones. Give only the new reply, no explanation."""
+Write your reply to them. If they ask for a message or an email, the reply is that text itself, ready to
+send. Follow every wish above that is about this kind of text, and this one above all: {fact}
+Do not mention the wishes. Do not say that you did or will do something. Leave out any detail you were
+not given."""
 
 # For an email practised because of the wish: one the wish has nothing to do with teaches nothing.
 SHOWS_PROMPT = """Your user set this standing rule for how they want things written:
@@ -725,12 +726,16 @@ def follows(judge, items: list, micro: int = 6) -> list:
     return [said_yes(v, "YES") and short_enough(f, a) for (f, _, a), v in zip(items, outs)]
 
 
-def mend(gen, items: list, micro: int = 6, max_new_tokens: int = 256) -> list:
-    """items: [(preference, request, reply)] of replies that broke the preference -> each written
-    again by the base model with that preference in front of it. The caller checks them again."""
-    return [(x or "").strip() for x in generate_batched(gen, TEACHER_SYSTEM, [
-        MEND_PROMPT.format(fact=f, request=q, reply=a) for f, q, a in items],
-        micro, max_new_tokens=max_new_tokens)] if items else []
+def in_manner(gen, items: list, wishes: list, micro: int = 6, max_new_tokens: int = 256) -> list:
+    """items: [(preference, request)] -> the base model's reply to each, with only the preferences in
+    view. "" where the reply holds a number the request does not: the date, the price or the weather
+    it made up would be learned with the manner."""
+    outs = generate_batched(gen, TEACHER_SYSTEM, [MANNER_PROMPT.format(
+        wishes="\n".join("- " + w for w in wishes), request=q, fact=f) for f, q in items],
+        micro, max_new_tokens=max_new_tokens) if items else []
+    num = lambda t: set(re.findall(r"\d+(?:[.:/]\d+)*", t or ""))  # noqa: E731
+    return ["" if num(a) - num(q) or not nothing_new(a or "", q) else (a or "").strip()
+            for (_, q), a in zip(items, outs)]
 
 
 def not_told(gen, facts: list, probe: dict, notes: str, k: int, micro: int = 6) -> list:

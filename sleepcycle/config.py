@@ -124,7 +124,7 @@ class SleepConfig:
     # agrees the answer follows the preference, and howto_practice cases for the ones about tool
     # calls (emails). At most this many a night, today's first. Only with howto_practice on.
     preference_rules: int = 10
-    preference_practice: int = 4      # text tasks per preference a night
+    preference_practice: int = 6      # text tasks per preference a night
     # "Not told" practice: up to this many questions a night, close to a known fact but not
     # answered by the notes; the lesson is the base model's own "I don't know that". 0 = off.
     unknown_practice: int = 0

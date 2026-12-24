@@ -28,8 +28,8 @@ from . import benchmark, gate, jobpractice, longterm, nrem, rehearse, rem, rulep
 from . import judge as J
 from .backends import log, scale_adapter
 from .config import DEFAULT, ModelConfig
-from .consolidate import (PREFERENCE_PROMPT, RECALL_PROMPT, change_probes, change_requests,
-                          changed_facts, distill_examples, practice_requests, rules)
+from .consolidate import (MEMORY_SYSTEM, PREFERENCE_PROMPT, RECALL_PROMPT, change_probes,
+                          change_requests, changed_facts, distill_examples, practice_requests, rules)
 from .day import Episode, load_day
 from .experts import ExpertPool
 from .factlog import factlog
@@ -729,7 +729,6 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                 pref_req.update({normalize(q): (f[1], e, q) for e, q in practice_requests(
                     base_gen, [f], PREFERENCE_PROMPT, s.preference_practice, s.micro_batch)
                     if normalize(q) not in held})
-        items += [(e, q) for _, e, q in pref_req.values()]
         # Both kinds of facts get about as many questions: what the business is, how it works.
         if howto:
             topical = [{"prompt": p.question, "completion": p.answer} for p in train_p]
@@ -755,9 +754,6 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             if s.organize and out:   # the teacher can still write an old value: check it
                 ok = rem.supported(base_gen, [(d["episode"], f"{d['prompt']} {d['completion']}")
                                               for d in out], episodes, s.micro_batch)
-                # A message written on request holds the request's details, which no note states:
-                # those answers are checked below, against the request too.
-                ok = [k or normalize(d["prompt"]) in pref_req for d, k in zip(out, ok)]
                 log(f"UPWARD DISTILLATION: {len(out) - sum(ok)} answer(s) dropped as "
                     "unsupported or out of date")
                 out = [d for d, k in zip(out, ok) if k]
@@ -768,27 +764,21 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
             return out
         distilled = teach(items)
         if pref_req:
-            mine = [d for d in distilled if normalize(d["prompt"]) in pref_req]
-            wish = lambda d: (pref_req[normalize(d["prompt"])][0], d["prompt"], d["completion"])  # noqa: E731
-
-            def broken(ds):
-                ok = rulepractice.follows(base_gen, [wish(d) for d in ds], s.micro_batch)
-                return [d for d, k in zip(ds, ok) if not k or not rulepractice.nothing_new(
-                    d["completion"], d["prompt"] + notes[d["episode"]])]
-            # Written once more with the one wish in view, then checked the same way: with all the
-            # notes open, 15 of 24 replies on a saved night 5 broke the wish they practise.
-            bad = broken(mine)
-            for d, text in zip(bad, rulepractice.mend(base_gen, [wish(d) for d in bad], s.micro_batch,
-                                                      s.response_max_new_tokens)):
-                d["completion"] = text or d["completion"]
-            mended, bad = len(bad), broken(bad) if bad else []
-            mended -= len(bad)
-            if mended:
-                log(f"UPWARD DISTILLATION: {mended} answer(s) written again to follow the preference")
-            bad = {normalize(d["prompt"]) for d in bad}
-            distilled = [d for d in distilled if normalize(d["prompt"]) not in bad]
-            report["rule_practice"].update(pref_tasks=len(mine), pref_kept=len(mine) - len(bad))
-            log(f"UPWARD DISTILLATION: {len(mine) - len(bad)} of {len(mine)} answer(s) practising a "
+            asked = [x for x in pref_req.values()
+                     if normalize(x[2]) not in {normalize(d["prompt"]) for d in distilled}]
+            said = rulepractice.in_manner(base_gen, [(f, q) for f, _, q in asked],
+                                          [f for _, f in prefs], s.micro_batch,
+                                          s.response_max_new_tokens)
+            mine = [(f, e, q, a) for (f, e, q), a in zip(asked, said) if a]
+            ok = rulepractice.follows(base_gen, [(f, q, a) for f, _, q, a in mine], s.micro_batch)
+            acts = (J.claims_action(base_gen, [a for *_, a in mine], s.micro_batch)
+                    if no_claims and mine else [False] * len(mine))
+            kept = [x for x, k, c in zip(mine, ok, acts) if k and not c]
+            distilled += [{"system": MEMORY_SYSTEM, "prompt": q, "completion": a, "source": "distill",
+                           "episode": e}
+                          for _, e, q, a in kept]
+            report["rule_practice"].update(pref_tasks=len(asked), pref_kept=len(kept))
+            log(f"UPWARD DISTILLATION: {len(kept)} of {len(asked)} answer(s) practising a "
                 "preference follow it; the rest dropped")
         # A fact whose answer was dropped above is taught with its own checked quiz answer: v7's
         # night 1 lost 22 of 40 answers here, and recall fell from 8 of 8 to 2 of 8.
