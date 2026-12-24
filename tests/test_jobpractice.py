@@ -177,7 +177,7 @@ def _a_night(tmp_path, bad=False, **settings):
                                   DEFAULT.sleep, howto_practice=3, unknown_practice=1, unknown_hold=1,
                                   unknown_real=4, rehearse=0, drift_items=0, real_setting=6,
                                   job_rules=12, rem_candidate=False, nrem_candidate=False,
-                                  one_slip=True, rounds=1, weaken_on_drift=0, **settings))
+                                  rounds=1, weaken_on_drift=0, **{"one_slip": True, **settings}))
     seen, tr = {}, _Clerks()
     tr.bad = bad
     inner = tr.train_lora
