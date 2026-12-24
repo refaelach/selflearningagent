@@ -387,8 +387,10 @@ def valid_calls(calls: list, specs: list, known: str) -> str:
                 return "made-up number"
             if isinstance(v, str) and dated and set(re.findall(r"(?<!\d)20\d\d(?!\d)", v)) - numbers:
                 return "made-up year"
-            if isinstance(v, str) and code.fullmatch(v) and v not in known \
-                    and v not in json.dumps(spec):
+            # A tool that lists its own such words takes no others, even one a stand-in reply showed.
+            text = json.dumps(spec)
+            lists = len(set(code.findall(text)) - set(props) - {f["name"]}) > 1
+            if isinstance(v, str) and code.fullmatch(v) and v not in text and (lists or v not in known):
                 return "made-up option"
     return ""
 

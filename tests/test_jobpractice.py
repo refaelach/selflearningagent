@@ -217,6 +217,7 @@ def test_a_verdict_is_read_from_its_line_and_made_up_options_are_caught():
     name = "workers_update"
     known = "worker 2041, today is 2027-01-28"
     assert why(known, serial=2041, field="claims_contact", value="Oren") == "made-up option"
+    assert why(known + " claims_contact", serial=2041, field="claims_contact", value="Oren") == "made-up option"
     assert why(known, serial=2041, field="case_type", value="work_accident") == ""
     assert why(known, serial=2041, field="departure_date", value="2023-01-28") == "made-up year"
     assert why(known, serial=2041, field="departure_date", value="2027-01-28") == ""
