@@ -122,6 +122,12 @@ form.line textarea{font-size:19px;line-height:1.4}
 
 /* the first minute, and when something went wrong */
 .full{flex:1;background:var(--c);display:flex;flex-direction:column;align-items:center;text-align:center;padding:clamp(28px,8vh,88px) 20px 0;gap:14px;min-height:100dvh;overflow:hidden}
+.sheet .big+p{margin-top:6px;font-size:19px;max-width:32em}
+.sheet h2{margin-top:44px;font-size:clamp(21px,1.9vw,26px)}.sheet h2+p{margin-top:4px;color:var(--soft)}.sheet h2~.row{margin-top:18px}
+.files{list-style:none;padding:0;margin-top:14px}
+.files li{display:flex;gap:4px 16px;align-items:baseline;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #e4e4e1;font-size:18px}
+.files a,.file a{color:var(--ink);text-decoration-thickness:1px;text-underline-offset:4px}.file a{text-decoration:none}.file a:hover{text-decoration:underline}
+.files a{overflow-wrap:anywhere;margin-inline-end:auto}.files small{color:var(--soft);font-size:15px}.files .link{min-height:32px;font-size:15px;color:var(--soft)}
 .full img{margin-top:auto;width:min(92%,58dvh);aspect-ratio:1}
 .dots{display:inline-flex;gap:6px;padding:9px 0}
 .dots i{width:9px;height:9px;border-radius:50%;background:var(--ink);animation:dot 1.2s infinite}
@@ -147,6 +153,9 @@ form.line textarea{font-size:19px;line-height:1.4}
 .draft{background:#f3f3f1;padding:18px 20px 8px;display:grid;gap:10px}
 .copy{font-size:15px;color:var(--soft);min-height:32px;justify-self:start}
 .copy:hover{color:var(--ink)}
+.file a{display:inline-block;background:var(--c);border-radius:8px;padding:10px 16px;overflow-wrap:anywhere;font-weight:500}
+.added{flex:none;display:flex;flex-wrap:wrap;gap:6px;padding:0 var(--pad)}.added button{background:var(--c);border-radius:8px;padding:4px 12px;font-size:16px;min-height:36px}
+.plus{font-size:30px;line-height:1;width:32px;min-height:46px;flex:none;text-align:center}
 .starts{display:grid;justify-items:end;gap:8px}
 .starts button{border:2px solid var(--c);padding:7px 18px;border-radius:20px;border-end-end-radius:4px}
 .starts button:hover{background:var(--c)}

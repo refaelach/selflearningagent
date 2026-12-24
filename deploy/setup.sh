@@ -22,6 +22,14 @@ fi
 # From inside its folder: uv reads the version overrides Hermes needs from the pyproject.toml it stands in.
 (cd hermes && ../tools/bin/uv pip install -q --python ../hermes-env/bin/python -e ".[anthropic,bedrock]" aiohttp==3.14.5)
 
+# The employees' computers: locked containers without a network (portal/hire.py, `computer`). Whoever may talk to
+# Docker is as strong as root here, and the portal's user may: employees' commands only ever run inside.
+command -v docker >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null; }
+usermod -aG docker portal
+IMAGE=office-computer:$(sha256sum app/deploy/computer/Dockerfile | cut -c1-12)
+docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -q -t "$IMAGE" app/deploy/computer
+printf 'PORTAL_COMPUTER=%s\nPORTAL_MOST_AWAKE=4\n' "$IMAGE" > /etc/portal-computer.env      # 4 at a time fit in this server's memory
+
 # The two secrets are made here and never leave the machine by themselves.
 if [ ! -f /etc/portal.env ]; then
   install -m 600 /dev/null /etc/portal.env
@@ -30,12 +38,13 @@ fi
 cat > /etc/systemd/system/portal.service <<UNIT
 [Unit]
 Description=The portal and its employees
-After=network-online.target
-Wants=network-online.target
+After=network-online.target docker.service
+Wants=network-online.target docker.service
 [Service]
 User=portal
 WorkingDirectory=/opt/portal/app
 EnvironmentFile=/etc/portal.env
+EnvironmentFile=/etc/portal-computer.env
 Environment=PORTAL_DATA=/var/lib/portal/data PORTAL_HOST=0.0.0.0 PORTAL_PORT=8000 AWS_REGION=us-east-1
 Environment=HERMES_PYTHON=/opt/portal/hermes-env/bin/python PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 ExecStart=/opt/portal/web/bin/python -m portal.app

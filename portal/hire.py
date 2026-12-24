@@ -1,6 +1,7 @@
 """Hiring: a few questions, and the model writes everything a new employee needs from the answers."""
 import json
 import re
+from pathlib import Path
 
 from portal import howto, knowledge as k
 from portal.brain import Shape
@@ -149,14 +150,20 @@ def write(brain, employee: str, answers: dict, shared: list = (), company: str =
     return profile, items
 
 
+# Skills everyone gets with the computer. The ones the night writes are the employee's own.
+READY = {f"skills/{p.relative_to(HERE)}": p.read_text(encoding="utf-8") for HERE in [Path(__file__).with_name("skills")]
+         for p in sorted(HERE.rglob("*")) if p.suffix in (".md", ".py")}
+
+
 def files(e: dict, settings, work: str) -> dict:
     """Every file Hermes needs for this employee: {path in its home: text}."""
     p = e["profile"]
     return {
-        "SOUL.md": k.soul(p),
-        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", [])),
+        "SOUL.md": k.soul(p, bool(settings.computer)),
+        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", []), bool(settings.computer)),
+        **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
-        "config.yaml": config(settings, work, p.get("tz", "")),
+        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"]),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
     }
 
@@ -166,7 +173,23 @@ CHAT = ("You are writing in the chat on the company's own page. It shows paragra
         "\"> \": the page puts a copy button on it. Most answers need no formatting at all.")
 
 
-def config(settings, work: str, tz: str = "") -> str:
+def computer(settings, eid: str, account: str) -> dict:
+    """Commands and files of an employee happen in its own Docker container, never on this server: no network, no
+    keys, not root, and of all our folders only its company's. Hermes itself recommends this for a server. The
+    container goes when the employee is switched off; the company's folder stays."""
+    return {
+        "backend": "docker", "docker_image": settings.computer, "docker_network": False,
+        "docker_run_as_host_user": True, "docker_forward_env": [], "env_passthrough": [],
+        "docker_volumes": [f"{settings.data / 'companies' / account / 'files'}:/workspace"],
+        "cwd": "/workspace",           # Hermes still finds the handbook: it was started in the employee's own folder
+        "docker_mount_cwd_to_workspace": False, "docker_persist_across_processes": False,
+        "container_persistent": True, "container_cpu": 1, "container_memory": 768, "container_disk": 0,
+        "docker_extra_args": ["--label", f"portal={eid}", "--pull", "never", "--ulimit", "fsize=200000000",
+                              "--memory-swap", "768m"],
+        "timeout": 120, "lifetime_seconds": 600}
+
+
+def config(settings, work: str, tz: str = "", eid: str = "", account: str = "") -> str:
     """Hermes settings, as JSON (which is also YAML). Everything not named here is Hermes's default."""
     return json.dumps({
         "model": {"default": settings.model_id, "provider": "bedrock", "context_length": settings.window,
@@ -183,11 +206,15 @@ def config(settings, work: str, tz: str = "") -> str:
         "prompt_caching": {"cache_ttl": "1h"},
         "curator": {"enabled": False},         # it files away skills nobody used for a month; ours are kept by the night
         "timezone": tz,
-        "terminal": {"cwd": work},
+        "terminal": {"cwd": work, **(computer(settings, eid, account) if settings.computer else {})},
         # What an employee may use: remember, look up old conversations, keep a to-do list, open its
-        # skills (written at night, never by itself during the day: hermes_launch.py). No shell, files, browser
-        # or web until the tools page is real.
-        "platform_toolsets": {"api_server": ["memory", "session_search", "todo", "skills"]},
+        # skills (written at night, never by itself during the day: hermes_launch.py), and work on its computer.
+        # No browser or web.
+        # Hermes would stop and wait for someone to approve a command, and nobody can: our chat has no such
+        # button. What a command can reach is limited by the container, not by a question.
+        "approvals": {"mode": "off"},
+        "platform_toolsets": {"api_server": ["memory", "session_search", "todo", "skills",
+                                             *(["file", "terminal"] if settings.computer else [])]},
         # The list of skills shows whole descriptions: at the usual 60 letters it can't be told when to use one.
         "skills": {"creation_nudge_interval": 0, "index_desc_limit": 1024, "disabled": ["hermes-agent"]},
         "tools": {"tool_search": {"enabled": "off"}},

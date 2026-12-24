@@ -20,7 +20,7 @@ NOTES = ("You have a notebook (the memory tool). It is with you in every convers
          "it too, when someone explains it or corrects you; at night that becomes a skill.")
 NOTE_WHEN = ("WHEN: someone tells you something that will still matter next week: facts, changes, how they like things, "
              "and how a job is done here.\n\n")
-SKILLS = ("## Skills\nThe jobs you were taught to do here. Before you answer, look through this list. If one fits, even "
+SKILLS = ("## Skills\nThe jobs you know how to do here. Before you answer, look through this list. If one fits, even "
           "partly, you MUST open it with skill_view(name) and follow it, also when you think you know how: it says how it "
           "is done here.\n\n")
 
@@ -31,7 +31,7 @@ def our_words() -> None:
 
     from agent import prompt_builder as p, system_prompt as s
     from tools.memory_tool import MEMORY_SCHEMA as m
-    for where, name in ((p, "build_memory_guidance"), (p, "_render_skills_index"), (s, "_active_profile_line"),
+    for where, name in ((p, "build_memory_guidance"), (p, "_render_skills_index"), (s, "_active_profile_line"), (p, "build_environment_hints"), (s, "STEER_CHANNEL_NOTE"), (s, "_timestamp_line"),
                         (s, "HERMES_AGENT_HELP_GUIDANCE"), (s, "HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS")):
         getattr(where, name)
     text, a = re.subn(r"WHEN: .*?\n\n", lambda _: NOTE_WHEN, m["description"], flags=re.S)
@@ -42,6 +42,13 @@ def our_words() -> None:
     p.build_memory_guidance = lambda *a, **kw: NOTES
     s.HERMES_AGENT_HELP_GUIDANCE = s.HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS = ""
     s._active_profile_line = lambda agent: ""
+    p.build_environment_hints = lambda *a, **kw: ""              # which machine Hermes runs on, and how
+    s.STEER_CHANNEL_NOTE = ""                                    # messages in the middle of an answer: we have none
+    date = s._timestamp_line
+    s._timestamp_line = lambda agent: "\n".join(x for x in date(agent).split("\n") if not x.startswith(("Model:", "Provider:", "Platform:")))
+    # An answer with "MEDIA:" and a path would get a picture from this server put in it, whoever's it is.
+    from gateway.platforms import api_server
+    api_server._resolve_media_to_data_urls = lambda text: text
     theirs = p._render_skills_index
 
     def index(*a, **kw):

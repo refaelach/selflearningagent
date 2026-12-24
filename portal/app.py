@@ -7,7 +7,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -17,6 +17,7 @@ from starlette.staticfiles import StaticFiles
 
 from portal import hire
 from portal.brain import BrainError
+from portal.folder import MANY, ONE
 from portal.knowledge import KINDS
 from portal.office import Office
 from portal.runtime import DeskError
@@ -62,7 +63,7 @@ class Tries:
 def create(office: Office, watch: bool = True) -> Starlette:
     store, settings, tries = office.store, office.settings, Tries()
 
-    def api(fn, public: bool = False, staff: bool = False):
+    def api(fn, public: bool = False, staff: bool = False, upload: int = 0):
         """Every request: who is it, is it from our own page, and is this employee theirs."""
         async def run(request):
             try:
@@ -71,14 +72,17 @@ def create(office: Office, watch: bool = True) -> Starlette:
                     origin = request.headers.get("origin")
                     if origin and urlparse(origin).netloc != request.headers.get("host"):
                         raise Refused(403, "This request came from another site.")
-                    if not request.headers.get("content-type", "").startswith("application/json"):
+                    kind = "application/octet-stream" if upload else "application/json"
+                    if not request.headers.get("content-type", "").startswith(kind):
                         raise Refused(415, "JSON only.")
-                    raw = b""
+                    if upload and not await run_in_threadpool(store.account, request.cookies.get(COOKIE, "")):
+                        raise Refused(401, "Please log in.")       # before the file is taken in
+                    raw = bytearray()
                     async for part in request.stream():
                         raw += part
-                        if len(raw) > 100_000:
-                            raise Refused(413, "Too long.")
-                    body = json.loads(raw or b"{}")
+                        if len(raw) > (upload or 100_000):
+                            raise Refused(413, "This file is too big. Up to 25 MB." if upload else "Too long.")
+                    body = {"file": bytes(raw)} if upload else json.loads(bytes(raw) or b"{}")
                     if not isinstance(body, dict):
                         raise Refused(400, "Not a valid request.")
                 if staff:
@@ -143,7 +147,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def me(request, body, account, e):
         return {"account": account and {f: account[f] for f in ("company", "email", "about")}, "missing": settings.missing(),
-                "invite": bool(settings.invite), "about": hire.COMPANY, "questions": hire.QUESTIONS, "kinds": KINDS}
+                "computer": bool(settings.computer), "invite": bool(settings.invite), "about": hire.COMPANY, "questions": hire.QUESTIONS, "kinds": KINDS}
 
     def company(request, body, account, e):
         given = body.get("answers")
@@ -153,6 +157,34 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if request.method == "GET":
             return store.shared(account["id"])
         office.company_knows(account["id"], *(str(body.get(f, "")) for f in ("action", "item", "kind", "text")))
+
+    # ---- the company's folder ----
+
+    def folder(account):
+        if not settings.computer:
+            raise Refused(404, "Not found.")
+        return office.folder(account["id"])
+
+    def company_files(request, body, account, e):
+        if request.method == "GET":
+            return folder(account).list()[:MANY]
+        folder(account).remove(str(body.get("path", "")))
+
+    def upload(request, body, account, e):
+        return {"path": folder(account).add(request.query_params.get("name", ""), body["file"])}
+
+    def download(request, body, account, e):
+        """Always saved, never shown as a page: what is in it may come from anyone."""
+        path = request.query_params.get("path", "")
+        f = folder(account).open(path)
+
+        def parts():
+            with f:
+                while part := f.read(1 << 16):
+                    yield part
+        return StreamingResponse(parts(), media_type="application/octet-stream", headers={
+            "Content-Length": str(os.fstat(f.fileno()).st_size),
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(path.split('/')[-1], safe='')}"})
 
     # ---- employees ----
 
@@ -207,7 +239,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         after = request.query_params.get("after", "0")
         if after == "0":
             office.wake(e["id"])
-        return [{f: m[f] for f in ("id", "who", "text", "status", "did", "created")}
+        return [{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created")}
                 for m in store.messages(e["id"], int(after) if after.isdigit() else 0)]
 
     def chat(request, body, account, e):
@@ -249,6 +281,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/logout", api(logout, public=True), methods=["POST"]),
         Route("/api/company", api(company), methods=["POST"]),
         Route("/api/company/knowledge", api(company_knows), methods=["GET", "POST"]),
+        Route("/api/files", api(company_files), methods=["GET", "POST"]),
+        Route("/api/files/add", api(upload, upload=ONE), methods=["POST"]),
+        Route("/api/files/get", api(download)),
         Route("/api/employees", api(employees), methods=["GET", "POST"]),
         Route("/api/names", api(names), methods=["POST"]),
         Route(one, api(employee), methods=["GET", "DELETE"]),

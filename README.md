@@ -43,8 +43,14 @@ A web page where a company tells about itself once (three questions), then hires
    model. The customer sees these lines, corrects them, and moves a line between "everyone" and "only Noa".
 5. **How-tos** (`portal/howto.py`; Hermes calls them skills): when someone explains how they want a job done, or
    asks for the same job twice, the night writes the steps down. It then does two new jobs of that sort without and
-   with the steps, marked blind, and keeps them only if the work with them is better. The customer sees the steps
-   and can change or delete them. The employee can't write these files itself.
+   with the steps, marked blind, and keeps them only if they come out as taught. They are for the employee: files in
+   the open SKILL.md format, listed by name in every new conversation, and opened by the employee when a job calls for
+   one. The customer sees the steps and can change or delete them. The employee can't write these files itself.
+   **Checked live** (`experiments/models/workflows.py`, 24 Dec; one company in Hebrew, one in English, two ways of
+   working explained on day 1, a new conversation on day 2): the supplier one was kept in both (8 of 10 checks with
+   it, 4 without) and opened by the employee itself, every step in order. The complaint one was kept in Hebrew and
+   wrongly dropped in English (6 of 12 with it, 10 without: the try-out didn't say what day it was). Fixed since; the
+   English check has not been run again.
    **Checked live** (`experiments/models/together.py`, 24 Dec; two employees of one new company, one is told and taught,
    it sleeps, both are asked), four companies, two in Hebrew and two in English:
    - The other employee answered 12 of 12 questions about what only the first was told, and 4 of 4 times did not
@@ -56,7 +62,12 @@ A web page where a company tells about itself once (three questions), then hires
      Fixed before the last two. One sort of job was tried, a small check.
    - Cost: about $0.013 a night to look for how-tos and $0.07 to $0.10 for each one tried: roughly $0.50 more a month.
      A night with one takes about two minutes, like before.
-6. **Tools** (what they work with) are shown as coming soon. Until then: no shell, files, browser or email.
+6. **A computer** (`portal/folder.py`, `deploy/computer/`): each employee has a command line with Python in its own
+   locked container: no network, no keys, 1 CPU, 768 MB, and only the company's folder in it. The ready-made skill
+   `portal/skills/office-files` makes Excel, CSV, Word and PDF files, right to left in Hebrew. The folder is one for the
+   whole company, on the Tools page and by "+" in the chat; files made during an answer show under it. It has a limit
+   of 25 MB a file, checked on upload, not a hard limit for the employee. Email, calendar and the rest are shown as
+   coming soon.
 7. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
 8. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
 9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
@@ -70,9 +81,9 @@ http://127.0.0.1:8000. Settings: `portal/settings.py`. The model is `EMPLOYEE_MO
 It is online on one small AWS server behind CloudFront, by invite code. `deploy/setup.sh` sets the server up;
 to update it: `git pull` in `/opt/portal/app`, then run the script again.
 
-Not done yet: employees are separate
-processes but not separate containers, which must come before a second customer; no backups, password reset or
-WhatsApp.
+Not done yet, and needed before a second customer: backups (the company folders too), and stronger walls between
+employees. Their commands run in separate containers, but Hermes itself is a separate process, not a separate container,
+under one user that may start containers, which on that server is as strong as root. Also missing: password reset, WhatsApp.
 
 ### Which model for the employees? (24 Dec 2026)
 

@@ -197,7 +197,7 @@ def test_the_person_edits_what_they_know(tmp_path):
 def test_talking(tmp_path):
     o = office(tmp_path)
     eid = hired(o)
-    assert talk(o, eid, "Hello") == {"id": 3, "text": "Got it: Hello", "status": "done", "did": ["memory"]}
+    assert talk(o, eid, "Hello") == {"id": 3, "text": "Got it: Hello", "status": "done", "did": ["memory"], "files": []}
     assert talk(o, eid, "break")["status"] == "failed"
     assert [m["status"] for m in o.store.messages(eid)] == ["done"] * 4 + ["failed"]
     with pytest.raises(ValueError):
@@ -963,3 +963,51 @@ def test_the_sums_check():
     late = space["check"]("210\n480\n315\nTotal 1005", (30, 80, 45))
     wrong = space["check"]("Total 1,015\n210\n480\n315", (30, 80, 45))
     assert good["total first"] and late["total"] and not late["total first"] and wrong["amounts"] and not wrong["total"]
+
+
+def test_the_company_folder_over_the_web(tmp_path):
+    o = office(tmp_path, computer="office-computer:test")
+    app = create(o, watch=False)
+    raw = {"Content-Type": "application/octet-stream"}
+    with TestClient(app) as one:
+        two, stranger = TestClient(app), TestClient(app)
+        for c, mail in ((one, "maya@example.com"), (two, "other@example.com")):
+            c.post("/api/signup", json={"company": "Carmel", "email": mail, "password": "long enough"})
+        assert one.get("/api/me").json()["computer"] is True
+        assert one.post("/api/files/add?name=מחירון.xlsx", content=b"one", headers=raw).json() == {"path": "מחירון.xlsx"}
+        assert one.get("/api/files").json()[0]["size"] == 3
+        got = one.get("/api/files/get", params={"path": "מחירון.xlsx"})
+        assert got.content == b"one" and got.headers["content-disposition"].startswith("attachment") and got.headers["x-content-type-options"] == "nosniff"
+        assert two.get("/api/files").json() == [] and two.get("/api/files/get", params={"path": "מחירון.xlsx"}).status_code == 400
+        assert two.post("/api/files", json={"path": "מחירון.xlsx"}).status_code == 400
+        for r in (stranger.get("/api/files"), stranger.get("/api/files/get?path=a"), stranger.post("/api/files", json={"path": "a"}),
+                  stranger.post("/api/files/add?name=a", content=b"x", headers=raw)):
+            assert r.status_code == 401
+        assert one.post("/api/files/add?name=a", content=b"x" * 25_000_001, headers=raw).status_code == 413
+        assert one.post("/api/files/add?name=a", content=b"x", headers={**raw, "Origin": "https://evil.example"}).status_code == 403
+        assert one.post("/api/files", json={"path": "מחירון.xlsx"}).status_code == 200 and one.get("/api/files").json() == []
+
+
+def test_without_a_computer_there_is_no_folder(web):
+    one, _, eid, _ = web
+    assert one.get("/api/me").json()["computer"] is False and one.get("/api/files").status_code == 404
+
+
+def test_files_made_during_an_answer_are_shown_under_it(tmp_path, monkeypatch):
+    o = office(tmp_path, computer="office-computer:test")
+    eid = hired(o)
+    folder = o.folder(o.store.employee(eid)["account"])
+    folder.add("old.txt", b"x")
+    was = FakeDesk.chat
+
+    def chat(self, session, text, timeout=900):
+        folder.add("summary.xlsx", b"new")
+        yield from was(self, session, text)
+    monkeypatch.setattr(FakeDesk, "chat", chat)
+    assert talk(o, eid, "Make me a file")["files"] == ["summary.xlsx"]
+    assert o.store.messages(eid)[-1]["files"] == ["summary.xlsx"]
+    home = tmp_path / "employees" / eid
+    settings = json.loads((home / "config.yaml").read_text())
+    assert settings["terminal"]["backend"] == "docker" and settings["terminal"]["docker_network"] is False
+    assert settings["terminal"]["docker_volumes"] == [f"{folder.path}:/workspace"]
+    assert (home / "skills/office-files/SKILL.md").exists() and "# Your computer" in (home / "SOUL.md").read_text()

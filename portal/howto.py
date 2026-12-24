@@ -220,7 +220,7 @@ def learn(brain, e: dict, day: str, today: list, earlier: list, date: str, scan=
                 report.append({"title": h.title, "status": "dropped", "why": why, "quotes": h.quotes})
                 continue
             old = next((s for s in skills if s["id"] == h.target), None) if h.action == "replace" else None
-            new = {"id": old["id"] if old else an_id(h.name, {s["id"] for s in skills}), "title": " ".join(h.title.split())[:80],
+            new = {"id": old["id"] if old else an_id(h.name, {"office-files", *(s["id"] for s in skills)}), "title": " ".join(h.title.split())[:80],
                    "when": " ".join(h.when.split())[:900], "steps": [" ".join(x.split()) for x in h.steps if x.strip()],
                    "example": h.example.strip(), "special_cases": [" ".join(x.split()) for x in h.special_cases if x.strip()],
                    "source": f"night {date}"}

@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 
 from portal import hire, knowledge as k, night
 from portal.brain import Brain, BrainError
-from portal.runtime import Building, DeskError
+from portal.folder import Folder
+from portal.runtime import Building, DeskError, computers_off
 from portal.settings import Settings
 from portal.store import Store
 from sleepcycle.config import EMPLOYEE_TEST_MODELS
@@ -29,6 +30,8 @@ class Office:
     def refresh_all(self) -> None:
         """At start-up: whoever works here gets files made by this version, with the model of today. An open
         conversation keeps the instructions it began with, so new instructions need a new conversation."""
+        if self.settings.computer:
+            computers_off("portal")            # left by a portal that was cut off
         for e in self.store.employees():
             if e["status"] == "working":
                 desk = self.building.desk(e["id"])
@@ -280,10 +283,11 @@ class Office:
         return mid, parts
 
     def _answer(self, eid: str, asked: int, mid: int, text: str, parts: queue.Queue) -> None:
-        did, status, final = [], "failed", "Something went wrong. Please try again."
+        did, files, status, final = [], [], "failed", "Something went wrong. Please try again."
         try:
             with self.lock(eid):
                 e = self.store.employee(eid)
+                had = self.stamps(e["account"])
                 if self.building.desk(eid).outdated(e):     # the company knows something new since the last message
                     self.refresh(eid, before=asked)
                     e = self.store.employee(eid)
@@ -297,12 +301,22 @@ class Office:
                         if kind == "doing" and value and value not in did:
                             did.append(value)
                         parts.put({kind: value})
+                files = [f for f in self.stamps(e["account"]) if f not in had][:6]
         except DeskError as e:
             final = str(e)
         except Exception as e:
             print(f"answer {eid}: {e!r}", flush=True)
-        self.store.finish(mid, final, status, did)
-        parts.put({"done": {"id": mid, "text": final, "status": status, "did": did}})
+        files = [path for path, *_ in files]
+        self.store.finish(mid, final, status, did, files)
+        parts.put({"done": {"id": mid, "text": final, "status": status, "did": did, "files": files}})
+
+    # ---- the company's folder ----
+
+    def folder(self, account: str) -> Folder:
+        return Folder(self.settings.data / "companies" / account / "files")
+
+    def stamps(self, account: str) -> list:
+        return [(f["path"], f["size"], f["changed"]) for f in self.folder(account).list()] if self.settings.computer else []
 
     # ---- sleeping ----
 

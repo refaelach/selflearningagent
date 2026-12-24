@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from portal import hire, howto
+from portal.folder import Folder
 from portal.settings import Settings
 
 LAUNCH = Path(__file__).with_name("hermes_launch.py")
@@ -28,6 +29,16 @@ class DeskError(RuntimeError):
     """Carries a sentence a customer can read."""
 
 
+def computers_off(label: str) -> None:
+    """Hermes takes its container away when it stops; this is for when it could not."""
+    try:
+        ids = subprocess.run(["docker", "ps", "-aq", "--filter", f"label={label}"], capture_output=True, text=True, timeout=20)
+        if ids.stdout.split():
+            subprocess.run(["docker", "rm", "-f", *ids.stdout.split()], capture_output=True, timeout=40)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"computers: {e!r}", flush=True)
+
+
 class Desk:
     """One employee's Hermes."""
 
@@ -37,9 +48,11 @@ class Desk:
 
     def write(self, e: dict) -> None:
         work = self.home / "work"
-        for d in (work, self.home / "memories"):
+        for d in (work, self.home / "memories", self.home / "tmp"):
             d.mkdir(parents=True, exist_ok=True)
         os.chmod(self.home, 0o700)
+        if self.settings.computer:
+            self.folder(e["account"]).make()
         for path, text in hire.files(e, self.settings, str(work)).items():
             (self.home / path).parent.mkdir(parents=True, exist_ok=True)
             tmp = self.home / (path + ".new")
@@ -54,11 +67,14 @@ class Desk:
         if not user.exists():
             user.write_text(SEP.join(e["profile"].get("boss", [])), encoding="utf-8")
 
+    def folder(self, account: str) -> Folder:
+        return Folder(self.settings.data / "companies" / account / "files")
+
     def outdated(self, e: dict) -> bool:
         """Would this version write this employee other instructions than the ones it has?"""
         new = hire.files(e, self.settings, str(self.home / "work"))
         return any(not (self.home / f).exists() or (self.home / f).read_text(encoding="utf-8") != new[f]
-                   for f in new if f.endswith(".md"))
+                   for f in new if f.endswith((".md", ".py")))
 
     def notebook(self) -> list:
         out = []
@@ -94,7 +110,9 @@ class Desk:
                 "HERMES_HOME": str(self.home), "AWS_REGION": self.settings.region, "PYTHONDONTWRITEBYTECODE": "1",
                 "HERMES_DISABLE_LAZY_INSTALLS": "1",      # or it downloads plugins into every home by itself
                 "API_SERVER_ENABLED": "true", "API_SERVER_HOST": "127.0.0.1", "API_SERVER_PORT": str(self.port),
-                "API_SERVER_KEY": self.key}
+                "API_SERVER_KEY": self.key,
+                # Docker has to see the same folders as Hermes, and the service's own /tmp is private.
+                "TMPDIR": str(self.home / "tmp"), "HERMES_DOCKER_BINARY": shutil.which("docker") or ""}
 
     def running(self) -> bool:
         return self.process is not None and self.process.poll() is None
@@ -125,14 +143,17 @@ class Desk:
     def stop(self) -> None:
         with self.lock:
             p, self.process = self.process, None
-            if p is None or p.poll() is not None:
+            if p is None:
                 return
-            os.killpg(p.pid, signal.SIGTERM)
-            try:
-                p.wait(25)
-            except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait(5)
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    p.wait(25)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait(5)
+            if self.settings.computer:
+                computers_off(f"portal={self.home.name}")
 
     def _open(self, method: str, path: str, body, timeout: float):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)

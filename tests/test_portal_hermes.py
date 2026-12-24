@@ -48,7 +48,7 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         assert "hermes-agent:" not in last and "look through that list before you ask" in last
         notes = next(t["description"] for t in chats[0]["tools"] if t["name"] == "memory")
         for theirs in ("skill_manage", "hermes-agent.nousresearch", "package manager", "No markdown", "MEDIA:", "Hermes profile",
-                       "belongs in skills", "not memory"):
+                       "belongs in skills", "not memory", "OUT-OF-BAND", "bedrock", "api_server"):
             assert theirs not in system + last + notes, theirs                       # no advice for programmers
         assert "how a job is done here" in notes and "the page puts a copy button on it" in last
         assert chats[0]["system"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
@@ -60,7 +60,7 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         chat = next(r for r in reversed(fake.requests) if "Write the order summary" in json.dumps(r["messages"]))
         system = "\n".join(b["text"] for b in chat["system"])
         assert "- order-summary: Order summary. Someone asks for a summary of the orders, by day, by week or by supplier." in system
-        assert "The jobs you were taught to do here." in system and "terminal" not in system.split("## Skills")[1].split("</available")[0]
+        assert "The jobs you know how to do here." in system and "terminal" not in system.split("## Skills")[1].split("</available")[0]
         assert "Start with the total." not in system and "hermes-agent:" not in system
     finally:
         o.close()

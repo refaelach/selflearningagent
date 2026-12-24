@@ -21,7 +21,7 @@ create table if not exists employees(
 create table if not exists messages(
   id integer primary key autoincrement, employee text not null references employees(id), who text not null,
   text text not null, status text not null default 'done', channel text not null default 'web',
-  did text not null default '[]', created real);
+  did text not null default '[]', files text not null default '[]', created real);
 create table if not exists nights(
   id integer primary key autoincrement, employee text not null references employees(id), status text not null,
   report text not null default '{}', before text not null default '{}', started real, ended real);
@@ -30,7 +30,7 @@ create table if not exists usage(
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
-JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "report", "before", "shared", "skills"}
+JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "files", "report", "before", "shared", "skills"}
 
 
 def _row(r) -> dict:
@@ -52,7 +52,8 @@ class Store:
             self._db.execute("pragma journal_mode=wal")
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
-                                         ("accounts", "shared", "[]"), ("employees", "skills", "[]")):
+                                         ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
+                                         ("messages", "files", "[]")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
         os.chmod(path, 0o600)
@@ -170,9 +171,9 @@ class Store:
         return self._do("insert into messages(employee,who,text,status,channel,created) values(?,?,?,?,?,?)",
                         eid, who, text, status, channel, time.time()).lastrowid
 
-    def finish(self, mid: int, text: str, status: str = "done", did: list = ()) -> None:
-        self._do("update messages set text=?, status=?, did=? where id=?",
-                 text, status, json.dumps(list(did), ensure_ascii=False), mid)
+    def finish(self, mid: int, text: str, status: str = "done", did: list = (), files: list = ()) -> None:
+        self._do("update messages set text=?, status=?, did=?, files=? where id=?", text, status,
+                 json.dumps(list(did), ensure_ascii=False), json.dumps(list(files), ensure_ascii=False), mid)
 
     def messages(self, eid: str, after: int = 0, limit: int = 200) -> list:
         return self._all("select * from (select * from messages where employee=? and id>? order by id desc limit ?) "

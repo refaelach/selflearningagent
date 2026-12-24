@@ -298,8 +298,46 @@ const TOOLS = ['Email', 'Calendar', 'Files', 'Payroll', 'Invoices'];
 // Tools are what they work with; channels are where people talk to them.
 const CHANNELS = ['Chat', 'WhatsApp'];
 const big = (list, on) => h('ul.big', {}, list.map(n => h('li' + (n === on ? '' : '.soon'), {}, t(n), h('small', {}, n === on ? t('on') : t('soon')))));
-const tools = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Tools')),
-  h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(TOOLS)));
+const link = f => h('a', { href: `/api/files/get?path=${encodeURIComponent(f)}`, download: f.split('/').pop() }, h('bdi', {}, f));
+const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
+// Puts the files someone picked in the company's folder. -> the names they got there
+async function put(files) {
+  const names = [];
+  for (const f of files) {
+    if (f.size > 25e6) throw Error(t('This file is too big. Up to 25 MB.'));
+    let r;
+    try { r = await fetch(`/api/files/add?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f }); } catch { throw Error(t('No connection. Try again.')); }
+    const d = await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
+    if (!r.ok) throw Error(t(d.error));
+    names.push(d.path);
+  }
+  return names;
+}
+const picker = then => h('input', { type: 'file', multiple: true, hidden: true, onchange: async ev => {
+  const input = ev.currentTarget;
+  try { if (input.files.length) await then(await put(input.files)); } catch (x) { toast(x.message); }
+  input.value = '';
+} });
+async function tools(e, paper) {
+  if (!me.computer) return paper.append(h('.sheet', {}, h('h1', {}, t('Tools')),
+    h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(TOOLS)));
+  const list = h('ul.files'), more = h('button.link', {}, t('Show all'));
+  let all = false;
+  const draw = async () => {
+    const files = await api('files');
+    list.replaceChildren(...(all ? files : files.slice(0, 8)).map(f => h('li', {}, link(f.path), h('small', {}, h('bdi', { dir: 'ltr' }, size(f.size)), ' · ', h('bdi', {}, new Date(f.changed * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' }))),
+      h('button.link', { ariaLabel: `${t('Delete')} ${f.path}`, onclick: async () => { if (await sure(t('Delete “{file}”? No one will be able to open it any more.', { file: f.path }), t('Delete'))) act(async () => { await api('files', { path: f.path }); await draw(); })(); } }, t('Delete')))));
+    if (!files.length) list.replaceChildren(h('li', {}, t('The folder is empty.')));
+    more.hidden = all || files.length <= 8;
+  };
+  more.onclick = () => { all = true; draw(); };
+  const pick = picker(draw);
+  paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), big(['Computer'], 'Computer'),
+    h('p', {}, t('{name} opens your files, makes Word, Excel and PDF files, and works out the numbers. The computer has no internet: nothing leaves the company from it.', e)),
+    h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')),
+    h('.row', {}, h('button.go', { onclick: () => pick.click() }, t('Add files')), pick), list, more, big(TOOLS.filter(x => x !== 'Files'))));
+  await draw();
+}
 const channels = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Channels')), h('p', {}, t('Where you talk to {name}.', e)), big(CHANNELS, 'Chat')));
 
 // ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
@@ -311,6 +349,9 @@ const copy = from => h('button.copy', { type: 'button', onclick: async ev => {
 } }, t('Copy'));
 function rich(text) {
   const L = text.split('\n'), out = [], cells = x => x.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const table = (top, rows) => h('.wide', {}, h('table', { dir: side(text) }, h('thead', {}, h('tr', {}, cells(top).map(c => h('th', {}, inline(c))))),
+    h('tbody', {}, rows.filter(r => !/^[\s:|+-]+$/.test(r)).map(r => h('tr', {}, cells(r).map(c => h('td', {}, inline(c))))))));
+  const bars = x => /^\s*[-*•>]|^\s*$/.test(x) && !/^\s*:?-+:?\s*\|[\s:|-]*$/.test(x) ? 0 : (x.match(/\|/g) || []).length;
   const run = (re, i) => { let j = i; while (j < L.length && re.test(L[j])) j++; return j; };
   const draft = body => { const d = h('.draft', {}, rich(body)); d.append(copy(() => [...d.children].slice(0, -1).map(x => x.innerText).join('\n\n'))); return d; };
   const rule = /^\s*([-*_])\1{2,}\s*$/, two = L.filter(x => rule.test(x)).length >= 2;
@@ -325,15 +366,18 @@ function rich(text) {
     }
     else if (/^\s*\|/.test(x) && /^\s*\|?[\s:|-]+$/.test(L[i + 1] || '')) {
       j = run(/^\s*\|/, i);
-      out.push(h('.wide', {}, h('table', { dir: side(text) }, h('thead', {}, h('tr', {}, cells(x).map(c => h('th', {}, inline(c))))),
-        h('tbody', {}, L.slice(i + 2, j).map(r => h('tr', {}, cells(r).map(c => h('td', {}, inline(c)))))))));
+      out.push(table(x, L.slice(i + 2, j)));
+    }
+    else if (bars(x) && bars(x) === bars(L[i + 1] || '')) {       // a table typed as plain text: "a | b | c", line under line
+      j = i + 1; while (j < L.length && bars(L[j]) === bars(x)) j++;
+      out.push(table(x, L.slice(i + 1, j)));
     }
     else if (/^\s*([-*•]|\d+[.)])\s/.test(x)) {
       const n = x.match(/^\s*(\d+)[.)]\s/); j = run(/^\s*([-*•]|\d+[.)])\s/, i);
       out.push(h(n ? 'ol' : 'ul', { dir: side(x), ...(n && { start: +n[1] }) }, L.slice(i, j).map(y => h('li', {}, inline(y.replace(/^\s*([-*•]|\d+[.)])\s+/, ''))))));
     }
     else if (/^#+ /.test(x)) out.push(h('p', { dir: 'auto' }, h('b', {}, x.replace(/^#+ /, '').replace(/\*\*/g, ''))));
-    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !rule.test(L[j])) j++; out.push(h('p', { dir: 'auto' }, inline(L.slice(i, j).join('\n')))); }
+    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !(bars(L[j]) && bars(L[j]) === bars(L[j + 1] || '')) && !rule.test(L[j])) j++; out.push(h('p', { dir: 'auto' }, inline(L.slice(i, j).join('\n')))); }
   }
   return out;
 }
@@ -343,8 +387,11 @@ const STARTS = ['What can you take off my plate this week?', 'Write a message to
 async function chat(e, paper) {
   const talk = h('.talk', { role: 'log' }), body = h('.scroll', {}, talk), starts = h('.starts');
   const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Write to {name}', e), ariaLabel: t('Write to {name}', e), maxLength: 8000 });
-  const send = h('button.go', {}, t('Send')), form = h('form.write', {}, box, send);
-  paper.append(body, form);
+  const send = h('button.go', {}, t('Send')), added = h('.added'); let names = [];
+  const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${n} ×`)));
+  const pick = picker(got => { names.push(...got); showAdded(); box.focus(); });
+  const form = h('form.write', {}, me.computer && h('button.plus', { type: 'button', ariaLabel: t('Add files'), title: t('Add files'), onclick: () => pick.click() }, '+'), pick, box, send);
+  paper.append(body, added, form);
   let last = 0, day = '', busy = false;
   const down = () => { body.scrollTop = body.scrollHeight; };
   const fill = (b, m) => {
@@ -352,7 +399,7 @@ async function chat(e, paper) {
     if (m.status === 'typing') b.replaceChildren(dots());
     else if (m.status === 'failed' || !m.text) b.replaceChildren(t(m.text) || t('This answer was lost. Please ask again.'));
     else if (m.who === 'person') b.textContent = m.text;
-    else { const x = rich(m.text); b.replaceChildren(...x, ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(y => y.innerText).join('\n\n'))])); }
+    else { const x = rich(m.text); b.replaceChildren(...x, ...(m.files || []).map(f => h('p.file', {}, link(f))), ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(y => y.innerText).join('\n\n'))])); }
     return b;
   };
   const bubble = m => {
@@ -374,9 +421,9 @@ async function chat(e, paper) {
   });
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
-    const text = box.value.trim();
+    const wrote = box.value.trim(), with_ = names, text = [wrote, ...names.map(n => t('File: {file}', { file: n }))].filter(Boolean).join('\n');
     if (!text || busy) return;
-    busy = send.disabled = true; box.value = ''; fit();
+    busy = send.disabled = true; box.value = ''; names = []; showAdded(); fit();
     const now = Date.now() / 1000, mine = bubble({ who: 'person', text, created: now });
     const b = bubble({ who: 'employee', status: 'typing', created: now }); down();
     let got = '', id = 0;
@@ -402,7 +449,7 @@ async function chat(e, paper) {
       }
     } catch (x) {
       if (id) { fill(b, { status: 'typing' }); waitFor({ id }, b); }        // they are still answering
-      else { mine.remove(); b.remove(); box.value = text; fit(); toast(x.message || t('No connection. Try again.')); }
+      else { mine.remove(); b.remove(); box.value = wrote; names = with_; showAdded(); fit(); toast(x.message || t('No connection. Try again.')); }
     }
     busy = send.disabled = false; box.focus();
   });
