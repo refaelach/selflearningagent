@@ -100,7 +100,7 @@ def reply(body: dict):
                         {"action": "add", "content": "Maya answers fastest in the morning."}]}}]
             return back
     if "Write the order summary" in said:
-        return [{"type": "tool_use", "id": "toolu_2", "name": "skill_view", "input": {"name": "how-1a2b3c"}}]
+        return [{"type": "tool_use", "id": "toolu_2", "name": "skill_view", "input": {"name": "order-summary"}}]
     results = [b for m in body["messages"][-1:] if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_result"]
     if any("Start with the total" in json.dumps(b) for b in results):
         return "Opened: " + json.dumps(results[0]["content"])

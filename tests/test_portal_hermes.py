@@ -1,5 +1,6 @@
 """The whole product with the real Hermes and a scripted model on this machine. Needs HERMES_PYTHON (the
 Python that Hermes is installed in) and the anthropic package; skipped without them."""
+import json
 import os
 from pathlib import Path
 
@@ -44,10 +45,16 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         assert talk(o, eid, "Where do we order now?")["status"] == "done"
         last = "\n".join(b["text"] for b in fake.requests[-1]["system"])
         assert "- Supplies are ordered from Medline every Monday." in last
-        o.store.update(eid, skills=[{"id": "how-1a2b3c", "title": "Order summary", "when": "Someone asks for a summary.",
+        assert "hermes-agent:" not in last and "look through that list before you ask" in last
+        o.store.update(eid, skills=[{"id": "order-summary", "title": "Order summary", "when": "Someone asks for a summary of the orders, by day, by week or by supplier.",
                                      "steps": ["Start with the total.", "One line per supplier."], "source": "night x"}])
+        o.refresh(eid)                                                      # a new conversation: only the list is there
         done = talk(o, eid, "Write the order summary please")               # the real skill_view opens the file
         assert done["did"] == ["skill_view"] and done["text"].startswith("Opened: ") and "Start with the total." in done["text"]
+        chat = next(r for r in reversed(fake.requests) if "Write the order summary" in json.dumps(r["messages"]))
+        system = "\n".join(b["text"] for b in chat["system"])
+        assert "- order-summary: Order summary. Someone asks for a summary of the orders, by day, by week or by supplier." in system
+        assert "Start with the total." not in system and "hermes-agent:" not in system
     finally:
         o.close()
         fake.close()

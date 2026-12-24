@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from pathlib import Path
 
@@ -557,7 +558,8 @@ def test_the_model_is_told_which_language_to_write_in():
 
 # ---- how-tos ----
 
-HOW = {"action": "add", "target": "", "why": "taught", "title": "Order summary", "when": "Someone asks for a summary of orders.",
+HOW = {"action": "add", "target": "", "why": "taught", "name": "order-summary", "example": "Total: 300\n\nShva: 300",
+       "special_cases": ["No orders: say so."], "title": "Order summary", "when": "Someone asks for a summary of orders.",
        "steps": ["Start with the total.", "One line per supplier."], "quotes": ["we order gloves from Shva Medical"]}
 JOBS = {"jobs": [{"request": "Summarize: 3 boxes, 100 each.", "checks": ["starts with the total", "one line per supplier"]}] * 2}
 
@@ -565,7 +567,7 @@ JOBS = {"jobs": [{"request": "Summarize: 3 boxes, 100 each.", "checks": ["starts
 class Working(FakeBrain):
     """Its work has what the how-to asks for only when it has the how-to (or always, or never)."""
 
-    def __init__(self, how=HOW, good=lambda system: "How you do this job" in system, **also):
+    def __init__(self, how=HOW, good=lambda system: "<skill>" in system, **also):
         super().__init__(HowTos={"how_tos": [how] if how else []}, Jobs=JOBS, **also)
         self.good = good
 
@@ -592,8 +594,12 @@ def test_a_way_of_working_is_learned_shown_and_can_be_changed(tmp_path):
     assert n["report"]["how_tos"][0]["status"] == "kept" and n["report"]["how_tos"][0]["test"]["with"] == 4
     file = home / "skills" / s["id"] / "SKILL.md"
     assert f"name: {s['id']}\n" in file.read_text() and "1. Start with the total." in file.read_text()
-    assert f"- {s['id']}: Order summary. Someone asks" in book(tmp_path, eid)
-    assert "Order summary" in next(p for x, p in o.brain.asked if x == "Review").split("<how_tos>")[1]     # not again as lines
+    assert s["id"] == "order-summary" and "Order summary" not in book(tmp_path, eid)      # the list is Hermes's own
+    assert "## Special cases\n- No orders: say so." in file.read_text() and "Total: 300\n\nShva: 300" in file.read_text()
+    mine = home / "skills" / "by-someone-else" / "SKILL.md"
+    mine.parent.mkdir()
+    mine.write_text("---\nname: by-someone-else\n---\n")
+    assert "Order summary" in next(p for x, p in o.brain.asked if x == "Review").split("<skills>")[1]     # not again as lines
     assert "How I do this job from now on, Order summary" in o.brain.asked[-1][1]
     o.edit_howto(eid, "edit", s["id"], "Start with the total.\n\nThen the date.")
     assert "2. Then the date." in file.read_text()
@@ -602,7 +608,7 @@ def test_a_way_of_working_is_learned_shown_and_can_be_changed(tmp_path):
     o.undo(eid, n["id"])
     assert o.store.employee(eid)["skills"][0]["steps"][1] == "Then the date."          # the person's version stays
     o.edit_howto(eid, "remove", s["id"])
-    assert not file.exists() and "How you do some jobs" not in book(tmp_path, eid)
+    assert not file.exists() and mine.exists()                                         # only what we wrote is cleaned up
     assert o.store.employee(eid)["profile"]["struck_howtos"] == ["Order summary"]
     talk(o, eid, "From now on we order gloves from Shva Medical, not Medline.")
     o.sleep(eid, wait=True)
@@ -612,13 +618,37 @@ def test_a_way_of_working_is_learned_shown_and_can_be_changed(tmp_path):
 def test_an_undone_night_takes_its_how_to_back(tmp_path):
     o, eid, n, e = learned(tmp_path, Working())
     o.undo(eid, n["id"])
-    assert o.store.employee(eid)["skills"] == [] and not list((tmp_path / "employees" / eid / "skills").glob("how-*"))
+    assert o.store.employee(eid)["skills"] == [] and not list((tmp_path / "employees" / eid / "skills").glob("*"))
 
 
-@pytest.mark.parametrize("good", [lambda s: True, lambda s: False, lambda s: "How you do this job" not in s])
-def test_a_how_to_that_does_not_help_is_not_kept(tmp_path, good):
+@pytest.mark.parametrize("good", [lambda s: False, lambda s: "<skill>" not in s])
+def test_a_skill_that_makes_the_work_worse_or_wrong_is_not_kept(tmp_path, good):
     o, eid, n, e = learned(tmp_path, Working(good=good))
     assert e["skills"] == [] and n["report"]["how_tos"][0]["status"] == "not kept" and n["status"] == "kept"
+
+
+def test_a_taught_workflow_becomes_a_skill_and_a_guessed_one_must_help(tmp_path):
+    always = lambda s: True                                   # the work is already right without it
+    assert learned(tmp_path / "a", Working(good=always))[3]["skills"]
+    twice = {**HOW, "why": "repeated", "quotes": HOW["quotes"] + ["send Omer the invoices"]}
+    o, eid, n, e = learned(tmp_path / "b", Working(how=twice, good=always))
+    assert e["skills"] == [] and n["report"]["how_tos"][0]["status"] in ("not kept", "dropped")
+    same = {"without": 2, "with": 2, "jobs": [{"without": 2, "with": 2}]}
+    assert howto.passes(same, "taught") and not howto.passes(same, "repeated")
+
+
+@pytest.mark.parametrize("name", ["Order Summary", "סיכום הזמנות", "--a--b", "x" * 90, "order-summary", ""])
+def test_a_skill_file_follows_the_open_format(name):
+    """agentskills.io/specification: what the folder is called, and what must be on top of the file."""
+    s = {"id": howto.an_id(name, {"order-summary"}), "title": 'Summary: "orders"', "when": "Someone asks: what came in?\nא" * 90,
+         "steps": ["Total first."], "source": "night x"}
+    top, body = howto.file(s).split("---\n")[1:3]
+    assert re.search(r"\nmetadata:\n  portal-source: \"night x\"\n$", top)
+    top = dict(x.split(": ", 1) for x in top.splitlines()[:2])
+    top["description"] = json.loads(top["description"])              # a JSON string is a YAML string
+    assert top["name"] == s["id"] != "order-summary" and re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", s["id"]) and len(s["id"]) <= 64
+    assert top["description"].startswith('Summary: "orders". Someone asks') and 0 < len(top["description"]) <= 1024
+    assert "1. Total first." in body
 
 
 def test_a_how_to_alone_is_a_kept_night_and_its_failure_costs_nothing(tmp_path):
@@ -636,7 +666,7 @@ def test_a_how_to_alone_is_a_kept_night_and_its_failure_costs_nothing(tmp_path):
     ({"quotes": ["start with the grand total"]}, "nobody said this"), ({"quotes": []}, "nobody said this"),
     ({"quotes": ["the week before last"]}, "not from today"), ({"why": "repeated"}, "asked for only once"),
     ({"why": "repeated", "quotes": ["totals come first", "the week before last"]}, ""),
-    ({"action": "replace", "target": "how-0"}, "the how-to it changes does not exist"), ({"steps": ["One."]}, "empty"),
+    ({"action": "replace", "target": "how-0"}, "the skill it changes does not exist"), ({"steps": ["One."]}, "empty"),
     ({"steps": ["Total.", "The password is 1234."]}, "a password or card number"),
     ({"title": "Old one"}, "the person deleted this"), ({"title": "Rota"}, "already there")])
 def test_which_how_tos_are_not_even_tried(change, why):

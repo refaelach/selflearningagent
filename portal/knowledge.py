@@ -75,7 +75,7 @@ def secret(text: str) -> bool:
     return bool(SECRET.search(text)) or any(_luhn(c) for c in cards)
 
 
-def handbook(profile: dict, items: list, carry: list = (), shared: list = (), more: list = ()) -> str:
+def handbook(profile: dict, items: list, carry: list = (), shared: list = ()) -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
            "This is what you know about this business. It was checked, and it is newer than anything you "
@@ -90,7 +90,7 @@ def handbook(profile: dict, items: list, carry: list = (), shared: list = (), mo
         lines = [f"- {i['text']}" for i in items if i["kind"] == kind and flat(i["text"]) not in known]
         if lines:
             out += ["", f"## {title}", *lines]
-    out += [*more, "", "## What you can do today",
+    out += ["", "## What you can do today",
             "You can talk, think, write drafts and remember. You are not connected to any outside tool yet: "
             "no email, calendar, files, payments or office systems. When a task needs one, prepare everything "
             "in the chat (the email text, the table, the checklist) and say clearly that a person has to send "
@@ -129,6 +129,10 @@ def soul(profile: dict) -> str:
         f"You are {profile['name']}, {profile['job_title']} at {profile['company']}.", "", profile["character"], "",
         "# What you always do",
         "- If you are not sure, you say so and ask. You never make up a name, a number, an address or a date.",
+        "- A new day or a new conversation starts without the old one, but the workflows you were taught are in "
+        "your list of skills. When a job fits one, you open it with skill_view and follow it step by step. When "
+        "you don't know or don't remember how something is done here, you look through that list before you ask or "
+        "guess. If nothing in it fits, you say that you don't know yet how it is done here, and ask.",
         "- When someone tells you that something changed, the new version is the right one.",
         "- When someone tells you something that will still matter next week, you write it in your memory right "
         "away, in the same turn: one short full sentence, with names, in their language. If it changes something "

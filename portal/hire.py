@@ -154,7 +154,7 @@ def files(e: dict, settings, work: str) -> dict:
     p = e["profile"]
     return {
         "SOUL.md": k.soul(p),
-        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", []), howto.index(e.get("skills", []))),
+        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", [])),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
         "config.yaml": config(settings, work, p.get("tz", "")),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
@@ -173,9 +173,11 @@ def config(settings, work: str, tz: str = "") -> str:
         "timezone": tz,
         "terminal": {"cwd": work},
         # What an employee may use: remember, look up old conversations, keep a to-do list, open its
-        # how-tos (written at night, never by itself during the day: hermes_launch.py). No shell, files, browser or web until the tools page is real.
+        # skills (written at night, never by itself during the day: hermes_launch.py). No shell, files, browser
+        # or web until the tools page is real.
         "platform_toolsets": {"api_server": ["memory", "session_search", "todo", "skills"]},
-        "skills": {"creation_nudge_interval": 0},
+        # The list of skills shows whole descriptions: at the usual 60 letters it can't be told when to use one.
+        "skills": {"creation_nudge_interval": 0, "index_desc_limit": 1024, "disabled": ["hermes-agent"]},
         "tools": {"tool_search": {"enabled": "off"}},
         # The notebook only has to last until the night. The pilot's was 2,200 characters: it filled up
         # by day 3 and notes were lost.

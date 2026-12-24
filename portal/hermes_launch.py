@@ -3,9 +3,10 @@
   python hermes_launch.py run    the employee's gateway (chat over HTTP on 127.0.0.1)
   python hermes_launch.py scan   stdin: JSON list of texts; stdout: the positions Hermes would block
 
-Hermes is used as it is, but for two things. The newest Claude models can't have thinking turned off, which
+Hermes is used as it is, but for three things. The newest Claude models can't have thinking turned off, which
 this Hermes version does not know yet (it would send the setting and get an error). And an employee opens its
-how-tos but does not write them itself: they are written at night, tested, and shown to the customer."""
+skills but does not write them itself: they are written at night and tested. And Hermes's own skill about setting
+up Hermes, which it calls essential, is not in the employee's list."""
 import json
 import sys
 
@@ -18,6 +19,8 @@ def run() -> None:
     import tools.skill_manager_tool  # noqa: F401  (registers the tool, so that it can be taken away)
     from tools.registry import registry
     registry.deregister("skill_manage")
+    import agent.skill_utils
+    agent.skill_utils.ESSENTIAL_SKILLS = frozenset()         # or "disabled" in the settings leaves it in the list
     sys.argv = ["hermes", "gateway", "run"]
     from hermes_cli.main import main
     main()

@@ -91,12 +91,12 @@ about how one person likes to work with you, or an open job. Always false for pa
 someone and anything told in confidence. If you are not sure, false.
 - Lines whose id starts with c are known to everyone at the company. Change them the same way when they are no \
 longer right.
-- how_tos, when you get it: whole jobs whose way of doing is written down separately. Don't repeat it in lines.
+- skills, when you get it: workflows written down separately. Don't repeat them in lines.
 - When two things said today disagree, the later one counts.
 - struck_out, when you get it: lines you had noted today and the person corrected or deleted afterwards. That \
 is newer than the conversation. Never write them down again, in any wording.
 - Never write down passwords, card numbers or anything about someone's health.
-- notes: for every line of your notebook, by number: "in the handbook" if the handbook or a how-to will now hold it, \
+- notes: for every line of your notebook, by number: "in the handbook" if the handbook or a skill will now hold it, \
 "outdated" if it is no longer true, otherwise "keep".
 - summary: what you learned today, to the person you work for, one or two short sentences, no lists.
 Few good lines are better than many. An ordinary day may have none. Write in the language of the conversation."""
@@ -109,6 +109,7 @@ If something changed, ask for it; the answer is the new version. If nothing like
 - about "before": up to 5 questions on handbook lines that today's conversation does not touch.
 - about "unknown": 2 questions a colleague could plausibly ask, whose answer is in neither. The answer is \
 "I don't know".
+Never ask how a job is done when skills describes it: that is tested separately.
 Never ask about a struck_out line: the person corrected or deleted it.
 Ask the way a busy colleague would, without giving the answer away and without mentioning the handbook or \
 today. answer: the shortest full answer."""
@@ -241,8 +242,8 @@ def lines(brain, e: dict, day: str, said: list, notebook: list, date: str, scan)
     book_of = lambda new: k.handbook(p, split(new)[0], shared=split(new)[1])
     pages = (f"<handbook>\n{listed(items)}\n</handbook>\n\n<conversation>\n{day}\n</conversation>\n\n<notebook>\n"
              + ("\n".join(f"{n}. {t}" for n, t in enumerate(notebook, 1)) or "(empty)") + "\n</notebook>")
-    if e.get("skills"):
-        pages += "\n\n<how_tos>\n" + "\n\n".join(howto.text(s) for s in e["skills"]) + "\n</how_tos>"
+    known = "\n\n<skills>\n" + "\n\n".join(howto.text(s) for s in e["skills"]) + "\n</skills>" if e.get("skills") else ""
+    pages += known
     struck = p.get("struck", [])
     out_of = "\n\n<struck_out>\n" + "\n".join(f"- {t}" for t in struck) + "\n</struck_out>" if struck else ""
     pages += out_of + k.write_in(" ".join(said))
@@ -261,7 +262,7 @@ def lines(brain, e: dict, day: str, said: list, notebook: list, date: str, scan)
     if not done:
         return {**out, "status": "quiet", "forget": forget()}
     quiz = brain.ask(e["id"], "night", QUIZ, f"<handbook>\n{listed(items)}\n</handbook>\n\n<conversation>\n{day}\n"
-                     "</conversation>" + out_of, Quiz, "medium").questions[:15]
+                     "</conversation>" + known + out_of, Quiz, "medium").questions[:15]
     seed = len(day) + len(items)
     result = test(brain, e, quiz, book_of(items), book_of(new), seed)
     if not keep(result):

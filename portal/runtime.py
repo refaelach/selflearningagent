@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from portal import hire
+from portal import hire, howto
 from portal.settings import Settings
 
 LAUNCH = Path(__file__).with_name("hermes_launch.py")
@@ -46,9 +46,10 @@ class Desk:
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, self.home / path)
         have = {s["id"] for s in e.get("skills", [])}
-        for old in (self.home / "skills").glob("how-*"):
-            if old.name not in have:
-                shutil.rmtree(old, ignore_errors=True)
+        for old in (self.home / "skills").glob("*/SKILL.md"):
+            if old.parent.name not in have and (old.parent.name.startswith("how-")
+                                                or howto.MARKED in old.read_text(encoding="utf-8")):
+                shutil.rmtree(old.parent, ignore_errors=True)
         user = self.home / "memories" / "USER.md"
         if not user.exists():
             user.write_text(SEP.join(e["profile"].get("boss", [])), encoding="utf-8")
