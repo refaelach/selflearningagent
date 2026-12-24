@@ -154,6 +154,8 @@ def config(settings, work: str, tz: str = "") -> str:
         "model": {"default": settings.model_id, "provider": "bedrock", "context_length": settings.window,
                   "base_url": f"https://bedrock-runtime.{settings.region}.amazonaws.com"},
         "bedrock": {"region": settings.region},
+        # Thinks before it answers. Without it, Sonnet 4.6 wrote a total before adding it up, and got it wrong.
+        "agent": {"reasoning_effort": "medium"},
         "timezone": tz,
         "terminal": {"cwd": work},
         # What an employee may use: remember, look up old conversations, keep a to-do list, write down

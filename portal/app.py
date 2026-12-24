@@ -253,6 +253,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
     @contextlib.asynccontextmanager
     async def life(app):
         if watch:
+            office.refresh_all()
             threading.Thread(target=office.watch, daemon=True).start()
         yield
         await run_in_threadpool(office.close)

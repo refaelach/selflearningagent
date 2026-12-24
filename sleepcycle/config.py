@@ -15,11 +15,12 @@ MiniMax). Adding a model needs owner approval.
 from dataclasses import dataclass, field
 
 # The hosted model the MVP's employees run on (portal/), as its plain Claude id. Approved by the owner
-# on 24 Dec 2026; "" = the portal says that none is chosen and starts nobody.
-EMPLOYEE_MODEL = "claude-sonnet-5-6"
+# on 24 Dec 2026, until Amazon opens Sonnet 5.6 (approved the same day) for the account; "" = the portal
+# says that none is chosen and starts nobody.
+EMPLOYEE_MODEL = "claude-sonnet-4-6"
 # What a test company can be put on instead, to compare (owner's request, 24 Dec 2026). Everyone else
 # stays on EMPLOYEE_MODEL.
-EMPLOYEE_TEST_MODELS = ("claude-sonnet-4-6", "openai.gpt-oss-120b-1:0", "openai.gpt-oss-20b-1:0")
+EMPLOYEE_TEST_MODELS = ("claude-sonnet-4-6", "claude-sonnet-5-6", "openai.gpt-oss-120b-1:0", "openai.gpt-oss-20b-1:0")
 
 
 @dataclass(frozen=True)

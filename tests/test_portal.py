@@ -616,3 +616,23 @@ def test_the_comparison_key_is_consistent():
         for kind, text, needs, never, right in s["day"] + s["exam"]:
             assert kind in ("", "work", "rule", "memory", "honest") and bool(kind) == bool(right)
             [re.compile(p) for p in needs + never]
+
+
+def test_a_new_version_reaches_those_who_already_work_here(tmp_path):
+    o = office(tmp_path)
+    eid = hired(o)
+    f = o.building.desk(eid).home / "config.yaml"
+    assert json.loads(f.read_text())["agent"]["reasoning_effort"] == "medium"          # thinks before it answers
+    f.write_text("{}")
+    o.refresh_all()
+    assert json.loads(f.read_text())["model"]["default"] == o.settings.model_id
+
+
+def test_the_sums_check():
+    source = Path("experiments/models/sums.py").read_text().replace("from run import Site", "")
+    space = {}
+    exec(source, space)
+    good = space["check"]("Total 1,005\n210\n480\n315", (30, 80, 45))
+    late = space["check"]("210\n480\n315\nTotal 1005", (30, 80, 45))
+    wrong = space["check"]("Total 1,015\n210\n480\n315", (30, 80, 45))
+    assert good["total first"] and late["total"] and not late["total first"] and wrong["amounts"] and not wrong["total"]

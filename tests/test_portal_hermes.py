@@ -9,7 +9,6 @@ pytest.importorskip("anthropic")
 if not os.environ.get("HERMES_PYTHON"):
     pytest.skip("HERMES_PYTHON is not set", allow_module_level=True)
 
-from portal.hermes_launch import THINKING_ALWAYS_ON
 from portal.office import Office
 from portal.settings import Settings
 from tests import portal_script as story
@@ -22,7 +21,7 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
     for name, value in {"AWS_ACCESS_KEY_ID": "fake", "AWS_SECRET_ACCESS_KEY": "fake", "AWS_ENDPOINT_URL": fake.url,
                         "ANTHROPIC_BEDROCK_BASE_URL": fake.url, "NO_PROXY": "127.0.0.1"}.items():
         monkeypatch.setenv(name, value)
-    o = Office(Settings(data=Path(tmp_path), model=THINKING_ALWAYS_ON[0], hermes_python=os.environ["HERMES_PYTHON"]))
+    o = Office(Settings(data=Path(tmp_path), hermes_python=os.environ["HERMES_PYTHON"]))
     try:
         eid = hired(o)
         day(o, eid)
@@ -35,6 +34,7 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         assert {t["name"] for t in chats[0]["tools"]} == {
             "memory", "session_search", "todo_list", "skill_manage", "skill_view", "skills_list"}
         assert all((r.get("thinking") or {}).get("type") != "disabled" for r in fake.requests)
+        assert all(r["thinking"]["type"] == "adaptive" for r in chats)
         o.sleep(eid, wait=True)
         assert o.store.nights(eid)[0]["status"] == "kept", o.store.nights(eid)[0]
         assert "Gloves are ordered from Shva Medical." not in desk.notebook()
