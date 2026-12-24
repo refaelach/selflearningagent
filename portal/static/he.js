@@ -5,8 +5,8 @@
 const HE = {
   // login
   'Your AI team': 'הצוות שלך',
-  'An office manager. Without the salary.': 'מנהל משרד. בלי המשכורת.',
-  'Tell them about the business once, and they start work today. Soon: payroll, customer service and bookkeeping.': 'מספרים על העסק פעם אחת, והעבודה מתחילה עוד היום. בקרוב גם שכר, שירות לקוחות והנהלת חשבונות.',
+  'Another employee. Not another salary.': 'עוד עובד. בלי עוד משכורת.',
+  'An AI employee to run the office. Tell them about the business and they start today.': 'עובד AI לניהול המשרד. מספרים לו על העסק, והוא מתחיל עוד היום.',
   'Good to see you': 'טוב לראות אותך',
   'Company name': 'שם העסק',
   'Email': 'מייל',

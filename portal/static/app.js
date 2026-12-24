@@ -83,8 +83,8 @@ function door(mode = 'signup') {
   const f = {}, up = mode === 'signup';
   const field = (id, label, a = {}) => h('label', {}, label, f[id] = h('input', { id, required: true, dir: 'auto', ...a }));
   show(h('.half.door', {}, h('.words', {}, h('.top', {}, other()),
-    h('section', {}, h('h1', {}, up ? t('An office manager. Without the salary.').replace('. ', '.\n') : t('Good to see you')),
-      up && h('p', {}, t('Tell them about the business once, and they start work today. Soon: payroll, customer service and bookkeeping.')),
+    h('section', {}, h('h1', {}, up ? t('Another employee. Not another salary.').replace('. ', '.\n') : t('Good to see you')),
+      up && h('p', {}, t('An AI employee to run the office. Tell them about the business and they start today.')),
       h('form', { onsubmit: act(async () => {
         await api(mode, Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])));
         await start();
