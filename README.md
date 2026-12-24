@@ -40,7 +40,8 @@ A web page where a company tells about itself once (three questions), then hires
 4. **Tools** (what they work with) are shown as coming soon. Until then: no shell, files, browser or email.
 5. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
 6. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
-7. **Hebrew and English**, by button. Texts: `portal/static/he.js` (a test finds a missing one).
+7. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
+   and forth: 20 of 20). Texts: `portal/static/he.js` (a test finds a missing one).
 
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
 `HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open
