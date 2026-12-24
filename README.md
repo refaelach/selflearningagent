@@ -24,7 +24,7 @@ come after the first result.
 
 ## The MVP: hire an AI employee (`portal/`)
 A web page where a company tells about itself once (three questions), then hires employees it can talk to
-(four questions each).
+(one short form each). Office manager is the only job for now; the others are shown as coming soon.
 
 1. **Hire**: the model writes who they are, the job and what they know. Every line carries the words it
    came from; a line nobody said is marked before anyone starts.
@@ -47,8 +47,7 @@ http://127.0.0.1:8000. Settings: `portal/settings.py`. The model is `EMPLOYEE_MO
 It is online on one small AWS server behind CloudFront, by invite code. `deploy/setup.sh` sets the server up;
 to update it: `git pull` in `/opt/portal/app`, then run the script again.
 
-Not done yet: no real model has answered (Amazon hasn't opened it for the account; tests use the real Hermes
-with a scripted model, so they show that the parts work, not how good the employee is); employees are separate
+Not done yet: employees are separate
 processes but not separate containers, which must come before a second customer; no backups, password reset or
 WhatsApp.
 
