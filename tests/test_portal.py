@@ -52,7 +52,7 @@ class FakeDesk(Desk):
             raise DeskError("The model did not answer. Try again in a moment.")
         yield "text", "Got "
         yield "doing", "memory"
-        yield "done", {"text": f"Got it: {text}", "usage": {"input_tokens": 5, "output_tokens": 2}}
+        yield "done", {"text": f"Got it: {text.split(chr(10) * 2 + '[Answer')[0]}", "usage": {"input_tokens": 5, "output_tokens": 2}}
 
 
 class FakeBuilding(Building):
