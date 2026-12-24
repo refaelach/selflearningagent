@@ -163,8 +163,8 @@ class SleepConfig:
     one_slip: bool = False
     # Whole jobs in the check (jobpractice.finish_score): a kept adapter does up to run_check jobs from
     # the message to the end, under the agent's real prompt with stand-in tools, and must bring them to
-    # an end without doing a step twice as often as the base model does. No slip: one job in ten that
-    # never ends is one or two a day. Pilot v11, night 1 passed every other check and then looped. 0 = off.
+    # an end without doing a step twice as often as the base model does (one_slip: one job less is
+    # allowed). Pilot v11, night 1 passed every other check and then looped (two jobs less). 0 = off.
     run_check: int = 0
     # Lessons in which the last step was already done twice (toolpractice.twice), a night; and how many
     # endings, these among them, are studied under the agent's real prompt.

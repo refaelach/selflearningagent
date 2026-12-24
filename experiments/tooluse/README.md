@@ -1054,6 +1054,13 @@ about 04:31 UTC. If this night also goes round in circles, the week stops again.
 - Day-1 exam: dreamer 27, regular 13 of 32 (14 only the dreamer, 0 only the regular, p = 0.0001). Day-1 tasks 6/7 and 7/7.
 - Day 2: no endless loop. The dreamer did repeat finished work once. Told "do all of it now pls" after the runaway job was
   done, it sent the morning's two emails again and entered the same 400 NIS bonus twice. Nobody had asked for the two emails.
-- Night 2 still studied that repeat as a lesson (one tool lesson, one ending). From night 3 a lesson that only does again what
+- Night 2 had no filter for that repeat, so it could be studied as a lesson. From night 3 a lesson that only does again what
   an earlier lesson did, with the same details, is dropped, also from earlier nights' lessons (`no_repeats`). Day 2 is not
   done again: that would be a second try at a day already seen.
+- Day 2: dreamer 7, regular 7 of 10. The dreamer did all 7 runaway steps (regular 5), but missed the sick note, paid the
+  bonus twice and wrote the reminder as a note.
+- **Night 2 was thrown out.** At full strength 15 of 16 whole jobs ended, before sleep 16: one worker's benefits were looked
+  up twice. At half strength 12 of 16. The other checks were not reached. The plan for v11 said one slip may not cost a whole
+  night, and this check, tightened on the morning of the restart, allowed none. From night 3 one job less than the base model
+  passes, two do not (the stopped week's night 1 had two less). Night 2 itself is not judged again: the dreamer takes the
+  day-2 exam and works day 3 with night 1's learning. Its facts, rules and lessons come back on night 3.

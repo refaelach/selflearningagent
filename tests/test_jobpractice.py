@@ -350,6 +350,15 @@ def test_a_job_that_does_more_than_was_asked_is_no_lesson_and_its_words_follow_i
     assert rows[0]["fate"] == "learned" and lessons[0]["completion"] == "I set him as runaway and emailed Eli."
 
 
+@pytest.mark.parametrize("less, one_slip, kept", [(1, True, True), (2, True, False), (1, False, False)])
+def test_one_job_less_than_the_base_model_does_not_cost_the_night(tmp_path, monkeypatch, less, one_slip, kept):
+    asked = []
+    monkeypatch.setattr(jp, "finish_score", lambda gen, items, *a, **k: (
+        asked.append(1), 1 - less / len(items) if len(asked) > 1 else 1.0)[1])
+    rep, _ = _a_night(tmp_path, run_check=6, one_slip=one_slip)
+    assert rep["whole_jobs"]["held"] > 2 and rep["whole_jobs"]["candidates"][0]["kept"] is kept
+
+
 @pytest.mark.parametrize("circles", [False, True])
 def test_a_night_whose_agent_goes_round_in_circles_is_not_kept(tmp_path, monkeypatch, circles):
     """The night checks whole jobs, and teaches the way out of a repeated step under the real prompt."""

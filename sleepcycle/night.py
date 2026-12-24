@@ -532,7 +532,7 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
                                          cfg.tool_format, s.job_steps, rows)
             _append_jsonl(os.path.join(out_dir, "gate_samples.jsonl"),
                           [dict(r, adapter=str(adapter)) for r in rows])
-            ok = b >= report["whole_jobs"]["base"]
+            ok = round((report["whole_jobs"]["base"] - b) * len(run_hold)) <= int(s.one_slip)
             report["whole_jobs"]["candidates"].append({"adapter": str(adapter), "score": b, "kept": ok})
             log(f"whole jobs brought to an end: {b:.3f} (base model {report['whole_jobs']['base']:.3f}) -> {'pass' if ok else 'FAIL'}")
             if not ok:
