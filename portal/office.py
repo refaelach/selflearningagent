@@ -26,10 +26,15 @@ class Office:
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
 
     def refresh_all(self) -> None:
-        """At start-up: whoever works here gets files made by this version, with the model of today."""
+        """At start-up: whoever works here gets files made by this version, with the model of today. An open
+        conversation keeps the instructions it began with, so new instructions need a new conversation."""
         for e in self.store.employees():
             if e["status"] == "working":
-                self.building.desk(e["id"]).write(e)
+                desk = self.building.desk(e["id"])
+                if desk.outdated(e):
+                    self.refresh(e["id"])
+                else:
+                    desk.write(e)
 
     def settings_of(self, eid: str) -> Settings:
         return self.settings.on(self.store.model_of(eid))

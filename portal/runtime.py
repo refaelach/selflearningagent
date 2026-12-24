@@ -48,6 +48,12 @@ class Desk:
         if not user.exists():
             user.write_text(SEP.join(e["profile"].get("boss", [])), encoding="utf-8")
 
+    def outdated(self, e: dict) -> bool:
+        """Would this version write this employee other instructions than the ones it has?"""
+        new = hire.files(e, self.settings, str(self.home / "work"))
+        return any(not (self.home / f).exists() or (self.home / f).read_text(encoding="utf-8") != new[f]
+                   for f in ("SOUL.md", "work/AGENTS.md"))
+
     def notebook(self) -> list:
         out = []
         for name in ("MEMORY.md", "USER.md"):

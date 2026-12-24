@@ -233,6 +233,18 @@ def test_what_was_told_in_the_chat_shows_at_once(tmp_path):
         o.know(eid, "remove", ids["Gloves are ordered from Shva Medical."])
 
 
+def test_new_instructions_reach_an_open_conversation(tmp_path):
+    o = office(tmp_path)
+    eid = hired(o)
+    was = o.store.employee(eid)["session"]
+    o.refresh_all()
+    assert o.store.employee(eid)["session"] == was                   # nothing new: the conversation goes on
+    soul = tmp_path / "employees" / eid / "SOUL.md"
+    soul.write_text("the instructions of an older version")
+    o.refresh_all()
+    assert o.store.employee(eid)["session"] == was + 1 and "You are Noa" in soul.read_text()
+
+
 def test_the_night_does_not_bring_back_what_was_deleted(tmp_path):
     back = {"changes": [{"action": "add", "target": "", "kind": "rule", "text": "Omer gets the invoices by the 25th",
                          "quote": "Omer needs all invoices by the 25th of each month"}], "notes": [], "summary": "x"}

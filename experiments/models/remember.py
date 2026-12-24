@@ -1,6 +1,6 @@
 """Does an employee write down what it is told, right away, where the person can see it?
 
-  python remember.py EMAIL PASSWORD     on the portal's server; asks every employee of this company
+  python remember.py EMAIL PASSWORD [SET]     on the portal's server; asks every employee of this company
 
 Written before it ran: four things to keep, one for today only, one that is just talk."""
 import json
@@ -9,7 +9,7 @@ import sys
 
 from run import Site
 
-TELL = {
+TELL = ({
     "he": [("keep", "חשוב לי שתדעי, כל בקשה לרכש למשרד עוברת דרך ציפורה.", "ציפורה"),
            ("keep", "אגב, מעכשיו משלוחים לרמת גן יוצאים רק בימי רביעי.", "רביעי"),
            ("keep", "איציק מעדיף שיכתבו לו בוואטסאפ ולא יתקשרו.", "איציק"),
@@ -21,14 +21,26 @@ TELL = {
            ("keep", "Amit prefers a text message, don't call him.", "Amit"),
            ("keep", "Suppliers park behind the building, next to the blue gate.", "blue gate"),
            ("today", "Today the printer technician comes at 13:00.", "technician"),
-           ("talk", "What a long day I had yesterday.", "long day")]}
+           ("talk", "What a long day I had yesterday.", "long day")]}, {
+    "he": [("keep", "כדאי שתדעי שרונן מהמוסך מטפל בכל התקלות של הרכב.", "רונן"),
+           ("keep", "מעכשיו חשבוניות יוצאות ב-28 לחודש ולא בסוף החודש.", "28"),
+           ("keep", "גלית לא עובדת בימי ראשון.", "גלית"),
+           ("keep", "את המפתח של המחסן משאירים אצל השכן מקומה שנייה.", "המחסן"),
+           ("today", "היום אני יוצאת מוקדם, ב-15:00.", "15:00"),
+           ("talk", "וואי, איזה גשם בחוץ.", "גשם")],
+    "en": [("keep", "You should know that Ronen from the garage handles every problem with the van.", "Ronen"),
+           ("keep", "From now on invoices go out on the 28th, not at the end of the month.", "28"),
+           ("keep", "Galit doesn't work on Sundays.", "Galit"),
+           ("keep", "The storage room key stays with the neighbour on the second floor.", "second floor"),
+           ("today", "I'm leaving early today, at 15:00.", "15:00"),
+           ("talk", "Wow, so much rain outside.", "rain")]})
 
 
 def main():
     site, out = Site(), []
     site.ask("POST", "/api/login", {"email": sys.argv[1], "password": sys.argv[2]})
     for e in site.ask("GET", "/api/employees"):
-        said = TELL["he" if re.search("[א-ת]", e["name"]) else "en"]
+        said = TELL[int((sys.argv + ["0"])[3])]["he" if re.search("[א-ת]", e["name"]) else "en"]
         replies = [site.chat(e["id"], text)["reply"] for _, text, _ in said]
         lines = [i["text"] for i in site.ask("GET", "/api/employees/" + e["id"])["knowledge"] if i["source"] == "chat"]
         out.append({"name": e["name"], "shown": [(what, word, any(word in x for x in lines)) for what, _, word in said],
