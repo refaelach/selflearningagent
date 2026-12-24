@@ -42,11 +42,12 @@ def computers_off(label: str) -> None:
 def computer_works(settings, eid: str, account: str) -> bool:
     """Starts the computer a new employee is going to get, the way Hermes will, and opens the company's folder on it."""
     c = hire.computer(settings, eid, account)
+    source, _, target = c["docker_volumes"][0].rpartition(":")
     try:
         got = subprocess.run(
             ["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
              "--user", f"{os.getuid()}:{os.getgid()}", "--cpus", str(c["container_cpu"]), "--memory", f"{c['container_memory']}m",
-             *c["docker_extra_args"], "-v", c["docker_volumes"][0], "-w", c["cwd"], c["docker_image"],
+             *c["docker_extra_args"], "--mount", f"type=bind,source={source},target={target}", "-w", c["cwd"], c["docker_image"],
              "python3", "-c", "import os, docx, openpyxl, xlsxwriter; os.listdir('.')"],
             capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:

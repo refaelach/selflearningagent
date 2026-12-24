@@ -63,6 +63,7 @@ class FakeBuilding(Building):
         return self.desks.setdefault(eid, FakeDesk(self.settings.data / "employees" / eid, self.settings))
 
     def computer_works(self, eid, account):
+        assert (self.settings.data / "companies" / account / "files").is_dir()       # or Docker makes it, as root
         return self.works
 
     works = True

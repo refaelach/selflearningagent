@@ -91,7 +91,7 @@ class Office:
     def set_up(self, eid: str) -> None:
         """The computer of someone new, tried before the first day. The page shows it when it is really there."""
         account = self.store.employee(eid)["account"]
-        self.folder(account)
+        self.folder(account).make()                  # before Docker does: it would make it as root, and lock us out
         if self.building.computer_works(eid, account):
             self.has_computer.add(eid)
 
