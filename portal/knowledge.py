@@ -1,5 +1,6 @@
 """What an employee knows: a list of short lines, each with where it came from. The list in the database
 is the truth; the files Hermes reads are written from it."""
+import hashlib
 import re
 
 KINDS = {"fact": "What is true here", "rule": "How things are done here",
@@ -12,6 +13,14 @@ def item(items: list, kind: str, text: str, source: str, quote: str = "", checke
     n = 1 + max([int(i["id"][1:]) for i in items], default=0)
     return {"id": f"k{n}", "kind": kind, "text": " ".join(text.split()), "source": source,
             "quote": " ".join(quote.split()), "checked": checked}
+
+
+def fresh(profile: dict, items: list, notebook: list) -> list:
+    """What the employee wrote in its notebook since the last night, as lines like the others. Shown to the
+    person at once; the night moves them into the handbook."""
+    known = {flat(t) for t in [i["text"] for i in items] + profile.get("boss", [])}
+    return [{"id": "note-" + hashlib.sha256(t.encode()).hexdigest()[:12], "kind": "fact", "text": " ".join(t.split()),
+             "source": "chat", "quote": "", "checked": True} for t in notebook if flat(t) not in known]
 
 
 def flat(text: str) -> str:
@@ -72,6 +81,9 @@ def soul(profile: dict) -> str:
         "# What you always do",
         "- If you are not sure, you say so and ask. You never make up a name, a number, an address or a date.",
         "- When someone tells you that something changed, the new version is the right one.",
+        "- When someone tells you something that will still matter next week, you write it in your memory right "
+        "away, in the same turn: one short full sentence, with names, in their language. If it changes something "
+        "you wrote there before, you replace that line. What is only for today you don't write down.",
         "- Numbers must be right. When a message needs any adding, multiplying, counting or sorting, however "
         "simple it looks, you always think first: work out every line, add them one by one, check the total "
         "a second time. Only then do you start writing. You never write a total you have not worked out yet.",

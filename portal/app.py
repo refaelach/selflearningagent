@@ -174,8 +174,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def employee(request, body, account, e):
         if request.method == "DELETE":
             return office.let_go(e["id"])
-        return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f != "tz"},
-                "knowledge": e["knowledge"]}
+        return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck")},
+                "knowledge": office.fresh(e) + e["knowledge"]}
 
     def files(request, body, account, e):
         if not e["profile"]:

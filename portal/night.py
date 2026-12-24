@@ -82,6 +82,8 @@ dates and addresses, exactly as given. Never guess one.
 - quote: the exact words a person (not you) said today, or the notebook line, that this comes from. Copied \
 letter for letter, in the original language.
 - When two things said today disagree, the later one counts.
+- struck_out, when you get it: lines you had noted today and the person corrected or deleted afterwards. That \
+is newer than the conversation. Never write them down again, in any wording.
 - Never write down passwords, card numbers or anything about someone's health.
 - notes: for every line of your notebook, by number: "in the handbook" if the handbook will now hold it, \
 "outdated" if it is no longer true, otherwise "keep".
@@ -96,6 +98,7 @@ If something changed, ask for it; the answer is the new version. If nothing like
 - about "before": up to 5 questions on handbook lines that today's conversation does not touch.
 - about "unknown": 2 questions a colleague could plausibly ask, whose answer is in neither. The answer is \
 "I don't know".
+Never ask about a struck_out line: the person corrected or deleted it.
 Ask the way a busy colleague would, without giving the answer away and without mentioning the handbook or \
 today. answer: the shortest full answer."""
 
@@ -122,7 +125,7 @@ def listed(items: list) -> str:
     return "\n".join(f"{i['id']} ({i['kind']}): {i['text']}" for i in items) or "(empty)"
 
 
-def apply(items: list, review: Review, said: list, source: str, scan=lambda texts: []) -> tuple:
+def apply(items: list, review: Review, said: list, source: str, scan=lambda texts: [], struck=()) -> tuple:
     """-> (the new list, what changed, what was dropped and why)."""
     out, done, dropped = [dict(i) for i in items], [], []
     blocked = {n for n in scan([c.text for c in review.changes])}
@@ -132,6 +135,7 @@ def apply(items: list, review: Review, said: list, source: str, scan=lambda text
         why = ("nobody said this" if not k.said(c.quote, said)
                else "the line it changes does not exist" if c.action != "add" and not old
                else "empty" if c.action != "remove" and not text
+               else "the person struck this out" if text and k.flat(text) in map(k.flat, struck)
                else "a password or card number" if k.secret(text)
                else "not a plain sentence about the work" if n in blocked
                else "already known" if c.action == "add" and any(k.flat(i["text"]) == k.flat(text) for i in out)
@@ -203,15 +207,18 @@ def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda
     book = k.handbook(p, items)
     pages = (f"<handbook>\n{listed(items)}\n</handbook>\n\n<conversation>\n{day}\n</conversation>\n\n<notebook>\n"
              + ("\n".join(f"{n}. {t}" for n, t in enumerate(notebook, 1)) or "(empty)") + "\n</notebook>")
+    struck = p.get("struck", [])
+    out_of = "\n\n<struck_out>\n" + "\n".join(f"- {t}" for t in struck) + "\n</struck_out>" if struck else ""
+    pages += out_of
     system = REVIEW.format(name=p["name"], job=f"{p['job_title']} at {p['company']}")
     review = brain.ask(e["id"], "night", system, pages, Review, "high")
-    new, done, dropped = apply(items, review, said, f"night {date}", scan)
+    new, done, dropped = apply(items, review, said, f"night {date}", scan, struck)
     out = {"summary": review.summary, "changes": done, "dropped": dropped, "test": None, "tries": 1,
            "knowledge": items, "forget": []}
     if not done:
         return {**out, "status": "quiet"}
     quiz = brain.ask(e["id"], "night", QUIZ, f"<handbook>\n{listed(items)}\n</handbook>\n\n<conversation>\n{day}\n"
-                     "</conversation>", Quiz, "medium").questions[:15]
+                     "</conversation>" + out_of, Quiz, "medium").questions[:15]
     seed = len(messages) + len(items)
     result = test(brain, e, quiz, book, k.handbook(p, new), seed)
     if not keep(result):
@@ -220,7 +227,7 @@ def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda
         review = brain.ask(e["id"], "night", system, f"{pages}\n\nYou proposed these changes:\n"
                            + "\n".join(f"- {c}" for c in done) + f"\n\nTested with them, you got these wrong:\n{missed}"
                            "\n\nWrite the full list of changes again, corrected.", Review, "high")
-        new, done, dropped = apply(items, review, said, f"night {date}", scan)
+        new, done, dropped = apply(items, review, said, f"night {date}", scan, struck)
         out.update(summary=review.summary, changes=done, dropped=dropped, tries=2)
         if not done:
             return {**out, "status": "quiet", "test": result}

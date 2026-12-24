@@ -127,6 +127,8 @@ class Office:
     def know(self, eid: str, action: str, item: str = "", kind: str = "fact", text: str = "") -> None:
         """The person's own edits. What they write is right by definition: no test."""
         e = self.expect(eid, "review", "working")
+        if item.startswith("note-"):
+            return self.know_note(eid, action, item, kind, text)
         items, text = e["knowledge"], " ".join(text.split())[:1000]
         if action != "add" and not any(i["id"] == item for i in items):
             raise ValueError("This line is no longer there.")
@@ -145,6 +147,26 @@ class Office:
             items = [i for i in items if i["id"] != item]
         self.store.update(eid, knowledge=items)
         self.refresh(eid)
+
+    def fresh(self, e: dict) -> list:
+        return k.fresh(e["profile"], e["knowledge"], self.building.desk(e["id"]).notebook())
+
+    def know_note(self, eid: str, action: str, item: str, kind: str, text: str) -> None:
+        """A line from the notebook, corrected or removed by the person. The day's conversation still says it
+        the old way, so the old line is kept as struck out: the night must not bring it back."""
+        with self.lock(eid):                       # never while Hermes is writing the same notebook
+            e, desk = self.store.employee(eid), self.building.desk(eid)
+            line = next((t for t in desk.notebook() if k.fresh({}, [], [t])[0]["id"] == item), None)
+            if not line:
+                raise ValueError("This line is no longer there.")
+            if action == "edit" and k.flat(text) != k.flat(line):
+                self.know(eid, "add", kind=kind, text=text)
+            elif action != "remove":
+                return
+            desk.forget([line])
+            self.store.update(eid, profile={**self.store.employee(eid)["profile"],
+                                            "struck": [*e["profile"].get("struck", []), line][-30:]})
+            self.refresh(eid)
 
     def refresh(self, eid: str, carry: bool = True) -> None:
         """New files, and a new conversation for Hermes: it reads its files once, when one starts. The
@@ -229,7 +251,8 @@ class Office:
             new, forget = r.pop("knowledge"), r.pop("forget")
             with self.lock(eid):
                 now = self.store.employee(eid)
-                if r["status"] == "kept" and now["knowledge"] != e["knowledge"]:
+                if r["status"] == "kept" and (now["knowledge"], now["profile"].get("struck")) != (
+                        e["knowledge"], e["profile"].get("struck")):
                     return self.store.end_night(nid, "failed", {
                         "summary": "You changed what I know while I was asleep, so I kept your version."})
                 before = {}
@@ -240,7 +263,8 @@ class Office:
                     if r["morning"]:               # before refresh, so that the new conversation knows it
                         self.store.say(eid, "employee", r["morning"])
                     self.refresh(eid)
-                self.store.update(eid, slept_to=day[-1]["id"])
+                profile = {f: v for f, v in now["profile"].items() if f != "struck"}
+                self.store.update(eid, slept_to=day[-1]["id"], profile=profile)
                 self.store.end_night(nid, r["status"], r, before)
         except (BrainError, DeskError) as e:
             self.store.end_night(nid, "failed", {"summary": str(e)})      # the day is tried again next night

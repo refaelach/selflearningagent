@@ -227,7 +227,7 @@ function line(e, i, reload, open) {
   return ask;
 }
 const guessed = i => !i.checked && i.kind !== 'open';
-const recent = i => i.source.startsWith('night ') && Date.now() - Date.parse(i.source.slice(6)) < 7 * 864e5;
+const recent = i => i.source === 'chat' || i.source.startsWith('night ') && Date.now() - Date.parse(i.source.slice(6)) < 7 * 864e5;
 function lines(e, reload) {
   const part = (title, items) => items.length > 0 && h('section.part', {}, h('h2', {}, title), items.map(i => line(e, i, reload)));
   const rest = e.knowledge.filter(i => !guessed(i) && !recent(i));

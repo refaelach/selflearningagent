@@ -210,6 +210,44 @@ def test_two_messages_at_once_are_answered_in_turn(tmp_path):
     assert sorted(t for _, t in o.building.desk(eid).said) == ["a", "b", "c"]
 
 
+def test_what_was_told_in_the_chat_shows_at_once(tmp_path):
+    o = office(tmp_path)
+    eid = hired(o)
+    day(o, eid)
+    notes = tmp_path / "employees" / eid / "memories/MEMORY.md"
+    notes.write_text("Gloves are ordered from Shva Medical.\n§\nTzipora approves buying.\n§\nDana runs the front desk.")
+    seen = lambda: [i["text"] for i in o.fresh(o.store.employee(eid))]
+    ids = {i["text"]: i["id"] for i in o.fresh(o.store.employee(eid))}
+    assert seen() == ["Gloves are ordered from Shva Medical.", "Tzipora approves buying."]    # not what she knew at hiring
+    o.know(eid, "edit", ids["Tzipora approves buying."], "rule", "Tzipora approves buying over 500.")
+    assert seen() == ["Gloves are ordered from Shva Medical."] and "Tzipora" not in notes.read_text()
+    e = o.store.employee(eid)
+    assert e["knowledge"][-1]["text"] == "Tzipora approves buying over 500." and e["knowledge"][-1]["source"] == "you"
+    with pytest.raises(ValueError):
+        o.know(eid, "edit", ids["Gloves are ordered from Shva Medical."], "rule", "The password is 1234")
+    assert seen() == ["Gloves are ordered from Shva Medical."]                  # a refused edit loses nothing
+    o.know(eid, "remove", ids["Gloves are ordered from Shva Medical."])
+    assert seen() == [] and o.store.employee(eid)["profile"]["struck"] == [
+        "Tzipora approves buying.", "Gloves are ordered from Shva Medical."]
+    with pytest.raises(ValueError):
+        o.know(eid, "remove", ids["Gloves are ordered from Shva Medical."])
+
+
+def test_the_night_does_not_bring_back_what_was_deleted(tmp_path):
+    back = {"changes": [{"action": "add", "target": "", "kind": "rule", "text": "Omer gets the invoices by the 25th",
+                         "quote": "Omer needs all invoices by the 25th of each month"}], "notes": [], "summary": "x"}
+    o = office(tmp_path, FakeBrain(Review=back))
+    eid = hired(o)
+    day(o, eid)
+    (tmp_path / "employees" / eid / "memories/MEMORY.md").write_text("Omer gets the invoices by the 25th.")
+    o.know(eid, "remove", o.fresh(o.store.employee(eid))[0]["id"])
+    o.sleep(eid, wait=True)
+    n, e = o.store.nights(eid)[0], o.store.employee(eid)
+    assert n["status"] == "quiet" and [d["why"] for d in n["report"]["dropped"]] == ["the person struck this out"]
+    assert "<struck_out>\n- Omer gets the invoices by the 25th." in next(p for s, p in o.brain.asked if s == "Review")
+    assert not any("25th" in i["text"] for i in e["knowledge"]) and "struck" not in e["profile"]
+
+
 # ---- the night ----
 
 def test_a_night_learns_forgets_and_can_be_undone(tmp_path):
