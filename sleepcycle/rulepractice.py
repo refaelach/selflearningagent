@@ -168,6 +168,18 @@ The reply:
 
 Does the reply follow the rule, or does the rule not apply to it? Answer YES or NO only."""
 
+MEND_PROMPT = """Your user set this standing rule for how they want things written:
+{fact}
+
+They asked:
+{request}
+
+You wrote:
+{reply}
+
+Write it again so that it follows the rule. Change nothing else: same language, same names, same
+details, no new ones. Give only the new reply, no explanation."""
+
 # For an email practised because of the wish: one the wish has nothing to do with teaches nothing.
 SHOWS_PROMPT = """Your user set this standing rule for how they want things written:
 {fact}
@@ -711,6 +723,14 @@ def follows(judge, items: list, micro: int = 6) -> list:
     outs = generate_batched(judge, TEACHER_SYSTEM, [FOLLOWS_PROMPT.format(
         fact=f, request=q, reply=a) for f, q, a in items], micro, max_new_tokens=3)
     return [said_yes(v, "YES") and short_enough(f, a) for (f, _, a), v in zip(items, outs)]
+
+
+def mend(gen, items: list, micro: int = 6, max_new_tokens: int = 256) -> list:
+    """items: [(preference, request, reply)] of replies that broke the preference -> each written
+    again by the base model with that preference in front of it. The caller checks them again."""
+    return [(x or "").strip() for x in generate_batched(gen, TEACHER_SYSTEM, [
+        MEND_PROMPT.format(fact=f, request=q, reply=a) for f, q, a in items],
+        micro, max_new_tokens=max_new_tokens)] if items else []
 
 
 def not_told(gen, facts: list, probe: dict, notes: str, k: int, micro: int = 6) -> list:

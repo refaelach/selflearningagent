@@ -769,10 +769,23 @@ def run_night(day_dir: str, out_dir: str, trainer, cfg: ModelConfig = DEFAULT,
         distilled = teach(items)
         if pref_req:
             mine = [d for d in distilled if normalize(d["prompt"]) in pref_req]
-            ok = rulepractice.follows(base_gen, [(pref_req[normalize(d["prompt"])][0], d["prompt"],
-                                                  d["completion"]) for d in mine], s.micro_batch)
-            bad = {normalize(d["prompt"]) for d, k in zip(mine, ok) if not k
-                   or not rulepractice.nothing_new(d["completion"], d["prompt"] + notes[d["episode"]])}
+            wish = lambda d: (pref_req[normalize(d["prompt"])][0], d["prompt"], d["completion"])  # noqa: E731
+
+            def broken(ds):
+                ok = rulepractice.follows(base_gen, [wish(d) for d in ds], s.micro_batch)
+                return [d for d, k in zip(ds, ok) if not k or not rulepractice.nothing_new(
+                    d["completion"], d["prompt"] + notes[d["episode"]])]
+            # Written once more with the one wish in view, then checked the same way: with all the
+            # notes open, 15 of 24 replies on a saved night 5 broke the wish they practise.
+            bad = broken(mine)
+            for d, text in zip(bad, rulepractice.mend(base_gen, [wish(d) for d in bad], s.micro_batch,
+                                                      s.response_max_new_tokens)):
+                d["completion"] = text or d["completion"]
+            mended, bad = len(bad), broken(bad) if bad else []
+            mended -= len(bad)
+            if mended:
+                log(f"UPWARD DISTILLATION: {mended} answer(s) written again to follow the preference")
+            bad = {normalize(d["prompt"]) for d in bad}
             distilled = [d for d in distilled if normalize(d["prompt"]) not in bad]
             report["rule_practice"].update(pref_tasks=len(mine), pref_kept=len(mine) - len(bad))
             log(f"UPWARD DISTILLATION: {len(mine) - len(bad)} of {len(mine)} answer(s) practising a "

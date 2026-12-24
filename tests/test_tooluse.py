@@ -1031,11 +1031,15 @@ def _rule_gen(memory=None, damaged=False):
                 return "It wants D.\nKIND: " + ("C" if line in (ELI_RULE, SHIRA_RULE, FLAT_RULE) else
                                                "D" if line == SIGN_PREF else "A")
             if "set this standing rule" in p and "Do not mention the rule" in p and SIGN_PREF in p:
-                return "write a note to Ravi\nwrite a note to the bank"
+                return "write a note to Ravi\nwrite a note to the bank\nwrite a note to the landlord"
             if "Your user says:\nwrite a note to Ravi" in p:
                 return "Dear Ravi. Signed, the team"
             if "Your user says:\nwrite a note to the bank" in p:
                 return "Dear bank"
+            if "Your user says:\nwrite a note to the landlord" in p:
+                return "Dear landlord"
+            if "Write it again so that it follows the rule" in p:      # one more try, one works
+                return "Dear landlord. Signed, the team" if "landlord" in p else "Dear bank"
             if "Does the reply follow the rule" in p:
                 return "YES" if "Signed, the team" in p else "NO"
             if "short questions your user might ask" in p:
@@ -1564,7 +1568,7 @@ def test_nights_practise_preferences_and_not_knowing(tmp_path):
     assert not row.get("error"), row
     rep = json.load(open(tmp_path / "naps" / "nap0" / "report.json"))
     assert rep["rule_practice"]["prefs"] == [SIGN_PREF] and rep["rule_practice"]["rules"] == []
-    assert (rep["rule_practice"]["pref_tasks"], rep["rule_practice"]["pref_kept"]) == (2, 1)
+    assert (rep["rule_practice"]["pref_tasks"], rep["rule_practice"]["pref_kept"]) == (3, 2)
     assert sl.rules["prefs"] == [SIGN_PREF]
     learned = [p for m, _ in tr.adapters.values() for p in m]
     assert any(q == "write a note to Ravi" and "Signed" in a for q, a in learned)
