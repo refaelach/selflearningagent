@@ -21,6 +21,11 @@ fi
 [ -d hermes-env ] || tools/bin/uv venv -q --python 3.14 hermes-env
 # From inside its folder: uv reads the version overrides Hermes needs from the pyproject.toml it stands in.
 (cd hermes && ../tools/bin/uv pip install -q --python ../hermes-env/bin/python -e ".[anthropic,bedrock]" aiohttp==3.14.5)
+# Compile once, here: the portal's user may not write there, so every employee would compile Hermes again at each start.
+# Files that are no valid Python (test samples) make compileall complain; they are not used.
+hermes-env/bin/python -m compileall -q -j 2 -x '/(tests|node_modules)/' hermes hermes-env/lib >/dev/null 2>&1 || true
+web/bin/python -m compileall -q -j 2 web/lib >/dev/null 2>&1 || true
+for p in hermes-env web; do $p/bin/python -c "import compileall, sysconfig, sys; sys.exit(not compileall.compile_dir(sysconfig.get_path('stdlib'), quiet=2, workers=2, maxlevels=3))" || true; done
 
 # The employees' computers: locked containers without a network (portal/hire.py, `computer`). Whoever may talk to
 # Docker is as strong as root here, and the portal's user may: employees' commands only ever run inside.
