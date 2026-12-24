@@ -2,7 +2,7 @@
 import json
 import re
 
-from portal import knowledge as k
+from portal import howto, knowledge as k
 from portal.brain import Shape
 
 # Asked once, when the company joins.
@@ -37,6 +37,7 @@ PEOPLE = {1: ("Noa נועה", "Michal מיכל"), 2: ("Itai איתי", "Eitan א
 class Line(Shape):
     text: str
     quote: str
+    everyone: bool
 
 
 class Files(Shape):
@@ -70,6 +71,10 @@ must never be done. preferences: how someone likes things. One short sentence pe
 itself, with names instead of "she" or "they".
 - Every line has a quote: the exact words of the owner's answer it comes from, copied letter for letter. Only \
 write lines the answers support. Do not add usual practice, laws or numbers from your own knowledge.
+- everyone: true when any colleague would need the line to do their work right: what the business is, its hours \
+and addresses, who does what, suppliers, rules for the whole company. false when it is only about this \
+employee's own job, and always false for pay, health and anything private.
+- What the company's other employees already know, when you get it, is known to this one too. Don't write it again.
 - about_the_boss: one to three short lines about the person who is hiring, only from the answers.
 - first_message: the employee's first chat message to the person hiring: who they are in one sentence, then one \
 useful question. Under 45 words.
@@ -118,18 +123,21 @@ def a_face(n) -> int:
     return n
 
 
-def write(brain, employee: str, answers: dict) -> tuple:
+def write(brain, employee: str, answers: dict, shared: list = ()) -> tuple:
     """answers -> (profile, what the employee knows). A line whose quote is not in the answers is kept
     but marked unchecked, so the person sees that it was guessed before anyone starts work."""
     told = "\n\n".join(f"{q['ask']}\n{answers[q['id']] or '(no answer)'}" for q in COMPANY + QUESTIONS)
-    f = brain.ask(employee, "hire", SYSTEM, f"<answers>\n{told}\n</answers>", Files)
+    f = brain.ask(employee, "hire", SYSTEM, f"<answers>\n{told}\n</answers>"
+                  + ("\n\n<already_known>\n" + "\n".join(f"- {i['text']}" for i in shared) + "\n</already_known>"
+                     if shared else ""), Files)
     if answers["name"]:
         f.name = answers["name"]
     items, texts = [], [answers[q["id"]] for q in COMPANY + QUESTIONS]
     for kind, lines in (("fact", f.facts), ("rule", f.rules), ("preference", f.preferences)):
         for x in lines:
             if x.text.strip() and not k.secret(x.text):
-                items.append(k.item(items, kind, x.text, "hiring", x.quote, k.said(x.quote, texts)))
+                items.append({**k.item(items, kind, x.text, "hiring", x.quote, k.said(x.quote, texts)),
+                              "everyone": x.everyone})
     for q in f.ask_first[:3]:
         items.append(k.item(items, "open", q, "hiring"))
     profile = {"name": f.name.strip()[:60], "job_title": f.job_title.strip()[:80], "company": f.company.strip()[:120],
@@ -145,7 +153,8 @@ def files(e: dict, settings, work: str) -> dict:
     p = e["profile"]
     return {
         "SOUL.md": k.soul(p),
-        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"]),
+        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", []), howto.index(e.get("skills", []))),
+        **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
         "config.yaml": config(settings, work, p.get("tz", "")),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
     }
@@ -162,9 +171,10 @@ def config(settings, work: str, tz: str = "") -> str:
         "agent": {"reasoning_effort": "high"},
         "timezone": tz,
         "terminal": {"cwd": work},
-        # What an employee may use: remember, look up old conversations, keep a to-do list, write down
-        # how-tos. No shell, files, browser or web until the tools page is real.
+        # What an employee may use: remember, look up old conversations, keep a to-do list, open its
+        # how-tos (written at night, never by itself during the day: hermes_launch.py). No shell, files, browser or web until the tools page is real.
         "platform_toolsets": {"api_server": ["memory", "session_search", "todo", "skills"]},
+        "skills": {"creation_nudge_interval": 0},
         "tools": {"tool_search": {"enabled": "off"}},
         # The notebook only has to last until the night. The pilot's was 2,200 characters: it filled up
         # by day 3 and notes were lost.

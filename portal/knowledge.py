@@ -2,6 +2,7 @@
 is the truth; the files Hermes reads are written from it."""
 import hashlib
 import re
+import secrets
 
 KINDS = {"fact": "What is true here", "rule": "How things are done here",
          "preference": "How people like things", "open": "Still open"}
@@ -10,9 +11,31 @@ KINDS = {"fact": "What is true here", "rule": "How things are done here",
 def item(items: list, kind: str, text: str, source: str, quote: str = "", checked: bool = True) -> dict:
     if kind not in KINDS:
         raise ValueError(kind)
-    n = 1 + max([int(i["id"][1:]) for i in items], default=0)
+    n = 1 + max([int(i["id"][1:]) for i in items if i["id"][0] == "k"], default=0)
     return {"id": f"k{n}", "kind": kind, "text": " ".join(text.split()), "source": source,
             "quote": " ".join(quote.split()), "checked": checked}
+
+
+def for_all(kind: str, text: str, source: str, quote: str = "", by: str = "") -> dict:
+    """A line every employee of the company knows. Its number is random: two employees may add at once.
+    by: the employee who heard it."""
+    return {**item([], kind, text, source, quote), "id": "c" + secrets.token_hex(4), "by": by}
+
+
+def is_for_all(i: dict) -> bool:
+    return i["id"].startswith("c")
+
+
+# Stays with whoever heard it, even when the model thinks everyone should know.
+PRIVATE = re.compile(
+    r"(?<!\w)(salary|salaries|wages?|pay raise|bonus|fired|firing|laid off|sick|illness|pregnan\w*|divorce\w*|"
+    r"between us|confidential|(a|keep it) secret|(don'?t|do not) tell|"
+    r"[ושהבלכמ]{0,3}(שכר|משכורת|משכורות|בונוס|פיטורים|פיטורין|לפטר|פוטר\w*|חולה|מחלה|היריון|הריון|גירושים|גירושין|"
+    r"בינינו|סודי|סוד)|אל ת(ספר|גיד)\w*|לא ל(ספר|הגיד))(?!\w)", re.I)
+
+
+def private(text: str) -> bool:
+    return bool(PRIVATE.search(text))
 
 
 def fresh(profile: dict, items: list, notebook: list) -> list:
@@ -52,17 +75,22 @@ def secret(text: str) -> bool:
     return bool(SECRET.search(text)) or any(_luhn(c) for c in cards)
 
 
-def handbook(profile: dict, items: list, carry: list = ()) -> str:
+def handbook(profile: dict, items: list, carry: list = (), shared: list = (), more: list = ()) -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
            "This is what you know about this business. It was checked, and it is newer than anything you "
            "remember from an older conversation. If something is not here and nobody told you, say that you "
            "don't know it yet and ask.", "", "## Your job", profile["job"]]
+    if shared:
+        out += ["", f"## What everyone at {profile['company']} knows",
+                "If one of your own lines below says something else, this is the right version.",
+                *[f"- {i['text']}" for i in shared]]
+    known = {flat(i["text"]) for i in shared}
     for kind, title in KINDS.items():
-        lines = [f"- {i['text']}" for i in items if i["kind"] == kind]
+        lines = [f"- {i['text']}" for i in items if i["kind"] == kind and flat(i["text"]) not in known]
         if lines:
             out += ["", f"## {title}", *lines]
-    out += ["", "## What you can do today",
+    out += [*more, "", "## What you can do today",
             "You can talk, think, write drafts and remember. You are not connected to any outside tool yet: "
             "no email, calendar, files, payments or office systems. When a task needs one, prepare everything "
             "in the chat (the email text, the table, the checklist) and say clearly that a person has to send "

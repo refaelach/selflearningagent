@@ -11,11 +11,11 @@ from pathlib import Path
 SCHEMA = """
 create table if not exists accounts(
   id text primary key, company text not null, email text not null unique, password text not null, created real,
-  about text not null default '{}', model text not null default '');
+  about text not null default '{}', model text not null default '', shared text not null default '[]');
 create table if not exists logins(token text primary key, account text not null references accounts(id), expires real);
 create table if not exists employees(
   id text primary key, account text not null references accounts(id), status text not null, answers text not null,
-  profile text not null default '{}', knowledge text not null default '[]', carry text not null default '[]',
+  profile text not null default '{}', knowledge text not null default '[]', skills text not null default '[]', carry text not null default '[]',
   session integer not null default 1, nights_on integer not null default 1, slept_to integer not null default 0,
   error text not null default '', created real);
 create table if not exists messages(
@@ -30,7 +30,7 @@ create table if not exists usage(
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
-JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "report", "before"}
+JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "report", "before", "shared", "skills"}
 
 
 def _row(r) -> dict:
@@ -51,10 +51,10 @@ class Store:
         with self._lock, self._db:
             self._db.execute("pragma journal_mode=wal")
             self._db.executescript(SCHEMA)
-            have = [c["name"] for c in self._db.execute("pragma table_info(accounts)")]
-            for column, empty in (("about", "{}"), ("model", "")):
-                if column not in have:
-                    self._db.execute(f"alter table accounts add column {column} text not null default '{empty}'")
+            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
+                                         ("accounts", "shared", "[]"), ("employees", "skills", "[]")):
+                if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
+                    self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
         os.chmod(path, 0o600)
 
     def _all(self, sql: str, *args) -> list:
@@ -107,6 +107,13 @@ class Store:
     def tell(self, account: str, about: dict) -> None:
         self._do("update accounts set about=? where id=?", json.dumps(about, ensure_ascii=False), account)
 
+    def shared(self, account: str) -> list:
+        """What every employee of this company knows."""
+        return self._one("select shared from accounts where id=?", account)["shared"]
+
+    def share(self, account: str, lines: list) -> None:
+        self._do("update accounts set shared=? where id=?", json.dumps(lines, ensure_ascii=False), account)
+
     def put_on(self, email: str, model: str) -> str:
         """The model this company's employees run on; "" = the usual one. -> the company's id."""
         a = self._one("select id from accounts where email=?", email.lower())
@@ -130,19 +137,22 @@ class Store:
                  eid, account, "writing", json.dumps(answers, ensure_ascii=False), time.time())
         return eid
 
+    # An employee always comes with what its whole company knows.
+    WHO = "select e.*, a.shared from employees e join accounts a on a.id=e.account "
+
     def employees(self, account: str = None) -> list:
         if account is None:
-            return self._all("select * from employees order by created")
-        return self._all("select * from employees where account=? order by created", account)
+            return self._all(self.WHO + "order by e.created")
+        return self._all(self.WHO + "where e.account=? order by e.created", account)
 
     def employee(self, eid: str, account: str = None):
         """account: whose employee it must be. None only for the portal's own work (nights, replies)."""
-        e = self._one("select * from employees where id=?", eid)
+        e = self._one(self.WHO + "where e.id=?", eid)
         return e if e and (account is None or e["account"] == account) else None
 
     def update(self, eid: str, **values) -> None:
         cols = [k for k in values if k in {"status", "answers", "profile", "knowledge", "carry", "session",
-                                           "nights_on", "slept_to", "error"}]
+                                           "nights_on", "slept_to", "error", "skills"}]
         if len(cols) != len(values):
             raise KeyError(sorted(set(values) - set(cols)))
         self._do(f"update employees set {', '.join(c + '=?' for c in cols)} where id=?",

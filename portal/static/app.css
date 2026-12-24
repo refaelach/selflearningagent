@@ -99,6 +99,14 @@ dialog p{font-size:20px;line-height:1.35;margin-bottom:24px}
 .part h2{color:var(--soft);margin-bottom:4px}
 .line{display:block;width:100%;padding:7px 0;font-size:19px;line-height:1.4;overflow-wrap:anywhere}
 button.line:hover{background:linear-gradient(var(--c),var(--c));box-shadow:0 0 0 0,-12px 0 var(--c),12px 0 var(--c)}
+.line small{color:var(--soft);font-size:15px;margin-inline-start:12px}
+.how summary{cursor:pointer;list-style:none}
+.how summary::-webkit-details-marker{display:none}
+.how summary::after{content:"+";color:var(--soft);margin-inline-start:12px}
+.how[open] summary::after{content:"−"}
+.how summary:hover{background:var(--c)}
+.how ol{padding-inline-start:26px;display:grid;gap:6px;font-size:18px;margin:4px 0 8px}
+.everyone{padding-bottom:48px}.everyone h2{color:var(--soft)}.everyone .new-line{margin:16px 0 14px}
 form.line{display:grid;gap:6px}
 form.line textarea{font-size:19px;line-height:1.4}
 .guess{padding:18px 0;font-size:clamp(21px,1.9vw,26px);line-height:1.35}

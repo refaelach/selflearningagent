@@ -149,6 +149,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
         given = body.get("answers")
         store.tell(account["id"], hire.clean(given if isinstance(given, dict) else {}, hire.COMPANY))
 
+    def company_knows(request, body, account, e):
+        if request.method == "GET":
+            return store.shared(account["id"])
+        office.company_knows(account["id"], *(str(body.get(f, "")) for f in ("action", "item", "kind", "text")))
+
     # ---- employees ----
 
     def card(e: dict) -> dict:
@@ -174,8 +179,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def employee(request, body, account, e):
         if request.method == "DELETE":
             return office.let_go(e["id"])
-        return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck")},
-                "knowledge": office.fresh(e) + e["knowledge"]}
+        return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
+                "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"],
+                "alone": len(store.employees(e["account"])) < 2}
 
     def files(request, body, account, e):
         if not e["profile"]:
@@ -193,6 +199,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def knowledge(request, body, account, e):
         office.know(e["id"], *(str(body.get(f, "")) for f in ("action", "item", "kind", "text")))
+
+    def how_tos(request, body, account, e):
+        office.edit_howto(e["id"], *(str(body.get(f, "")) for f in ("action", "item", "text")))
 
     def messages(request, body, account, e):
         after = request.query_params.get("after", "0")
@@ -239,6 +248,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/login", api(login, public=True), methods=["POST"]),
         Route("/api/logout", api(logout, public=True), methods=["POST"]),
         Route("/api/company", api(company), methods=["POST"]),
+        Route("/api/company/knowledge", api(company_knows), methods=["GET", "POST"]),
         Route("/api/employees", api(employees), methods=["GET", "POST"]),
         Route("/api/names", api(names), methods=["POST"]),
         Route(one, api(employee), methods=["GET", "DELETE"]),
@@ -247,6 +257,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/again", api(lambda r, b, a, e: office.again(e["id"])), methods=["POST"]),
         Route(one + "/start", api(lambda r, b, a, e: office.start(e["id"])), methods=["POST"]),
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
+        Route(one + "/how-tos", api(how_tos), methods=["POST"]),
         Route(one + "/messages", api(messages)),
         Route(one + "/chat", api(chat), methods=["POST"]),
         Route("/staff/model", api(model, staff=True), methods=["POST"]),

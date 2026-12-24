@@ -41,9 +41,14 @@ class Desk:
             d.mkdir(parents=True, exist_ok=True)
         os.chmod(self.home, 0o700)
         for path, text in hire.files(e, self.settings, str(work)).items():
+            (self.home / path).parent.mkdir(parents=True, exist_ok=True)
             tmp = self.home / (path + ".new")
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, self.home / path)
+        have = {s["id"] for s in e.get("skills", [])}
+        for old in (self.home / "skills").glob("how-*"):
+            if old.name not in have:
+                shutil.rmtree(old, ignore_errors=True)
         user = self.home / "memories" / "USER.md"
         if not user.exists():
             user.write_text(SEP.join(e["profile"].get("boss", [])), encoding="utf-8")
@@ -52,7 +57,7 @@ class Desk:
         """Would this version write this employee other instructions than the ones it has?"""
         new = hire.files(e, self.settings, str(self.home / "work"))
         return any(not (self.home / f).exists() or (self.home / f).read_text(encoding="utf-8") != new[f]
-                   for f in ("SOUL.md", "work/AGENTS.md"))
+                   for f in new if f.endswith(".md"))
 
     def notebook(self) -> list:
         out = []

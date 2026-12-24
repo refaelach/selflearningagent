@@ -13,6 +13,7 @@ from portal.settings import Settings
 from portal.store import Store
 from sleepcycle.config import EMPLOYEE_TEST_MODELS
 
+LOOK_BACK = 14 * 86400             # how far back the night looks for jobs that came up before
 CARRY = 6                          # messages of the last conversation that the next day starts with
 
 
@@ -85,7 +86,7 @@ class Office:
 
     def write(self, eid: str, answers: dict, tz: str) -> None:
         try:
-            profile, items = hire.write(self.brain, eid, answers)
+            profile, items = hire.write(self.brain, eid, answers, self.store.employee(eid)["shared"])
             bad = set(self.building.scan([i["text"] for i in items]))
             items = [i for n, i in enumerate(items) if n not in bad]
             self.store.update(eid, status="review", profile={**profile, "tz": tz}, knowledge=items, error="")
@@ -116,8 +117,15 @@ class Office:
         self.refresh(eid)
 
     def start(self, eid: str) -> None:
+        """What the whole company should know goes to everyone. A line nobody said stays here until it is confirmed."""
         e = self.expect(eid, "review")
-        self.building.desk(eid).write(e)
+        mine, new = [], []
+        for i in e["knowledge"]:
+            everyone = i.pop("everyone", False) and i["checked"] and not k.private(i["text"])
+            (new if everyone else mine).append(i)
+        self.change_shared(e["account"], [k.for_all(i["kind"], i["text"], i["source"], i["quote"], eid) for i in new])
+        self.store.update(eid, knowledge=mine)
+        self.building.desk(eid).write(self.store.employee(eid))
         self.store.update(eid, status="working")
         self.store.say(eid, "employee", e["profile"]["first_message"], channel="web")
 
@@ -134,16 +142,23 @@ class Office:
         e = self.expect(eid, "review", "working")
         if item.startswith("note-"):
             return self.know_note(eid, action, item, kind, text)
-        items, text = e["knowledge"], " ".join(text.split())[:1000]
-        if action != "add" and not any(i["id"] == item for i in items):
+        if item.startswith("c") and action != "own":
+            self.company_knows(e["account"], action, item, kind, text)
+            return self.refresh(eid)
+        items = e["knowledge"]
+        line = next((i for i in items + e["shared"] if i["id"] == item), None)
+        if action != "add" and not line:
             raise ValueError("This line is no longer there.")
+        if action == "share":                      # from one employee to all of them
+            self.change_shared(e["account"], [k.for_all(line["kind"], line["text"], "you", line["quote"], eid)])
+            self.store.update(eid, knowledge=[i for i in items if i["id"] != item])
+            return self.refresh(eid)
+        if action == "own":                        # and back: only this one keeps it
+            self.change_shared(e["account"], [], [line])
+            self.store.update(eid, knowledge=items + [k.item(items, line["kind"], line["text"], "you", line["quote"])])
+            return self.refresh(eid)
         if action != "remove":
-            if not text or kind not in k.KINDS:
-                raise ValueError("Please write a line.")
-            if k.secret(text):
-                raise ValueError("Passwords and card numbers are not kept here.")
-            if self.building.scan([text]):
-                raise ValueError("Please write it as a plain sentence about the work.")
+            text = self.a_line(kind, text)
         if action == "add":
             items.append(k.item(items, kind, text, "you"))
         elif action == "edit":
@@ -153,8 +168,54 @@ class Office:
         self.store.update(eid, knowledge=items)
         self.refresh(eid)
 
+    def a_line(self, kind: str, text: str) -> str:
+        text = " ".join(text.split())[:1000]
+        if not text or kind not in k.KINDS:
+            raise ValueError("Please write a line.")
+        if k.secret(text):
+            raise ValueError("Passwords and card numbers are not kept here.")
+        if self.building.scan([text]):
+            raise ValueError("Please write it as a plain sentence about the work.")
+        return text
+
+    def company_knows(self, account: str, action: str, item: str = "", kind: str = "fact", text: str = "") -> None:
+        """The person's edits of what everyone knows. Each employee gets it with its next message."""
+        old = next((i for i in self.store.shared(account) if i["id"] == item), None)
+        if action != "add" and not old:
+            raise ValueError("This line is no longer there.")
+        new = [] if action == "remove" else [k.for_all(kind, self.a_line(kind, text), "you")]
+        self.change_shared(account, new, [old] if old else [])
+
+    def change_shared(self, account: str, add: list, remove: list = ()) -> None:
+        """All or nothing: when a line to remove was changed by someone else in the meantime, nothing happens."""
+        with self.lock("company " + account):
+            now = self.store.shared(account)
+            if any(i not in now for i in remove):
+                raise ValueError("This line is no longer there.")
+            left = [i for i in now if i not in remove]
+            known = {k.flat(i["text"]) for i in left}
+            self.store.share(account, left + [i for i in add if k.flat(i["text"]) not in known])
+
+    def edit_howto(self, eid: str, action: str, item: str, text: str = "") -> None:
+        """The person changes or deletes a way of doing a job; one step per line."""
+        e = self.expect(eid, "working")
+        old = next((s for s in e["skills"] if s["id"] == item), None)
+        if not old:
+            raise ValueError("This line is no longer there.")
+        if action == "remove":
+            struck = [*e["profile"].get("struck_howtos", []), old["title"]][-30:]
+            self.store.update(eid, skills=[s for s in e["skills"] if s["id"] != item],
+                              profile={**e["profile"], "struck_howtos": struck})
+        else:
+            steps = [self.a_line("rule", x) for x in text[:4000].split("\n") if x.strip()][:20]
+            if not steps:
+                raise ValueError("Please write a line.")
+            self.store.update(eid, skills=[{**s, "steps": steps, "source": "you"} if s["id"] == item else s
+                                           for s in e["skills"]])
+        self.refresh(eid)
+
     def fresh(self, e: dict) -> list:
-        return k.fresh(e["profile"], e["knowledge"], self.building.desk(e["id"]).notebook())
+        return k.fresh(e["profile"], e["knowledge"] + e["shared"], self.building.desk(e["id"]).notebook())
 
     def know_note(self, eid: str, action: str, item: str, kind: str, text: str) -> None:
         """A line from the notebook, corrected or removed by the person. The day's conversation still says it
@@ -164,7 +225,9 @@ class Office:
             line = next((t for t in desk.notebook() if k.fresh({}, [], [t])[0]["id"] == item), None)
             if not line:
                 raise ValueError("This line is no longer there.")
-            if action == "edit" and k.flat(text) != k.flat(line):
+            if action == "share":
+                self.change_shared(e["account"], [k.for_all(kind, self.a_line(kind, line), "you", by=eid)])
+            elif action == "edit" and k.flat(text) != k.flat(line):
                 self.know(eid, "add", kind=kind, text=text)
             elif action != "remove":
                 return
@@ -173,15 +236,16 @@ class Office:
                                             "struck": [*e["profile"].get("struck", []), line][-30:]})
             self.refresh(eid)
 
-    def refresh(self, eid: str, carry: bool = True) -> None:
+    def refresh(self, eid: str, before: int = 0) -> None:
         """New files, and a new conversation for Hermes: it reads its files once, when one starts. The
-        end of the old conversation goes into the handbook, so nobody has to repeat themselves."""
+        end of the old conversation goes into the handbook, so nobody has to repeat themselves. before: the
+        message that is about to be answered, which is not part of the old one."""
         e = self.store.employee(eid)
         if e["status"] != "working":
             return
-        last = [{"who": m["who"], "text": m["text"]} for m in self.store.messages(eid, limit=CARRY)
-                if m["status"] == "done"]
-        self.store.update(eid, session=e["session"] + 1, carry=last if carry else e["carry"])
+        last = [{"who": m["who"], "text": m["text"]} for m in self.store.messages(eid, limit=CARRY + 10 * bool(before))
+                if m["status"] == "done" and not (before and m["id"] >= before)][-CARRY:]
+        self.store.update(eid, session=e["session"] + 1, carry=last)
         self.building.desk(eid).write(self.store.employee(eid))
 
     # ---- talking ----
@@ -207,16 +271,19 @@ class Office:
         if not text or len(text) > 8000:
             raise ValueError("Please write a message of up to 8,000 characters.")
         self.expect(eid, "working")
-        self.store.say(eid, "person", text, channel=channel)
+        asked = self.store.say(eid, "person", text, channel=channel)
         mid, parts = self.store.say(eid, "employee", "", "typing", channel), queue.Queue()
-        threading.Thread(target=self._answer, args=(eid, mid, text, parts), daemon=True).start()
+        threading.Thread(target=self._answer, args=(eid, asked, mid, text, parts), daemon=True).start()
         return mid, parts
 
-    def _answer(self, eid: str, mid: int, text: str, parts: queue.Queue) -> None:
+    def _answer(self, eid: str, asked: int, mid: int, text: str, parts: queue.Queue) -> None:
         did, status, final = [], "failed", "Something went wrong. Please try again."
         try:
             with self.lock(eid):
                 e = self.store.employee(eid)
+                if self.building.desk(eid).outdated(e):     # the company knows something new since the last message
+                    self.refresh(eid, before=asked)
+                    e = self.store.employee(eid)
                 before = next((m["text"] for m in reversed(self.store.messages(eid, limit=30))
                                if m["who"] == "employee" and m["status"] == "done" and m["id"] < mid), text)
                 for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", k.in_its_language(text, before)):
@@ -254,19 +321,27 @@ class Office:
             day = [m for m in self.store.messages(eid, e["slept_to"], 1000) if m["status"] == "done"]
             if not any(m["who"] == "person" for m in day):
                 return self.store.end_night(nid, "quiet", {"summary": "Nobody talked to me since the last night."})
-            r = night.dream(self.brain, e, day, desk.notebook(), self.today(e).isoformat(), self.building.scan)
-            new, forget = r.pop("knowledge"), r.pop("forget")
+            earlier = [m["text"] for m in self.store.messages(eid, 0, 400) if m["who"] == "person"
+                       and m["id"] <= e["slept_to"] and m["created"] > time.time() - LOOK_BACK]
+            r = night.dream(self.brain, e, day, desk.notebook(), self.today(e).isoformat(), self.building.scan, earlier)
+            new, shared, skills, forget = (r.pop(f) for f in ("knowledge", "shared", "skills", "forget"))
+            mine = lambda x: (x["knowledge"], x["skills"], x["profile"].get("struck"), x["profile"].get("struck_howtos"))
             with self.lock(eid):
                 now = self.store.employee(eid)
-                if r["status"] == "kept" and (now["knowledge"], now["profile"].get("struck")) != (
-                        e["knowledge"], e["profile"].get("struck")):
-                    return self.store.end_night(nid, "failed", {
-                        "summary": "You changed what I know while I was asleep, so I kept your version."})
+                changed = {"summary": "You changed what I know while I was asleep, so I kept your version."}
+                if r["status"] == "kept" and mine(now) != mine(e):
+                    return self.store.end_night(nid, "failed", changed)
                 before = {}
                 if r["status"] == "kept":
+                    added, gone = [i for i in shared if i not in e["shared"]], [i for i in e["shared"] if i not in shared]
+                    try:
+                        self.change_shared(e["account"], added, gone)
+                    except ValueError:
+                        return self.store.end_night(nid, "failed", changed)
                     desk.stop()                    # Hermes writes the same notebook; it wakes on a message
-                    before = {"knowledge": e["knowledge"], "after": new, "notebook": desk.forget(forget)}
-                    self.store.update(eid, knowledge=new)
+                    before = {"knowledge": e["knowledge"], "after": new, "notebook": desk.forget(forget),
+                              "skills": e["skills"], "skills_after": skills, "added": added, "gone": gone}
+                    self.store.update(eid, knowledge=new, skills=skills)
                     if r["morning"]:               # before refresh, so that the new conversation knows it
                         self.store.say(eid, "employee", r["morning"])
                     self.refresh(eid)
@@ -286,13 +361,20 @@ class Office:
             raise ValueError("Only the last night that was kept can be undone.")
         with self.lock(eid):
             e, desk = self.store.employee(eid), self.building.desk(eid)
-            old, after = kept["before"]["knowledge"], kept["before"]["after"]
-            now = {i["id"] for i in e["knowledge"]}
-            mine = [i for i in e["knowledge"] if i["source"] == "you" and i not in old]     # the person's
-            gone = {i["id"] for i in after} - now | {i["id"] for i in mine}                 # edits since stay
+            was = kept["before"]
+
+            def back(old: list, after: list, now: list) -> list:
+                mine = [i for i in now if i["source"] == "you" and i not in old]                 # the person's
+                gone = {i["id"] for i in after} - {i["id"] for i in now} | {i["id"] for i in mine}    # edits since stay
+                return [i for i in old if i["id"] not in gone] + mine
+
             desk.stop()
-            desk.remember(kept["before"]["notebook"])
-            self.store.update(eid, knowledge=[i for i in old if i["id"] not in gone] + mine)
+            desk.remember(was["notebook"])
+            self.store.update(eid, knowledge=back(was["knowledge"], was["after"], e["knowledge"]),
+                              skills=back(was.get("skills", []), was.get("skills_after", []), e["skills"]))
+            added = was.get("added", [])
+            if all(i in e["shared"] for i in added):       # else someone changed these lines since: theirs stay
+                self.change_shared(e["account"], was.get("gone", []), added)
             self.refresh(eid)
             self.store.end_night(nid, "undone", kept["report"], kept["before"])
 

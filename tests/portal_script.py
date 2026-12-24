@@ -72,6 +72,8 @@ def reply(body: dict):
     shape = set(((body.get("output_config") or {}).get("format") or {}).get("schema", {}).get("properties", {}))
     if "ask_first" in shape:
         return json.dumps(HEBREW_FILES if re.search("[א-ת]", said) else FILES)
+    if "how_tos" in shape:
+        return json.dumps({"how_tos": []})
     if "changes" in shape:
         return json.dumps(REVIEW)
     if "questions" in shape:
@@ -97,6 +99,11 @@ def reply(body: dict):
                         {"action": "add", "content": "Gloves are ordered from Shva Medical."},
                         {"action": "add", "content": "Maya answers fastest in the morning."}]}}]
             return back
+    if "Write the order summary" in said:
+        return [{"type": "tool_use", "id": "toolu_2", "name": "skill_view", "input": {"name": "how-1a2b3c"}}]
+    results = [b for m in body["messages"][-1:] if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_result"]
+    if any("Start with the total" in json.dumps(b) for b in results):
+        return "Opened: " + json.dumps(results[0]["content"])
     if any(b["type"] == "tool_result" for m in body["messages"][-1:] if isinstance(m["content"], list)
            for b in m["content"]):
         return DAY[0][1]
@@ -129,3 +136,9 @@ HEBREW_FILES = {
     "preferences": [], "about_the_boss": ["מאיה לוי היא הבעלים של המרפאה, והיא גייסה אותי."],
     "first_message": "היי מאיה, אני נועה, מנהלת המשרד החדשה. אילו חשבוניות הכי דחופות כרגע?",
     "ask_first": ["עד איזה יום עומר צריך לקבל את החשבוניות?"]}
+
+for _files in (FILES, HEBREW_FILES):           # what this one employee knows; other tests share lines on purpose
+    for _line in _files["facts"] + _files["rules"]:
+        _line["everyone"] = False
+for _change in REVIEW["changes"]:
+    _change["everyone"] = False

@@ -3,8 +3,9 @@
   python hermes_launch.py run    the employee's gateway (chat over HTTP on 127.0.0.1)
   python hermes_launch.py scan   stdin: JSON list of texts; stdout: the positions Hermes would block
 
-Hermes is used as it is; the one thing set here is that the newest Claude models can't have thinking
-turned off, which this Hermes version does not know yet (it would send the setting and get an error)."""
+Hermes is used as it is, but for two things. The newest Claude models can't have thinking turned off, which
+this Hermes version does not know yet (it would send the setting and get an error). And an employee opens its
+how-tos but does not write them itself: they are written at night, tested, and shown to the customer."""
 import json
 import sys
 
@@ -14,6 +15,9 @@ THINKING_ALWAYS_ON = ("claude-opus-5-6", "claude-sonnet-5-6")
 def run() -> None:
     from agent import anthropic_adapter as a
     a._MANDATORY_THINKING_CLAUDE_SUBSTRINGS += THINKING_ALWAYS_ON
+    import tools.skill_manager_tool  # noqa: F401  (registers the tool, so that it can be taken away)
+    from tools.registry import registry
+    registry.deregister("skill_manage")
     sys.argv = ["hermes", "gateway", "run"]
     from hermes_cli.main import main
     main()

@@ -9,7 +9,7 @@ pytest.importorskip("pydantic")
 pytest.importorskip("httpx")
 from starlette.testclient import TestClient
 
-from portal import hire, knowledge as k, night
+from portal import hire, howto, knowledge as k, night
 from portal.app import create
 from portal.brain import BrainError
 from portal.office import Office
@@ -37,6 +37,8 @@ class FakeBrain:
         if got is None:
             got = json.loads(story.reply({"messages": [{"role": "user", "content": prompt}], "output_config": {
                 "format": {"schema": shape.model_json_schema()}}}))
+        for c in got.get("changes", []) if isinstance(got, dict) else []:
+            c.setdefault("everyone", False)
         return shape.model_validate(got)
 
 
@@ -426,6 +428,207 @@ def test_a_restart_leaves_nothing_hanging(tmp_path):
     assert o.store.messages(eid)[-1]["status"] == "failed" and o.store.nights(eid)[0]["status"] == "failed"
 
 
+# ---- what everyone at the company knows ----
+
+def colleague(o, eid, **answers) -> str:
+    """A second employee of the same company."""
+    new = o.hire(o.store.employee(eid)["account"], {**story.ANSWERS, "name": "Itai", **answers}, "Asia/Jerusalem")
+    until(lambda: o.store.employee(new)["status"] != "writing")
+    o.start(new)
+    return new
+
+
+def book(tmp_path, eid) -> str:
+    return (tmp_path / "employees" / eid / "work/AGENTS.md").read_text()
+
+
+def for_all(text="Omer gets all invoices by the 25th of each month.", **more) -> dict:
+    return {"changes": [{"action": "add", "target": "", "kind": "rule", "text": text, "everyone": True,
+                         "quote": "Omer needs all invoices by the 25th of each month", **more}], "notes": [], "summary": "x"}
+
+
+def test_what_one_is_told_reaches_everyone_at_the_company(tmp_path):
+    o = office(tmp_path, FakeBrain(Review=for_all()))
+    noa = hired(o)
+    itai, stranger = colleague(o, noa), hired(o)
+    day(o, noa)
+    talk(o, itai, "Good morning")
+    was = o.store.employee(itai)
+    assert "25th" not in book(tmp_path, itai)
+    o.sleep(noa, wait=True)
+    n, e = o.store.nights(noa)[0], o.store.employee(noa)
+    assert n["status"] == "kept" and [(i["text"][:4], i["by"]) for i in e["shared"]] == [("Omer", noa)]
+    assert not any("25th" in i["text"] for i in e["knowledge"]) and "What everyone at Carmel Dental knows" in book(tmp_path, noa)
+    talk(o, itai, "When does Omer need the invoices?")                      # picked up with the next message
+    now = o.store.employee(itai)
+    assert now["session"] == was["session"] + 1 and "- Omer gets all invoices by the 25th" in book(tmp_path, itai)
+    assert [m["text"] for m in now["carry"]][-2:] == ["Good morning", "Got it: Good morning"]     # not the new question
+    talk(o, itai, "Thanks")
+    assert o.store.employee(itai)["session"] == now["session"]              # nothing new: the conversation goes on
+    talk(o, stranger, "Hello")
+    assert "25th" not in book(tmp_path, stranger) and o.store.employee(stranger)["shared"] == []
+    o.undo(noa, n["id"])
+    assert o.store.employee(itai)["shared"] == []
+
+
+@pytest.mark.parametrize("text", ["Dana's salary goes up in January.", "דנה חולה עד סוף החודש.", "השכר של עומר עולה."])
+def test_private_things_stay_with_whoever_heard_them(tmp_path, text):
+    o = office(tmp_path, FakeBrain(Review=for_all(text)))
+    eid = hired(o)
+    day(o, eid)
+    o.sleep(eid, wait=True)
+    e = o.store.employee(eid)
+    assert e["shared"] == [] and e["knowledge"][-1]["text"] == text
+
+
+def test_said_in_confidence_is_private_and_ordinary_words_are_not():
+    review = night.Review.model_validate(for_all("Dana moves to Haifa.", quote="Dana moves to Haifa"))
+    new = lambda said: night.apply([], review, [said], "night x")[0][0]["id"][0]
+    assert new("Dana moves to Haifa, but that stays between us.") == "k" and new("Dana moves to Haifa.") == "c"
+    assert not any(map(k.private, ["We rented a van.", "שכרנו רכב חדש.", "Omer runs payroll.", "החולצות מגיעות ביום שני."]))
+    company = [k.for_all("fact", "Dana runs the front desk.", "hiring")]       # a private change takes nothing from others
+    review = night.Review.model_validate(for_all("Dana is sick until May.", action="replace", target=company[0]["id"], quote="Dana is sick"))
+    out, done, _ = night.apply(company, review, ["Dana is sick until May"], "night x")
+    assert out[0] == company[0] and out[1]["id"] == "k1"
+
+
+def test_the_person_decides_who_knows(tmp_path):
+    o = office(tmp_path)
+    noa = hired(o)
+    itai, account = colleague(o, noa), o.store.employee(noa)["account"]
+    o.know(noa, "share", "k2")
+    line = o.store.shared(account)[0]
+    assert line["text"] == "The clinic closes at 18:00." and "k2" not in [i["id"] for i in o.store.employee(noa)["knowledge"]]
+    o.know(itai, "edit", line["id"], "fact", "The clinic closes at 19:00.")     # from any employee's page
+    assert [i["text"] for i in o.store.shared(account)] == ["The clinic closes at 19:00."]
+    assert "closes at 19:00" in book(tmp_path, itai)
+    o.company_knows(account, "add", text="Parking is behind the clinic.")          # and from the company's own page
+    o.company_knows(account, "add", text="Parking is behind the clinic.")
+    assert len(o.store.shared(account)) == 2
+    o.know(noa, "own", o.store.shared(account)[0]["id"])
+    assert [i["text"] for i in o.store.shared(account)] == ["Parking is behind the clinic."]
+    assert o.store.employee(noa)["knowledge"][-1]["text"] == "The clinic closes at 19:00."
+    for bad in (("edit", "c-gone", "fact", "x"), ("add", "", "fact", "The password is 1234")):
+        with pytest.raises(ValueError):
+            o.company_knows(account, *bad)
+    notes = tmp_path / "employees" / noa / "memories/MEMORY.md"
+    notes.write_text("Tzipora approves buying.")
+    o.know(noa, "share", o.fresh(o.store.employee(noa))[0]["id"])                # a line straight from the chat
+    assert o.store.shared(account)[-1]["text"] == "Tzipora approves buying." and notes.read_text() == ""
+
+
+def test_company_lines_from_hiring_are_for_everyone(tmp_path):
+    lines = [{**x, "everyone": True} for x in story.FILES["facts"]]
+    o = office(tmp_path, FakeBrain(Files={**story.FILES, "facts": lines}))
+    eid = hired(o)
+    e = o.store.employee(eid)
+    assert [i["text"][:12] for i in e["shared"]] == ["Carmel Denta", "The clinic c", "Dana runs th", "Omer is the "]
+    assert "The clinic is closed on Saturday." in [i["text"] for i in e["knowledge"]]      # guessed: not before it's confirmed
+    colleague(o, eid)
+    assert len(o.store.employee(eid)["shared"]) == 4
+    assert "- Omer is the accountant." in [p for s, p in o.brain.asked if s == "Files"][1].split("<already_known>")[1]
+
+
+def test_two_nights_at_once_do_not_overwrite_each_other(tmp_path):
+    o = office(tmp_path)
+    account = o.store.employee(hired(o))["account"]
+    a, b = k.for_all("fact", "A.", "you"), k.for_all("fact", "B.", "you")
+    o.change_shared(account, [a])
+    o.change_shared(account, [b], [a])
+    with pytest.raises(ValueError):
+        o.change_shared(account, [k.for_all("fact", "C.", "you")], [a])          # someone was first
+    assert [i["text"] for i in o.store.shared(account)] == ["B."]
+
+
+# ---- how-tos ----
+
+HOW = {"action": "add", "target": "", "why": "taught", "title": "Order summary", "when": "Someone asks for a summary of orders.",
+       "steps": ["Start with the total.", "One line per supplier."], "quotes": ["we order gloves from Shva Medical"]}
+JOBS = {"jobs": [{"request": "Summarize: 3 boxes, 100 each.", "checks": ["starts with the total", "one line per supplier"]}] * 2}
+
+
+class Working(FakeBrain):
+    """Its work has what the how-to asks for only when it has the how-to (or always, or never)."""
+
+    def __init__(self, how=HOW, good=lambda system: "How you do this job" in system, **also):
+        super().__init__(HowTos={"how_tos": [how] if how else []}, Jobs=JOBS, **also)
+        self.good = good
+
+    def ask(self, employee, kind, system, prompt, shape, effort="medium"):
+        if shape is howto.Work:
+            self.also["Work"] = {"reply": "GOOD" if self.good(system) else "POOR"}
+        if shape is howto.Checks:
+            first, second = (("GOOD" in x) for x in prompt.split("<second>"))
+            self.also["Checks"] = {"checks": [{"number": n, "first": first, "second": second} for n in (1, 2)]}
+        return super().ask(employee, kind, system, prompt, shape, effort)
+
+
+def learned(tmp_path, brain):
+    o = office(tmp_path, brain)
+    eid = hired(o)
+    day(o, eid)
+    o.sleep(eid, wait=True)
+    return o, eid, o.store.nights(eid)[0], o.store.employee(eid)
+
+
+def test_a_way_of_working_is_learned_shown_and_can_be_changed(tmp_path):
+    o, eid, n, e = learned(tmp_path, Working())
+    s, home = e["skills"][0], tmp_path / "employees" / eid
+    assert n["report"]["how_tos"][0]["status"] == "kept" and n["report"]["how_tos"][0]["test"]["with"] == 4
+    file = home / "skills" / s["id"] / "SKILL.md"
+    assert f"name: {s['id']}\n" in file.read_text() and "1. Start with the total." in file.read_text()
+    assert f"- {s['id']}: Order summary. Someone asks" in book(tmp_path, eid)
+    assert "Order summary" in next(p for x, p in o.brain.asked if x == "Review").split("<how_tos>")[1]     # not again as lines
+    assert "How I do this job from now on, Order summary" in o.brain.asked[-1][1]
+    o.edit_howto(eid, "edit", s["id"], "Start with the total.\n\nThen the date.")
+    assert "2. Then the date." in file.read_text()
+    with pytest.raises(ValueError):
+        o.edit_howto(eid, "edit", s["id"], "The password is 1234")
+    o.undo(eid, n["id"])
+    assert o.store.employee(eid)["skills"][0]["steps"][1] == "Then the date."          # the person's version stays
+    o.edit_howto(eid, "remove", s["id"])
+    assert not file.exists() and "How you do some jobs" not in book(tmp_path, eid)
+    assert o.store.employee(eid)["profile"]["struck_howtos"] == ["Order summary"]
+    talk(o, eid, "From now on we order gloves from Shva Medical, not Medline.")
+    o.sleep(eid, wait=True)
+    assert o.store.nights(eid)[0]["report"]["how_tos"][0]["why"] == "the person deleted this"
+
+
+def test_an_undone_night_takes_its_how_to_back(tmp_path):
+    o, eid, n, e = learned(tmp_path, Working())
+    o.undo(eid, n["id"])
+    assert o.store.employee(eid)["skills"] == [] and not list((tmp_path / "employees" / eid / "skills").glob("how-*"))
+
+
+@pytest.mark.parametrize("good", [lambda s: True, lambda s: False, lambda s: "How you do this job" not in s])
+def test_a_how_to_that_does_not_help_is_not_kept(tmp_path, good):
+    o, eid, n, e = learned(tmp_path, Working(good=good))
+    assert e["skills"] == [] and n["report"]["how_tos"][0]["status"] == "not kept" and n["status"] == "kept"
+
+
+def test_a_how_to_alone_is_a_kept_night_and_its_failure_costs_nothing(tmp_path):
+    quiet = {"changes": [], "notes": [], "summary": ""}
+    o, eid, n, e = learned(tmp_path / "a", Working(Review=quiet))
+    assert n["status"] == "kept" and len(e["skills"]) == 1 and "Shva" in o.store.messages(eid)[-1]["text"]
+    o, eid, n, e = learned(tmp_path / "b", Working(Work=None, Checks=None, how=None))
+    assert n["status"] == "kept" and e["skills"] == []
+    o, eid, n, e = learned(tmp_path / "c", FakeBrain(HowTos=BrainError("The model is busy.")))
+    assert n["status"] == "kept" and n["report"]["how_tos"][0]["status"] == "failed"
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"quotes": ["start with the grand total"]}, "nobody said this"), ({"quotes": []}, "nobody said this"),
+    ({"quotes": ["the week before last"]}, "not from today"), ({"why": "repeated"}, "asked for only once"),
+    ({"why": "repeated", "quotes": ["totals come first", "the week before last"]}, ""),
+    ({"action": "replace", "target": "how-0"}, "the how-to it changes does not exist"), ({"steps": ["One."]}, "empty"),
+    ({"steps": ["Total.", "The password is 1234."]}, "a password or card number"),
+    ({"title": "Old one"}, "the person deleted this"), ({"title": "Rota"}, "already there")])
+def test_which_how_tos_are_not_even_tried(change, why):
+    h = howto.HowTo.model_validate({**HOW, "quotes": ["totals come first"], **change})
+    today, before = ["Remember, totals come first"], ["As I said the week before last"]
+    assert howto.refuse(h, [{"id": "how-1", "title": "Rota"}], today + before, today, ["old one"], lambda t: []) == why
+
+
 # ---- the web ----
 
 @pytest.fixture
@@ -487,7 +690,18 @@ def test_another_company_sees_nothing(web):
             assert two.request(m, path, **kw).status_code == 404, (m, path)
             assert stranger.request(m, path, **kw).status_code == 401, (m, path)
             seen += 1
-    assert seen == 9 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+    assert seen == 10 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+
+
+def test_company_lines_over_the_web(web):
+    one, two, eid, _ = web
+    at = "/api/company/knowledge"
+    assert one.post(at, json={"action": "add", "kind": "fact", "text": "Parking is behind the clinic."}).status_code == 200
+    line = one.get(at).json()[0]
+    assert line["text"] == "Parking is behind the clinic." and line in one.get(f"/api/employees/{eid}").json()["knowledge"]
+    assert two.get(at).json() == [] and two.post(at, json={"action": "remove", "item": line["id"]}).status_code == 400
+    assert one.get(at).json() == [line] and TestClient(web[3]).get(at).status_code == 401
+    assert one.get(f"/api/employees/{eid}").json()["alone"] is True
 
 
 def test_signing_up_and_in(web):

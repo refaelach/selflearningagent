@@ -150,8 +150,18 @@ function joining(first) {
       if (!first) toast(t('Saved. Anyone you hire from now on will know this.'));
       go('/');
     }) }, h('.story', {}, h('p', {}, fill('Hi, I’m [you]')), h('p', {}, fill('We’re {company}: [business]', v)), h('p', {}, fill('On the team: [people]'))),
-      h('.row', {}, h('button.go', {}, first ? t('Next') : t('Save'))))), wall()));
+      h('.row', {}, h('button.go', {}, first ? t('Next') : t('Save')))), !first && everyone()), wall()));
   if (first) $('q-you').focus();
+}
+// What every employee knows, on the company's own page.
+function everyone() {
+  const list = h('div'), box = h('section.everyone', {}, h('h2', {}, t('What everyone here knows')), list), at = 'company/knowledge';
+  const draw = async () => {
+    const all = await api(at);
+    list.replaceChildren(adding(t('Something everyone should know'), at, draw), ...all.map(i => line({ at }, i, draw)));
+  };
+  draw().catch(x => toast(x.message));
+  return box;
 }
 async function hiring(first) {
   const saved = {}, { b, fill, keep, send } = telling(me.questions.filter(q => q.id !== 'job'), 'hire', saved);
@@ -208,14 +218,22 @@ async function letGo(e) {
 }
 
 const PARTS = { fact: 'About us', rule: 'How we work', preference: 'What people like', open: 'Still not clear' };
-// One line of what they know. Press it to change it.
+const forAll = i => i.id[0] === 'c';            // known to everyone at the company
+function adding(label, at, reload) {
+  const box = h('input', { id: 'add', dir: 'auto', placeholder: label, ariaLabel: label, maxLength: 1000 });
+  return h('form.new-line', { onsubmit: act(async () => { if (box.value.trim()) { await api(at, { action: 'add', kind: 'fact', text: box.value }); await reload(); $('add').focus(); } }) }, box, h('button.link', {}, t('Add')));
+}
+// One line of what they know. Press it to change it. e.at: where its changes go.
 function line(e, i, reload, open) {
-  const call = b => api(`employees/${e.id}/knowledge`, { item: i.id, kind: i.kind, ...b }).then(reload);
-  const view = h('button.line', { dir: 'auto', title: t('Press to change'), onclick: () => edit() }, i.text.replace(/^Find out: /, ''));
+  const call = b => api(e.at || `employees/${e.id}/knowledge`, { item: i.id, kind: i.kind, ...b }).then(reload);
+  const team = e.id && !e.alone && e.status === 'working' && i.kind !== 'open';     // a second employee to share it with
+  const view = h('button.line', { dir: 'auto', title: t('Press to change'), onclick: () => edit() }, i.text.replace(/^Find out: /, ''),
+    team && forAll(i) && h('small', { dir: lang === 'he' ? 'rtl' : 'ltr' }, t('everyone')));
   const edit = back => {
     const box = h('textarea', { rows: 1, value: i.text, dir: 'auto', ariaLabel: t('Line'), maxLength: 1000 });
     const form = h('form.line', { onsubmit: act(() => call({ action: 'edit', text: box.value })) }, box,
       h('.row', {}, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: () => form.replaceWith(back || view) }, t('Cancel')),
+        team && h('button.link', { type: 'button', onclick: act(() => call({ action: forAll(i) ? 'own' : 'share' })) }, forAll(i) ? t('Only {name}', e) : t('Tell everyone')),
         h('button.link.end', { type: 'button', onclick: act(() => call({ action: 'remove' })) }, t('Delete'))));
     box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); } if (ev.key === 'Escape') form.replaceWith(back || view); });
     (back || view).replaceWith(form); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
@@ -227,11 +245,27 @@ function line(e, i, reload, open) {
   return ask;
 }
 const guessed = i => !i.checked && i.kind !== 'open';
-const recent = i => i.source === 'chat' || i.source.startsWith('night ') && Date.now() - Date.parse(i.source.slice(6)) < 7 * 864e5;
+const recent = i => i.source === 'chat' || i.mine !== false && i.source.startsWith('night ') && Date.now() - Date.parse(i.source.slice(6)) < 7 * 864e5;
 function lines(e, reload) {
   const part = (title, items) => items.length > 0 && h('section.part', {}, h('h2', {}, title), items.map(i => line(e, i, reload)));
+  e.knowledge.forEach(i => { i.mine = !forAll(i) || i.by === e.id; });      // new from a chat with this one
   const rest = e.knowledge.filter(i => !guessed(i) && !recent(i));
   return [part(t('New from your chats'), e.knowledge.filter(recent)), ...Object.entries(PARTS).map(([kind, title]) => part(t(title), rest.filter(i => i.kind === kind)))];
+}
+// How they do whole jobs: the steps open on a press, and can be changed like a line.
+function howTos(e, reload) {
+  const one = s => {
+    const call = b => api(`employees/${e.id}/how-tos`, { item: s.id, ...b }).then(reload), box = h('details.how');
+    const steps = h('div', {}, h('ol', { dir: 'auto' }, s.steps.map(x => h('li', {}, x))), h('button.link', { onclick: () => edit() }, t('Change')));
+    const edit = () => {
+      const text = h('textarea', { rows: s.steps.length + 1, value: s.steps.join('\n'), dir: 'auto', ariaLabel: s.title, maxLength: 4000 });
+      const form = h('form.line', { onsubmit: act(() => call({ action: 'edit', text: text.value })) }, text, h('.row', {}, h('button.link', {}, t('Save')),
+        h('button.link', { type: 'button', onclick: () => form.replaceWith(steps) }, t('Cancel')), h('button.link.end', { type: 'button', onclick: act(() => call({ action: 'remove' })) }, t('Delete'))));
+      steps.replaceWith(form); text.focus();
+    };
+    box.append(h('summary.line', { dir: 'auto' }, s.title), steps); return box;
+  };
+  return e.how_tos.length > 0 && h('section.part', {}, h('h2', {}, t('How {name} does things', e)), e.how_tos.map(one));
 }
 const guesses = (e, reload) => e.knowledge.some(guessed) && h('section.part', {}, h('h2', {}, t('I guessed this. Is it right?')), e.knowledge.filter(guessed).map(i => line(e, i, reload, true)));
 function about(e) {                              // name, face, job: closed until asked for
@@ -255,10 +289,9 @@ const review = (first, paper) => redraw(first, paper, (e, reload) => paper.repla
   guesses(e, reload), lines(e, reload), about(e),
   h('.stick', {}, h('button.go', { onclick: act(async () => { await api(`employees/${e.id}/start`, {}); go('/e/' + e.id + '/chat'); }) }, t('Let’s get to work'))))));
 const know = (first, paper) => redraw(first, paper, (e, reload) => {
-  const box = h('input', { id: 'add', dir: 'auto', placeholder: t('Something else {name} should know', e), ariaLabel: t('Something else {name} should know', e), maxLength: 1000 });
   paper.replaceChildren(h('.sheet', {}, h('h1', {}, t('What {name} knows', e)),
-    h('form.new-line', { onsubmit: act(async () => { if (box.value.trim()) { await api(`employees/${e.id}/knowledge`, { action: 'add', kind: 'fact', text: box.value }); await reload(); $('add').focus(); } }) }, box, h('button.link', {}, t('Add'))),
-    guesses(e, reload), lines(e, reload), about(e)));
+    adding(t('Something else {name} should know', e), `employees/${e.id}/knowledge`, reload),
+    guesses(e, reload), howTos(e, reload), lines(e, reload), about(e)));
 });
 
 const TOOLS = ['Email', 'Calendar', 'Files', 'Payroll', 'Invoices'];

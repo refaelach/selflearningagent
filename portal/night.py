@@ -9,11 +9,14 @@ it goes over the day, writes down what changed, and is tested before anything is
               one second try with the mistakes shown; otherwise yesterday's handbook stays
   6. morning  the employee says in the chat what it now knows, so a mistake can be corrected there
 
+A line can be for the whole company: then every employee knows it from the next message on. Before all this the
+employee writes down how whole jobs are done (howto.py).
+
 No answer key from outside: the quiz comes from the day itself."""
 import random
 from typing import Literal
 
-from portal import knowledge as k
+from portal import howto, knowledge as k
 from portal.brain import BrainError, Shape
 
 KIND = Literal["fact", "rule", "preference", "open"]
@@ -25,6 +28,7 @@ class Change(Shape):
     kind: KIND
     text: str
     quote: str
+    everyone: bool
 
 
 class Note(Shape):
@@ -81,11 +85,18 @@ new line.
 dates and addresses, exactly as given. Never guess one.
 - quote: the exact words a person (not you) said today, or the notebook line, that this comes from. Copied \
 letter for letter, in the original language.
+- everyone: true when any colleague at the company would need this line to do their work right: people and what \
+they do, suppliers, hours, addresses, rules for the whole company. false when it is about your own job only, \
+about how one person likes to work with you, or an open job. Always false for pay, health, complaints about \
+someone and anything told in confidence. If you are not sure, false.
+- Lines whose id starts with c are known to everyone at the company. Change them the same way when they are no \
+longer right.
+- how_tos, when you get it: whole jobs whose way of doing is written down separately. Don't repeat it in lines.
 - When two things said today disagree, the later one counts.
 - struck_out, when you get it: lines you had noted today and the person corrected or deleted afterwards. That \
 is newer than the conversation. Never write them down again, in any wording.
 - Never write down passwords, card numbers or anything about someone's health.
-- notes: for every line of your notebook, by number: "in the handbook" if the handbook will now hold it, \
+- notes: for every line of your notebook, by number: "in the handbook" if the handbook or a how-to will now hold it, \
 "outdated" if it is no longer true, otherwise "keep".
 - summary: what you learned today, to the person you work for, one or two short sentences, no lists.
 Few good lines are better than many. An ordinary day may have none. Write in the language of the conversation."""
@@ -125,29 +136,36 @@ def listed(items: list) -> str:
     return "\n".join(f"{i['id']} ({i['kind']}): {i['text']}" for i in items) or "(empty)"
 
 
-def apply(items: list, review: Review, said: list, source: str, scan=lambda texts: [], struck=()) -> tuple:
-    """-> (the new list, what changed, what was dropped and why)."""
+def apply(items: list, review: Review, said: list, source: str, scan=lambda texts: [], struck=(), by: str = "") -> tuple:
+    """items: the employee's own lines and the company's. -> (the new list, what changed, what was dropped and why)."""
     out, done, dropped = [dict(i) for i in items], [], []
     blocked = {n for n in scan([c.text for c in review.changes])}
     for n, c in enumerate(review.changes):
-        old = next((i for i in out if i["id"] == c.target), None)
+        old = next((i for i in out if i["id"] == c.target), None) if c.action != "add" else None
         text = " ".join(c.text.split())
+        hush = k.private(text) or any(k.private(t) for t in said if k.said(c.quote, [t]))
+        everyone = c.kind != "open" and not hush and (c.everyone or bool(old and k.is_for_all(old)))
+        same = next((i for i in out if c.action == "add" and k.flat(i["text"]) == k.flat(text)), None)
+        if same and everyone and not k.is_for_all(same):
+            old, same = same, None                # known to one, and now it is for all: it moves
         why = ("nobody said this" if not k.said(c.quote, said)
                else "the line it changes does not exist" if c.action != "add" and not old
                else "empty" if c.action != "remove" and not text
                else "the person struck this out" if text and k.flat(text) in map(k.flat, struck)
                else "a password or card number" if k.secret(text)
                else "not a plain sentence about the work" if n in blocked
-               else "already known" if c.action == "add" and any(k.flat(i["text"]) == k.flat(text) for i in out)
+               else "already known" if same
                else "")
         if why:
             dropped.append({"text": text or (old or {}).get("text", ""), "why": why, "quote": c.quote})
             continue
-        if c.action != "add":
-            out.remove(old)
+        if old and not (hush and c.action == "replace" and k.is_for_all(old)):    # what is private takes nothing
+            out.remove(old)                                                       # from the others
         if c.action != "remove":
-            out.append(k.item(items + out, c.kind, text, source, c.quote))
-        done.append({"action": c.action, "kind": c.kind, "text": text, "was": old["text"] if old else ""})
+            out.append(k.for_all(c.kind, text, source, c.quote, by) if everyone
+                       else k.item(items + out, c.kind, text, source, c.quote))
+        done.append({"action": c.action, "kind": c.kind, "text": text, "was": old["text"] if old else "",
+                     "everyone": everyone})
     return out, done, dropped
 
 
@@ -184,13 +202,14 @@ def keep(result: dict) -> bool:
             and n["before"] + n["unknown"] >= o["before"] + o["unknown"] - 1)
 
 
-def morning(brain, e: dict, changes: list) -> str:
+def morning(brain, e: dict, changes: list, how_tos: list = ()) -> str:
     """Written from what was really kept, not from what was proposed. "" when there is nothing to tell,
     or when the message fails: that is no reason to lose a good night."""
     p, new = e["profile"], [c for c in changes if c["action"] != "remove"]
-    if not new:
+    if not new and not how_tos:
         return ""
-    lines = "\n".join(f"- {c['text']}" + (f" (before: {c['was']})" if c["was"] else "") for c in new)
+    lines = "\n".join([f"- {c['text']}" + (f" (before: {c['was']})" if c["was"] else "") for c in new]
+                      + [f"- How I do this job from now on, {h['title']}: {' '.join(h['steps'])}" for h in how_tos])
     try:
         return brain.ask(e["id"], "night", MORNING.format(name=p["name"], job=f"{p['job_title']} at {p['company']}"),
                          lines, Morning, "low").message.strip()[:1000]
@@ -198,44 +217,66 @@ def morning(brain, e: dict, changes: list) -> str:
         return ""
 
 
-def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda texts: []) -> dict:
-    """-> {status: quiet|kept|not kept, summary, changes, dropped, test, knowledge, forget}. Changes
-    nothing by itself: the caller stores the new list and removes the notebook lines in `forget`."""
-    p, items = e["profile"], e["knowledge"]
-    day = day_text(messages, p["name"])
-    said = [m["text"] for m in messages if m["who"] == "person"] + notebook
-    book = k.handbook(p, items)
+def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda texts: [], earlier: list = ()) -> dict:
+    """-> {status: quiet|kept|not kept, summary, changes, dropped, test, how_tos, knowledge, shared, skills, forget,
+    morning}. Changes nothing by itself: the caller stores the new lists and removes the notebook lines in
+    `forget`. earlier: what people asked for in the two weeks before today."""
+    day = day_text(messages, e["profile"]["name"])
+    today = [m["text"] for m in messages if m["who"] == "person"]
+    skills, tried = howto.learn(brain, e, day, today, list(earlier), date, scan)
+    learned = [t for t in tried if t["status"] == "kept"]
+    out = lines(brain, {**e, "skills": skills}, day, today + notebook, notebook, date, scan)
+    if learned and out["status"] != "kept":       # what to forget still counts when a how-to now holds it
+        out.update(changes=[], forget=out["forget"] if out["status"] == "quiet" else [], status="kept")
+    if out["status"] == "kept":
+        out["morning"] = morning(brain, e, out["changes"], learned)
+    return {**out, "skills": skills, "how_tos": tried}
+
+
+def lines(brain, e: dict, day: str, said: list, notebook: list, date: str, scan) -> dict:
+    """The part of the night about single lines: the handbook, the employee's own and the company's."""
+    p, mine, shared = e["profile"], e["knowledge"], e.get("shared", [])
+    items = mine + shared
+    split = lambda new: ([i for i in new if not k.is_for_all(i)], [i for i in new if k.is_for_all(i)])
+    book_of = lambda new: k.handbook(p, split(new)[0], shared=split(new)[1])
     pages = (f"<handbook>\n{listed(items)}\n</handbook>\n\n<conversation>\n{day}\n</conversation>\n\n<notebook>\n"
              + ("\n".join(f"{n}. {t}" for n, t in enumerate(notebook, 1)) or "(empty)") + "\n</notebook>")
+    if e.get("skills"):
+        pages += "\n\n<how_tos>\n" + "\n\n".join(howto.text(s) for s in e["skills"]) + "\n</how_tos>"
     struck = p.get("struck", [])
     out_of = "\n\n<struck_out>\n" + "\n".join(f"- {t}" for t in struck) + "\n</struck_out>" if struck else ""
     pages += out_of
     system = REVIEW.format(name=p["name"], job=f"{p['job_title']} at {p['company']}")
     review = brain.ask(e["id"], "night", system, pages, Review, "high")
-    new, done, dropped = apply(items, review, said, f"night {date}", scan, struck)
+    change = lambda r: apply(items, r, said, f"night {date}", scan, struck, e["id"])
+    new, done, dropped = change(review)
+
+    def forget():
+        gone = {n.number for n in review.notes if n.where != "keep"}
+        lost = [d["quote"] for d in dropped]      # a note whose change was dropped stays in the notebook
+        return [t for n, t in enumerate(notebook, 1) if n in gone and not any(k.said(q, [t]) for q in lost)]
+
     out = {"summary": review.summary, "changes": done, "dropped": dropped, "test": None, "tries": 1,
-           "knowledge": items, "forget": []}
+           "knowledge": mine, "shared": shared, "forget": [], "morning": ""}
     if not done:
-        return {**out, "status": "quiet"}
+        return {**out, "status": "quiet", "forget": forget()}
     quiz = brain.ask(e["id"], "night", QUIZ, f"<handbook>\n{listed(items)}\n</handbook>\n\n<conversation>\n{day}\n"
                      "</conversation>" + out_of, Quiz, "medium").questions[:15]
-    seed = len(messages) + len(items)
-    result = test(brain, e, quiz, book, k.handbook(p, new), seed)
+    seed = len(day) + len(items)
+    result = test(brain, e, quiz, book_of(items), book_of(new), seed)
     if not keep(result):
         missed = "\n".join(f"- {r['question']} Right: {r['answer']}. With your changes you answered: {r['new']}"
                            for r in result["rows"] if not r["new_right"])
         review = brain.ask(e["id"], "night", system, f"{pages}\n\nYou proposed these changes:\n"
                            + "\n".join(f"- {c}" for c in done) + f"\n\nTested with them, you got these wrong:\n{missed}"
                            "\n\nWrite the full list of changes again, corrected.", Review, "high")
-        new, done, dropped = apply(items, review, said, f"night {date}", scan, struck)
+        new, done, dropped = change(review)
         out.update(summary=review.summary, changes=done, dropped=dropped, tries=2)
         if not done:
-            return {**out, "status": "quiet", "test": result}
-        result = test(brain, e, quiz, book, k.handbook(p, new), seed + 1)
+            return {**out, "status": "quiet", "test": result, "forget": forget()}
+        result = test(brain, e, quiz, book_of(items), book_of(new), seed + 1)
     out["test"] = result
     if not keep(result):
         return {**out, "status": "not kept"}
-    gone = {n.number for n in review.notes if n.where != "keep"}
-    lost = [d["quote"] for d in dropped]          # a note whose change was dropped stays in the notebook
-    return {**out, "status": "kept", "knowledge": new, "morning": morning(brain, e, done),
-            "forget": [t for n, t in enumerate(notebook, 1) if n in gone and not any(k.said(q, [t]) for q in lost)]}
+    own, everyone = split(new)
+    return {**out, "status": "kept", "knowledge": own, "shared": everyone, "forget": forget()}
