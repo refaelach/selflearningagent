@@ -8,20 +8,20 @@ from portal.brain import Shape
 # Asked once, when the company joins.
 COMPANY = [
     {"id": "you", "ask": "What's your name, and what do you do at the company?",
-     "hint": "Maya Levi, I own and run it", "long": False},
+     "hint": "Maya Levi, the owner", "long": False},
     {"id": "business", "ask": "What does your company do?",
-     "hint": "We're a dental clinic in Haifa. 3 dentists, 2 assistants, about 40 patients a day.", "long": True},
+     "hint": "a dental clinic in Haifa, 3 dentists, about 40 patients a day", "long": True},
     {"id": "people", "ask": "Who works there, and what does each one do?",
-     "hint": "Dana runs the front desk, Omer is our accountant.", "long": True, "skip": True},
+     "hint": "Dana at the front desk, Omer the accountant", "long": True, "skip": True},
 ]
 # Asked for every employee.
 QUESTIONS = [
-    {"id": "job", "ask": "What job are you hiring for?", "hint": "Office manager", "long": False,
+    {"id": "job", "ask": "What job are you hiring for?", "hint": "office manager", "long": False,
      "choices": ["Office manager", "Payroll", "Customer service", "Bookkeeping"]},
     {"id": "week", "ask": "What will they do in a normal week?",
-     "hint": "Order supplies on Monday, chase unpaid invoices, plan the shifts, answer supplier emails.", "long": True},
+     "hint": "order supplies on Monday, chase unpaid invoices, plan the shifts", "long": True},
     {"id": "way", "ask": "How do you like things done? Anything they must never do?",
-     "hint": "Orders over 2,000 need my OK. Never give out patient details.", "long": True, "skip": True},
+     "hint": "orders over 2,000 need my OK, never give out patient details", "long": True, "skip": True},
     {"id": "name", "ask": "Who is joining you?", "hint": "Name", "long": False, "skip": True},
 ]
 LIMIT = 4000
@@ -55,7 +55,8 @@ SYSTEM = """You set up new AI employees for small businesses. From an owner's sh
 the employee needs on day one. Write in the language of the owner's answers.
 
 - name: the name the owner gave. If none, a common first name that fits the language. In a language with \
-grammatical gender, such as Hebrew, the employee speaks about itself in the gender that fits the name.
+grammatical gender, such as Hebrew, the employee speaks about itself in the gender that fits the name. \
+Hebrew is the everyday Hebrew of an Israeli office, never formal or translated.
 - job_title, company: short. company is the name the owner gave; if there is none, a plain description such as \
 "the dental clinic".
 - job: what they are responsible for and what a normal week looks like, 60 to 120 words, addressed to the \
@@ -128,7 +129,7 @@ def write(brain, employee: str, answers: dict) -> tuple:
             if x.text.strip() and not k.secret(x.text):
                 items.append(k.item(items, kind, x.text, "hiring", x.quote, k.said(x.quote, texts)))
     for q in f.ask_first[:3]:
-        items.append(k.item(items, "open", f"Find out: {q}", "hiring"))
+        items.append(k.item(items, "open", q, "hiring"))
     profile = {"name": f.name.strip()[:60], "job_title": f.job_title.strip()[:80], "company": f.company.strip()[:120],
                "job": f.job.strip(), "character": f.character.strip(),
                "boss": [b.strip() for b in f.about_the_boss if b.strip()], "first_message": f.first_message.strip()}

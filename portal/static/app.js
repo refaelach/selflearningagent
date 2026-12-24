@@ -1,15 +1,20 @@
 'use strict';
-const $ = id => document.getElementById(id);
-const page = $('page'), top_ = $('top');
+const $ = id => document.getElementById(id), page = $('page');
 
 // The language is this browser's own choice; what an employee writes follows the conversation instead.
 const kept = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
 let lang = kept('lang') || (/^(he|iw)/.test(navigator.language) ? 'he' : 'en');
-const t = (s, v = {}) => ((lang === 'he' && HE[s]) || s || '').replace(/\{(\w+)\}/g, (_, k) => v[k]);
+// Hebrew has a "she" and a "he" form, written {she|he}: the face the owner chose decides (odd faces are women).
+// A Hebrew prefix before a Latin name takes a hyphen.
+function t(s, v = {}) {
+  if (lang !== 'he' || !HE[s]) return (s || '').replace(/\{(\w+)\}/g, (_, k) => v[k]);
+  return HE[s].replace(/\{([^{}|]*)\|([^{}]*)\}/g, (_, she, he) => v.face % 2 ? she : he)
+    .replace(/([ובלמשהכ]?)\{(\w+)\}/g, (_, p, k) => p + (p && /^[A-Za-z0-9]/.test(v[k]) ? '-' : '') + v[k]);
+}
 function speak(l) {
   lang = l; document.documentElement.lang = l; document.documentElement.dir = l === 'he' ? 'rtl' : 'ltr'; document.title = t('Your AI team');
 }
-const other = () => h('button.plain', { lang: lang === 'he' ? 'en' : 'he', onclick: () => { const l = lang === 'he' ? 'en' : 'he'; kept('lang', l); speak(l); route(); } }, lang === 'he' ? 'English' : 'עברית');
+const other = () => h('button', { lang: lang === 'he' ? 'en' : 'he', onclick: () => { const l = lang === 'he' ? 'en' : 'he'; kept('lang', l); speak(l); route(); } }, lang === 'he' ? 'English' : 'עברית');
 let me = {}, leave = [];                       // leave: what to stop when the screen changes
 
 // Everything shown is text, never markup.
@@ -26,22 +31,27 @@ function h(tag, a = {}, ...kids) {
 }
 const show = (...x) => page.replaceChildren(...x);
 const go = x => { if (location.hash === '#' + x) route(); else location.hash = x; };
-const face = (n, size) => h('img.face' + (size ? '.' + size : ''), { src: `/static/faces/${n}.svg`, alt: '' });
+const face = n => h('img', { src: `/static/faces/${n}.svg`, alt: '' });
+const dots = () => h('span.dots', { role: 'img', ariaLabel: t('Working') }, h('i'), h('i'), h('i'));
+const auto = x => h('span', { dir: 'auto' }, x);
+const ALL = Array.from({ length: 12 }, (_, i) => ({ face: i + 1 }));
 // The faces to choose from. people: [{face, name}]; the names are left out where only the face is chosen.
 function faces(people, chosen, pick) {
   const box = h('.faces', { role: 'radiogroup', ariaLabel: t('Face') });
   const draw = () => box.replaceChildren(...people.map(p => h('button' + (p.face === chosen ? '.on' : ''), { type: 'button', role: 'radio', ariaChecked: String(p.face === chosen),
-    ariaLabel: p.name || `${t('Face')} ${p.face}`, onclick: () => { chosen = p.face; pick(p); draw(); box.querySelector('.on').focus(); } }, face(p.face), p.name && h('span', {}, p.name))));
+    ariaLabel: p.name || `${t('Face')} ${p.face}`, onclick: () => { chosen = p.face; pick(p); draw(); box.querySelector('.on').focus(); } }, face(p.face))));
   draw(); return box;
 }
-const ALL = Array.from({ length: 12 }, (_, i) => ({ face: i + 1 }));
-const dots = () => h('span.dots', { ariaLabel: t('Working') }, h('i'), h('i'), h('i'));
-const auto = x => h('span', { dir: 'auto' }, x);
 let toastTimer;
 function toast(x) {
   $('toast').textContent = x; $('toast').classList.add('on');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4500);
 }
+const sure = (text, yes) => new Promise(done => {        // a question before something that can't be undone
+  const box = h('dialog', { onclose: () => { box.remove(); done(box.returnValue === 'yes'); } }, h('form', { method: 'dialog' }, h('p', {}, text),
+    h('.row', {}, h('button.go', { value: 'no' }, t('Cancel')), h('button.link', { value: 'yes' }, yes))));
+  document.body.append(box); box.showModal();
+});
 async function api(path, body, method) {
   let r;
   try {
@@ -55,7 +65,7 @@ async function api(path, body, method) {
 }
 const act = (fn, b) => async ev => {           // a button that does one thing and shows what went wrong
   ev?.preventDefault?.();
-  const btn = b || ev?.submitter || ev?.currentTarget;
+  const btn = b || ev?.submitter || (ev?.currentTarget?.tagName === 'BUTTON' && ev.currentTarget);
   if (btn) btn.disabled = true;
   try { await fn(); } catch (x) { toast(x.message); }
   if (btn) btn.disabled = false;
@@ -68,17 +78,13 @@ function every(ms, fn) {
 }
 
 // ---- login ----
+const wall = () => h('.wall', { ariaHidden: 'true' }, ALL.map(p => h('div.c' + p.face, {}, face(p.face))));
 function door(mode = 'signup') {
-  top_.replaceChildren(h('.grow'), other());
   const f = {}, up = mode === 'signup';
   const field = (id, label, a = {}) => h('label', {}, label, f[id] = h('input', { id, required: true, dir: 'auto', ...a }));
-  show(h('.door', {},
-    h('section.pitch', {}, h('h1', {}, t('Hire an employee who gets better every day')),
-      h('ol', {},
-        h('li', {}, h('b', {}, t('Answer a few questions')), h('span', {}, t('About your company and the job.'))),
-        h('li', {}, h('b', {}, t('Check what they know, and start')), h('span', {}, t('You can correct every line.'))),
-        h('li', {}, h('b', {}, t('Talk to them like anyone on the team')), h('span', {}, t('They learn from every conversation.'))))),
-    h('section', {}, h('h2', {}, up ? t('Create your company') : t('Log in')),
+  show(h('.half.door', {}, h('.words', {}, h('.top', {}, other()),
+    h('section', {}, h('h1', {}, up ? t('Another employee. Not another salary.').replace('. ', '.\n') : t('Good to see you')),
+      up && h('p', {}, t('An AI employee for the office, payroll or customer service. Tell them about the business and they start today.')),
       h('form', { onsubmit: act(async () => {
         await api(mode, Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])));
         await start();
@@ -87,213 +93,252 @@ function door(mode = 'signup') {
         field('email', t('Email'), { type: 'email', autocomplete: 'email' }),
         field('password', t('Password'), { type: 'password', minLength: up ? 8 : 0, autocomplete: up ? 'new-password' : 'current-password' }),
         up && me.invite && field('invite', t('Invite code')),
-        h('button.main', {}, up ? t('Create') : t('Log in'))),
-      h('div', {}, h('button.plain', { onclick: () => door(up ? 'login' : 'signup') },
-        up ? t('I already have an account') : t('Create a new company'))))));
-}
-
-function bar(...x) {
-  top_.replaceChildren(h('button.plain', { onclick: () => go('/') }, '‹ ' + t('Team')), ...x);
+        h('.row', {}, h('button.go', {}, up ? t('Let’s start') : t('Log in')),
+          h('button.link', { type: 'button', onclick: () => door(up ? 'login' : 'signup') }, up ? t('I already have an account') : t('Create a new company')))))),
+    wall()));
 }
 
 // ---- the team ----
-const STATUS = { writing: 'Getting ready', review: 'Waiting for your check', failed: 'Needs another try', working: 'At work' };
+const SAYS = { writing: '{name} is getting ready', review: 'I have a question before I start', failed: 'Something went wrong. Press to try again.' };
+const plain = x => x.replace(/^[-=_*|: ]{3,}$/gm, '').replace(/^#+ |[*`]|^> /gm, '').replace(/\s+/g, ' ').trim();
+let near = '';                                 // the employee we just came from
 async function team() {
   const list = await api('employees');
-  top_.replaceChildren(h('b.grow', {}, auto(me.account.company)), other(),
-    h('button.plain', { onclick: act(async () => { await api('logout', {}); me.account = null; door('login'); }) }, t('Log out')));
-  show(h('.wrap', {},
-    h('.row', {}, h('h1.grow', {}, list.length ? t('Your team') : t('Hire your first employee')),
-      h('button.plain', { onclick: () => go('/company') }, t('About the company')), h('button.main', { onclick: () => go('/hire') }, t('Hire'))),
-    !list.length && h('p.soft', {}, t('Four questions, about two minutes.')),
-    me.missing && h('p.red.small', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')),
-    h('.team', {}, list.map(e => h('button', { onclick: () => go('/e/' + e.id) }, face(e.face),
-      h('.grow', {}, h('b', { dir: 'auto' }, e.name || t('New employee')), h('.soft.small', {}, auto(e.job_title))),
-      h('span.badge' + (e.status === 'review' ? '.go' : ''), {}, t(STATUS[e.status])))))));
+  if (!list.length) return hiring(true);
+  show(h('.top', {}, h('button', { onclick: () => go('/company'), title: t('About the company') }, h('b', {}, auto(me.account.company))), h('span.end'), list.length > 3 && hire(), other(), out()),
+    me.missing && h('.top', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')),
+    h('.team', {}, list.map(e => h(`button.tile.c${e.face}` + (e.id === near ? '.moving' : ''), { id: 'e' + e.id, onclick: () => go('/e/' + e.id) },
+      h('b', {}, auto(e.name)), auto(e.job_title), h('p', {}, SAYS[e.status] ? t(SAYS[e.status], e) : auto(plain(e.last))), face(e.face))),
+      list.length < 4 && h('button.tile.new', { onclick: () => go('/hire') }, h('span', { ariaHidden: 'true' }, '+'), t('Hire'))));
   if (list.some(e => e.status === 'writing')) every(3000, async () => { await team(); return false; });
 }
+const hire = () => h('button', { onclick: () => go('/hire') }, '+ ' + t('Hire'));       // a full team: no block of its own
+const out = () => h('button', { onclick: act(async () => { await api('logout', {}); me.account = null; history.replaceState(null, '', '/'); door('login'); }) }, t('Log out'));
 
-// ---- questions, one at a time ----
-const joining = first => asking(me.about, 'company', t('About the company'), async answers => {     // once, when a company joins
-  await api('company', { answers }); me = await api('me');
-  if (!first) toast(t('Saved. New employees will know this. Tell the others in the chat.'));
-  go('/');
-}, { ...me.account.about }, first);
-const hiring = () => asking(me.questions, 'hire', t('New employee'), async answers => {              // every time they hire
-  const { id } = await api('employees', { answers, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
-  go('/e/' + id);
-});
-async function asking(qs, key, title, done, saved = {}, first = false, n = 0) {
-  const q = qs[n], turn = to => asking(qs, key, title, done, saved, first, to);
-  if (!n) try { Object.assign(saved, JSON.parse(sessionStorage.getItem(key) || '{}')); } catch {}
-  if (first) top_.replaceChildren(h('b.grow', {}, title), other()); else bar(h('b', {}, title));
-  const people = q.id === 'name' && await api('names', { answers: saved });
-  if (people && !people.some(p => p.face === saved.face)) saved.face = people[0].face;
-  if (people && !saved.name) saved.name = people.find(p => p.face === saved.face).name;
-  const box = h(q.long ? 'textarea' : 'input', { id: 'answer', dir: 'auto', value: saved[q.id] || '', maxLength: 4000,
-    placeholder: t(q.hint), ariaLabel: t(q.ask) });
-  const keep = () => { saved[q.id] = box.value; sessionStorage.setItem(key, JSON.stringify(saved)); };
-  const next = act(async () => {
-    keep();
-    if (!box.value.trim() && !q.skip) { box.focus(); throw Error(t('Please write an answer.')); }
-    if (n < qs.length - 1) return turn(n + 1);
+// ---- a sentence with blanks: once about the company, and again for every employee ----
+function blank(q, saved, keep) {
+  const el = h('span.blank', { id: 'q-' + q.id, role: 'textbox', ariaLabel: t(q.ask), tabIndex: 0, 'data-hint': t(q.hint), spellcheck: false,
+    oninput: () => { if (!el.textContent.trim()) el.textContent = ''; saved[q.id] = el.innerText.trim().slice(0, 4000); keep(); },
+    onkeydown: ev => {
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return;
+      ev.preventDefault();
+      const all = [...page.querySelectorAll('.blank')], next = all[all.indexOf(el) + 1];
+      if (next) next.focus(); else el.closest('form').requestSubmit();
+    } });
+  try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
+  el.textContent = saved[q.id] || '';
+  return el;
+}
+function telling(qs, key, saved) {               // what was typed stays if the page is closed halfway
+  try { Object.assign(saved, JSON.parse(sessionStorage.getItem(key) || '{}')); } catch {}
+  const keep = () => sessionStorage.setItem(key, JSON.stringify(saved));
+  const b = Object.fromEntries(qs.map(q => [q.id, blank(q, saved, keep)]));
+  const fill = (text, v = {}) => t(text, v).split(/(\[\w+\])/).map(x => b[x.slice(1, -1)] || x);
+  const send = done => act(async () => {
+    const empty = qs.find(q => !q.skip && !saved[q.id]);
+    if (empty) { b[empty.id].focus(); throw Error(t('This part is still empty.')); }
     await done(saved);
     sessionStorage.removeItem(key);
   });
-  const pick = people && faces(people, saved.face, p => {
-    if (!box.value.trim() || people.some(x => x.name === box.value.trim())) box.value = p.name;
-    saved.face = p.face; keep();
-  });
-  const chips = q.choices && h('.chips', {}, q.choices.map(t).map(c => h('button', { type: 'button', onclick: () => { box.value = c; box.focus(); } }, c)));
-  show(h('.wrap', {}, h('.bar', { role: 'progressbar', ariaValueNow: n + 1, ariaValueMax: qs.length },
-    h('i', { id: 'fill' })),
-    h('form.ask', { onsubmit: next }, h('h1', {}, t(q.ask)), chips, pick, people ? h('label', {}, t('Or write any name'), box) : box,
-      h('.row', {}, n > 0 && h('button', { type: 'button', onclick: () => { keep(); turn(n - 1); } }, t('Back')),
-        h('.grow'), q.skip && !people && h('span.soft.small', {}, t('You can leave this empty')),
-        h('button.main', {}, n < qs.length - 1 ? t('Next') : key === 'hire' ? t('Create employee') : t('Save'))))));
-  $('fill').style.width = 100 * (n + 1) / qs.length + '%';
-  if (!people) box.focus();
+  return { b, fill, keep, send };
 }
+function joining(first) {
+  const saved = { ...me.account.about }, { fill, send } = telling(me.about, 'company', saved), v = { company: me.account.company };
+  show(h('.half', {}, h('.words', {}, h('.top', {}, !first && home(), h('span.end'), other(), first && out()),
+    h('form', { onsubmit: send(async answers => {
+      await api('company', { answers }); me = await api('me');
+      if (!first) toast(t('Saved. Anyone you hire from now on will know this.'));
+      go('/');
+    }) }, h('.story', {}, h('p', {}, fill('Hi, I’m [you]')), h('p', {}, fill('We’re {company}: [business]', v)), h('p', {}, fill('On the team: [people]'))),
+      h('.row', {}, h('button.go', {}, first ? t('Next') : t('Save'))))), wall()));
+  if (first) $('q-you').focus();
+}
+async function hiring(first) {
+  const saved = {}, { b, fill, keep, send } = telling(me.questions, 'hire', saved);
+  const people = await api('names', { answers: me.account.about }), job = me.questions.find(q => q.id === 'job');
+  if (!people.some(p => p.face === saved.face)) saved.face = people[0].face;
+  if (!saved.name) b.name.textContent = saved.name = people.find(p => p.face === saved.face).name;
+  const story = h('.story'), side = h('.who', {}), hire = h('button.go');
+  const ideas = h('.ideas', {}, job.choices.map(t).map(c => h('button.link', { type: 'button', onclick: () => { b.job.textContent = saved.job = c; keep(); b.week.focus(); } }, c)));
+  const draw = () => {
+    const v = { company: me.account.company, name: saved.name || t('New employee'), face: saved.face };
+    page.firstChild?.setAttribute('class', 'half c' + saved.face);
+    story.replaceChildren(h('p', {}, fill('[name] is joining {company}. The job: [job]', v)), ideas, h('p', {}, fill('In a normal week: [week]', v)), h('p', {}, fill('Important to me: [way]', v)));
+    hire.textContent = t('Hire {name}', v);
+  };
+  b.name.addEventListener('input', () => { hire.textContent = t('Hire {name}', { name: saved.name || t('New employee') }); });
+  const big = h('img', { alt: '', src: `/static/faces/${saved.face}.svg` });
+  side.append(faces(people, saved.face, p => {
+    if (!saved.name || people.some(x => x.name === saved.name)) b.name.textContent = saved.name = p.name;
+    saved.face = p.face; big.src = `/static/faces/${p.face}.svg`; keep(); draw();
+  }), big);
+  show(h('.half', {}, h('.words', {}, h('.top', {}, first ? h('button', { onclick: () => go('/company') }, h('b', {}, auto(me.account.company))) : home(), h('span.end'), other(), first && out()),
+    h('form', { onsubmit: send(async answers => {
+      const { id } = await api('employees', { answers, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      go('/e/' + id);
+    }) }, story, h('.row', {}, hire))), side));
+  draw();
+}
+const home = () => h('button.back', { onclick: () => go('/'), ariaLabel: t('Team') }, lang === 'he' ? '→ ' : '← ', h('span', {}, t('Team')));
 
 // ---- one employee ----
+const TABS = { chat: 'Chat', know: 'What {name} knows', tools: 'Tools', channels: 'Channels' };
 async function employee(id, tab) {
   const e = await api('employees/' + id);
+  near = id;
   if (e.status === 'writing') {
-    bar();
-    show(h('.wrap.wait', {}, face(e.face, 'l'), dots(), h('h1', {}, t('Writing everything they need to start')),
-      h('p.soft', {}, t('Who they are, the job, and what they know about your business. About a minute.'))));
+    show(h(`.full.moving.c${e.face}`, {}, h('h1', {}, t('{name} is getting to know {company}', { ...e, company: me.account.company })), h('p', {}, t('About a minute')), dots(), face(e.face)));
     return every(2000, async () => { if ((await api('employees/' + id)).status !== 'writing') { route(); return false; } });
   }
   if (e.status === 'failed') {
-    bar();
-    return show(h('.wrap.stack', {}, h('h1', {}, t('That didn’t work')), h('p', {}, t(e.error)), h('.row', {},
-      h('button.main', { onclick: act(async () => { await api(`employees/${id}/again`, {}); route(); }) }, t('Try again')),
-      h('button', { onclick: act(() => letGo(e)) }, t('Delete')))));
+    return show(h(`.full.c${e.face}`, {}, h('h1', {}, t('That didn’t work')), h('p', {}, t(e.error)), h('.row', {},
+      h('button.go', { onclick: act(async () => { await api(`employees/${id}/again`, {}); route(); }) }, t('Try again')),
+      h('button.link', { onclick: act(() => letGo(e)) }, t('Delete'))), face(e.face)));
   }
-  if (e.status === 'review') return review(e);
-  bar(face(e.face, 's'), h('.grow', {}, h('b', { dir: 'auto' }, e.name), h('.soft.small', {}, auto(e.job_title))));
-  const tabs = { chat: ['Chat', chat], know: ['What they know', know], tools: ['Tools', tools], channels: ['Channels', channels] };
-  if (!tabs[tab]) tab = 'chat';
-  const desk = h('.desk', {}, h('nav', {}, Object.entries(tabs).map(([k, [name]]) =>
-    h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name)))));
-  show(desk);
-  await tabs[tab][1](e, desk);
+  const ready = e.status === 'working', paper = h('.paper');
+  if (!TABS[tab]) tab = 'chat';
+  show(h(`.desk.c${e.face}`, {}, h('.side.moving', {}, home(), h('div', {}, h('.name', {}, auto(e.name)), h('.role', {}, auto(e.job_title))),
+    ready && h('nav', {}, Object.entries(TABS).map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e)))),
+    face(e.face)), paper));
+  await (ready ? { chat, know, tools, channels }[tab] : review)(e, paper);
 }
 async function letGo(e) {
-  if (!confirm(t('Delete {name}, the conversation and everything they know? This can’t be undone.', { name: e.name }))) return;
-  await api('employees/' + e.id, null, 'DELETE'); go('/');
+  if (!await sure(t('Let {name} go? The chat and everything they know will be deleted, and it can’t be undone.', e), t('Let {name} go', e))) return;
+  await api('employees/' + e.id, null, 'DELETE'); near = ''; go('/');
 }
 
-function lines(e, reload) {                     // what they know, with edit and delete on every line
-  const call = (b) => api(`employees/${e.id}/knowledge`, b).then(reload);
-  const from = i => i.source === 'you' ? t('You wrote this') : i.source.startsWith('night ') ? t('Learned from your chats')
-    : i.kind === 'open' ? t('Will ask you') : i.checked ? t('From your answers') : t('You didn’t say this. Right?');
-  return Object.entries(me.kinds).map(([kind, title]) => {
-    const items = e.knowledge.filter(i => i.kind === kind);
-    const add = h('input', { ariaLabel: t('Add a line') + ': ' + title, dir: 'auto', placeholder: t('Add a line'), maxLength: 1000 });
-    return h('.part', {}, h('h2', {}, t(title)), h('ul.lines', {}, items.map(i => {
-      const li = h('li' + (i.checked || kind === 'open' ? '' : '.guess'), {});
-      const view = () => li.replaceChildren(...[h('.t', {}, auto(i.text), h('em', {}, from(i))),
-        !i.checked && kind !== 'open' && h('button.plain', { onclick: act(() => call({ action: 'edit', item: i.id, kind, text: i.text })), ariaLabel: t('Yes') + ': ' + i.text }, t('Yes')),
-        h('button.plain', { onclick: edit, ariaLabel: t('Edit') + ': ' + i.text }, t('Edit')),
-        h('button.plain', { onclick: act(() => call({ action: 'remove', item: i.id })), ariaLabel: t('Delete') + ': ' + i.text }, t('Delete'))].filter(Boolean));
-      const edit = () => {
-        const box = h('input', { value: i.text, dir: 'auto', ariaLabel: t('Line'), maxLength: 1000 });
-        li.replaceChildren(h('form.row.grow', { onsubmit: act(() => call({ action: 'edit', item: i.id, kind, text: box.value })) },
-          h('.grow', {}, box), h('button', {}, t('Save')), h('button.plain', { type: 'button', onclick: view }, t('Cancel'))));
-        box.focus();
-      };
-      view(); return li;
-    })), h('form.row', { onsubmit: act(() => call({ action: 'add', kind, text: add.value })) }, h('.grow', {}, add), h('button', {}, t('Add'))));
-  });
+const PARTS = { fact: 'About us', rule: 'How we work', preference: 'What people like', open: 'Still not clear' };
+// One line of what they know. Press it to change it.
+function line(e, i, reload, open) {
+  const call = b => api(`employees/${e.id}/knowledge`, { item: i.id, kind: i.kind, ...b }).then(reload);
+  const view = h('button.line', { dir: 'auto', title: t('Press to change'), onclick: () => edit() }, i.text.replace(/^Find out: /, ''));
+  const edit = back => {
+    const box = h('textarea', { rows: 1, value: i.text, dir: 'auto', ariaLabel: t('Line'), maxLength: 1000 });
+    const form = h('form.line', { onsubmit: act(() => call({ action: 'edit', text: box.value })) }, box,
+      h('.row', {}, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: () => form.replaceWith(back || view) }, t('Cancel')),
+        h('button.link.end', { type: 'button', onclick: act(() => call({ action: 'remove' })) }, t('Delete'))));
+    box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); } if (ev.key === 'Escape') form.replaceWith(back || view); });
+    (back || view).replaceWith(form); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+  };
+  if (!open) return view;
+  const ask = h('.guess', {}, h('p', { dir: 'auto' }, i.text), h('.row', {},
+    h('button.go', { onclick: act(() => call({ action: 'edit', text: i.text })), ariaLabel: `${t('Right')}: ${i.text}` }, t('Right')),
+    h('button.link', { onclick: () => edit(ask), ariaLabel: `${t('Not exactly')}: ${i.text}` }, t('Not exactly'))));
+  return ask;
 }
-function who(e, reload) {
-  const f = {}, p = e.profile;
+const guessed = i => !i.checked && i.kind !== 'open';
+const recent = i => i.source.startsWith('night ') && Date.now() - Date.parse(i.source.slice(6)) < 7 * 864e5;
+function lines(e, reload) {
+  const part = (title, items) => items.length > 0 && h('section.part', {}, h('h2', {}, title), items.map(i => line(e, i, reload)));
+  const rest = e.knowledge.filter(i => !guessed(i) && !recent(i));
+  return [part(t('New from your chats'), e.knowledge.filter(recent)), ...Object.entries(PARTS).map(([kind, title]) => part(t(title), rest.filter(i => i.kind === kind)))];
+}
+const guesses = (e, reload) => e.knowledge.some(guessed) && h('section.part', {}, h('h2', {}, t('I guessed this. Is it right?')), e.knowledge.filter(guessed).map(i => line(e, i, reload, true)));
+function about(e) {                              // name, face, job: closed until asked for
+  const f = {}, p = e.profile, box = h('section.part');
   const field = (k, label, long) => h('label', {}, label, f[k] = h(long ? 'textarea' : 'input', { value: p[k], dir: 'auto' }));
   let look = e.face;
-  return h('form.stack', { onsubmit: act(async () => {
+  const open = () => box.replaceChildren(h('form.about', { onsubmit: act(async () => {
     await api(`employees/${e.id}/edit`, { face: look, ...Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])) });
-    toast(t('Saved')); await reload(); $('top').querySelector('img')?.replaceWith(face(look, 's'));
-  }) }, faces(ALL, look, p => { look = p.face; }), field('name', t('Name')), field('job_title', t('Job title')), field('job', t('The job'), 1), field('character', t('How they work and speak'), 1),
-    h('div', {}, h('button', {}, t('Save'))));
+    await route(); toast(t('Saved'));
+  }) }, faces(ALL, look, x => { look = x.face; }), field('name', t('Name')), field('job_title', t('Job title')), field('job', t('The job'), 1), field('character', t('How they work and speak'), 1),
+    h('.row', {}, h('button.go', {}, t('Save')))));
+  box.append(h('.row', {}, h('button.link', { onclick: open }, t('Change name, face or job')), h('button.link', { onclick: act(() => letGo(e)) }, t('Let {name} go', e))));
+  return box;
 }
-const files = e => {
-  const box = h('.stack', {});
-  return h('details', { ontoggle: async ev => {
-    if (!ev.currentTarget.open || box.children.length) return;
-    try { box.replaceChildren(...(await api(`employees/${e.id}/files`)).map(f => h('div', {}, h('p.small', {}, h('b', {}, t(f.name)), ' ' + t(f.about)), h('pre', { dir: 'auto' }, f.text)))); }
-    catch (x) { toast(x.message); }
-  } }, h('summary', {}, t('See the files')), box);
-};
-
-function review(e) {
-  bar(h('b', {}, t('Check before they start')));
-  const at = page.scrollTop, reload = async () => { const s = page.scrollTop; review(await api('employees/' + e.id)); page.scrollTop = s; };
-  const guessed = e.knowledge.filter(i => !i.checked && i.kind !== 'open').length;
-  show(h('.wrap', {}, h('.row', {}, face(e.face, 'l'), h('.grow', {}, h('h1', {}, t('Meet {name}', e)), h('p.soft', {}, auto(`${e.job_title}, ${e.profile.company}`)))),
-    h('p', { className: 'part' }, auto('“' + e.profile.first_message + '”')),
-    guessed > 0 && h('p.small', {}, guessed === 1 ? t('1 line was guessed. Marked in yellow.') : t('{n} lines were guessed. Marked in yellow.', { n: guessed })),
-    lines(e, reload),
-    h('.part', {}, h('h2', {}, t('Who they are')), h('details', {}, h('summary', {}, t('Read and change')), who(e, reload))),
-    h('.part', {}, h('h2', {}, t('Tools')), cards(TOOLS)),
-    h('.part', {}, h('h2', {}, t('Channels')), cards(CHANNELS)),
-    h('.part', {}, files(e)),
-    h('.end.row', {}, h('button.plain', { onclick: act(() => letGo(e)) }, t('Delete')), h('.grow'),
-      h('button.main', { onclick: act(async () => { await api(`employees/${e.id}/start`, {}); go('/e/' + e.id + '/chat'); }) }, t('Start {name}', e)))));
-  page.scrollTop = at;
+function redraw(e, paper, draw) {
+  const again = async () => { const s = paper.scrollTop; draw(await api('employees/' + e.id), again); paper.scrollTop = s; };
+  draw(e, again);
 }
+const review = (first, paper) => redraw(first, paper, (e, reload) => paper.replaceChildren(h('.sheet', {},
+  h('h1', {}, t('One minute before we start')),
+  guesses(e, reload), lines(e, reload), about(e),
+  h('.stick', {}, h('button.go', { onclick: act(async () => { await api(`employees/${e.id}/start`, {}); go('/e/' + e.id + '/chat'); }) }, t('Let’s get to work'))))));
+const know = (first, paper) => redraw(first, paper, (e, reload) => {
+  const box = h('input', { id: 'add', dir: 'auto', placeholder: t('Something else {name} should know', e), ariaLabel: t('Something else {name} should know', e), maxLength: 1000 });
+  paper.replaceChildren(h('.sheet', {}, h('h1', {}, t('What {name} knows', e)),
+    h('form.new-line', { onsubmit: act(async () => { if (box.value.trim()) { await api(`employees/${e.id}/knowledge`, { action: 'add', kind: 'fact', text: box.value }); await reload(); $('add').focus(); } }) }, box, h('button.link', {}, t('Add'))),
+    guesses(e, reload), lines(e, reload), about(e)));
+});
 
-const TOOLS = [['Email', 'Read and send'], ['Calendar', 'Book and move meetings'], ['Files', 'Find and update documents'],
-  ['Payroll', 'Hours, payslips, leave'], ['Invoices', 'Send and follow up']];
+const TOOLS = ['Email', 'Calendar', 'Files', 'Payroll', 'Invoices'];
 // Tools are what they work with; channels are where people talk to them.
-const CHANNELS = [['Chat', 'Here, in the browser', true], ['WhatsApp', 'Message them like anyone else']];
-const cards = list => h('.tools', {}, list.map(([n, what, on]) => h('div', {}, h('b', {}, t(n)), h('span.soft.small', {}, t(what)), h('span.badge' + (on ? '.go' : ''), {}, on ? t('On') : t('Coming soon')))));
-function tools(e, desk) {
-  desk.append(h('.body', {}, h('.wrap.stack', {}, h('h1', {}, t('Tools')),
-    h('p.soft', {}, t('For now {name} talks, plans, writes drafts and remembers. You send and book.', e)), cards(TOOLS))));
-}
-function channels(e, desk) {
-  desk.append(h('.body', {}, h('.wrap.stack', {}, h('h1', {}, t('Channels')),
-    h('p.soft', {}, t('Where you and your team talk to {name}.', e)), cards(CHANNELS))));
-}
-async function know(e, desk) {
-  const body = h('.body', {}); desk.append(body);
-  const draw = async () => {
-    const s = body.scrollTop, x = await api('employees/' + e.id);
-    body.replaceChildren(h('.wrap', {}, h('h1', {}, t('What {name} knows', x)), lines(x, draw),
-      h('.part', {}, h('h2', {}, t('Who they are')), h('details', {}, h('summary', {}, t('Read and change')), who(x, draw))),
-      h('.part', {}, files(x)),
-      h('.part', {}, h('div', {}, h('button.plain.red', { onclick: act(() => letGo(x)) }, t('Delete {name}', x))))));
-    body.scrollTop = s;
-  };
-  await draw();
+const CHANNELS = ['Chat', 'WhatsApp'];
+const big = (list, on) => h('ul.big', {}, list.map(n => h('li' + (n === on ? '' : '.soon'), {}, t(n), h('small', {}, n === on ? t('on') : t('soon')))));
+const tools = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Tools')),
+  h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(TOOLS)));
+const channels = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Channels')), h('p', {}, t('Where you talk to {name}.', e)), big(CHANNELS, 'Chat')));
+
+// ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
+const side = x => (x.match(/[A-Za-zא-ת]/) || [''])[0] >= 'א' ? 'rtl' : 'ltr';
+const inline = x => x.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map(p => /^\*\*.+\*\*$/.test(p) ? h('b', {}, p.slice(2, -2)) : /^`.+`$/.test(p) ? p.slice(1, -1) : p);
+const copy = from => h('button.copy', { type: 'button', onclick: async ev => {
+  const b = ev.currentTarget;
+  try { await navigator.clipboard.writeText(from()); b.textContent = t('Copied'); setTimeout(() => { b.textContent = t('Copy'); }, 1500); } catch { toast(t('The browser didn’t allow copying.')); }
+} }, t('Copy'));
+function rich(text) {
+  const L = text.split('\n'), out = [], cells = x => x.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const run = (re, i) => { let j = i; while (j < L.length && re.test(L[j])) j++; return j; };
+  const draft = body => { const d = h('.draft', {}, rich(body)); d.append(copy(() => [...d.children].slice(0, -1).map(x => x.innerText).join('\n\n'))); return d; };
+  const rule = /^\s*([-*_])\1{2,}\s*$/, two = L.filter(x => rule.test(x)).length >= 2;
+  for (let i = 0, j; i < L.length; i = j) {
+    const x = L[i]; j = i + 1;
+    if (!x.trim()) continue;
+    if (/^\s*```/.test(x)) { while (j < L.length && !/^\s*```/.test(L[j])) j++; out.push(draft(L.slice(i + 1, j).join('\n'))); j++; }
+    else if (/^>/.test(x)) { j = run(/^>/, i); out.push(draft(L.slice(i, j).map(y => y.replace(/^> ?/, '')).join('\n'))); }
+    else if (rule.test(x)) {                     // text between two rules is a draft to send
+      const end = two && !out.some(y => y.className === 'draft') ? L.findIndex((y, k) => k > i && rule.test(y)) : -1;
+      if (end > i + 1) { out.push(draft(L.slice(i + 1, end).join('\n'))); j = end + 1; } else out.push(h('hr'));
+    }
+    else if (/^\s*\|/.test(x) && /^\s*\|?[\s:|-]+$/.test(L[i + 1] || '')) {
+      j = run(/^\s*\|/, i);
+      out.push(h('.wide', {}, h('table', { dir: side(text) }, h('thead', {}, h('tr', {}, cells(x).map(c => h('th', {}, inline(c))))),
+        h('tbody', {}, L.slice(i + 2, j).map(r => h('tr', {}, cells(r).map(c => h('td', {}, inline(c)))))))));
+    }
+    else if (/^\s*([-*•]|\d+[.)])\s/.test(x)) {
+      const n = x.match(/^\s*(\d+)[.)]\s/); j = run(/^\s*([-*•]|\d+[.)])\s/, i);
+      out.push(h(n ? 'ol' : 'ul', { dir: side(x), ...(n && { start: +n[1] }) }, L.slice(i, j).map(y => h('li', {}, inline(y.replace(/^\s*([-*•]|\d+[.)])\s+/, ''))))));
+    }
+    else if (/^#+ /.test(x)) out.push(h('p', { dir: 'auto' }, h('b', {}, x.replace(/^#+ /, '').replace(/\*\*/g, ''))));
+    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !rule.test(L[j])) j++; out.push(h('p', { dir: 'auto' }, inline(L.slice(i, j).join('\n')))); }
+  }
+  return out;
 }
 
 // ---- chat ----
-async function chat(e, desk) {
-  const talk = h('.talk', { role: 'log' }), body = h('.body', {}, talk);
-  const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Message {name}', e), ariaLabel: t('Message'), maxLength: 8000 });
-  const send = h('button.main', {}, t('Send'));
-  const form = h('form', {}, h('.grow', {}, box), send);
-  desk.append(body, h('.write', {}, form));
+const STARTS = ['What can you take off my plate this week?', 'Write a message to a supplier for me', 'What else do you need to know?'];
+async function chat(e, paper) {
+  const talk = h('.talk', { role: 'log' }), body = h('.scroll', {}, talk), starts = h('.starts');
+  const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Write to {name}', e), ariaLabel: t('Write to {name}', e), maxLength: 8000 });
+  const send = h('button.go', {}, t('Send')), form = h('form.write', {}, box, send);
+  paper.append(body, form);
   let last = 0, day = '', busy = false;
   const down = () => { body.scrollTop = body.scrollHeight; };
+  const fill = (b, m) => {
+    b.classList.toggle('failed', m.status === 'failed');
+    if (m.status === 'typing') b.replaceChildren(dots());
+    else if (m.status === 'failed' || !m.text) b.replaceChildren(t(m.text) || t('This answer was lost. Please ask again.'));
+    else if (m.who === 'person') b.textContent = m.text;
+    else { const x = rich(m.text); b.replaceChildren(...x, ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(y => y.innerText).join('\n\n'))])); }
+    return b;
+  };
   const bubble = m => {
     const d = new Date(m.created * 1000).toDateString();
     if (d !== day) { day = d; talk.append(h('.day', {}, d === new Date().toDateString() ? t('Today') : new Date(d).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }))); }
-    const b = h('.msg.' + m.who + (m.status === 'failed' ? '.failed' : ''), { dir: 'auto' }, m.status === 'typing' ? dots() : (m.status === 'failed' ? t(m.text) : m.text) || t('This answer was lost. Please ask again.'));
-    talk.append(m.who === 'employee' ? h('.turn', {}, face(e.face, 's'), b) : b); return b;
+    const b = fill(h('.msg.' + m.who, { dir: 'auto' }), m);
+    if (m.who === 'person') starts.remove();
+    talk.append(b); return b;
   };
   const load = async () => {
     const all = await api(`employees/${e.id}/messages?after=${last}`);
-    for (const m of all) { if (m.status === 'typing') { waitFor(m, bubble(m)); } else bubble(m); last = m.id; }
+    for (const m of all) { const b = bubble(m); if (m.status === 'typing') waitFor(m, b); last = m.id; }
     if (all.length) down();
+    return all;
   };
   const waitFor = (m, b) => every(2000, async () => {      // the page was reloaded while they were answering
     const x = (await api(`employees/${e.id}/messages?after=${m.id - 1}`))[0];
-    if (x.status !== 'typing') { b.textContent = x.status === 'failed' ? t(x.text) : x.text; b.classList.toggle('failed', x.status === 'failed'); return false; }
+    if (x.status !== 'typing') { fill(b, x); return false; }
   });
-  const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 2 + 'px'; };
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const text = box.value.trim();
@@ -311,39 +356,48 @@ async function chat(e, desk) {
         if (done) break;
         buf += value;
         const parts = buf.split('\n\n'); buf = parts.pop();
+        const stay = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
         for (const p of parts) {
           if (!p.startsWith('data: ')) continue;
-          const d = JSON.parse(p.slice(6)), near = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+          const d = JSON.parse(p.slice(6));
           if (d.id) last = id = d.id;
-          if (d.text) b.textContent = got += d.text;
+          if (d.text) fill(b, { who: 'employee', status: 'coming', text: got += d.text });
           if (d.doing && got) got += '\n';
-          if (d.done) { b.textContent = d.done.status === 'failed' ? t(d.done.text) : d.done.text; b.classList.toggle('failed', d.done.status === 'failed'); }
-          if (near) down();
+          if (d.done) fill(b, { who: 'employee', ...d.done });
         }
+        if (stay) down();
       }
     } catch (x) {
-      if (id) { b.replaceChildren(dots()); waitFor({ id }, b); }        // they are still answering
-      else { mine.remove(); b.parentElement.remove(); box.value = text; fit(); toast(x.message || t('No connection. Try again.')); }
+      if (id) { fill(b, { status: 'typing' }); waitFor({ id }, b); }        // they are still answering
+      else { mine.remove(); b.remove(); box.value = text; fit(); toast(x.message || t('No connection. Try again.')); }
     }
     busy = send.disabled = false; box.focus();
   });
+  const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 2 + 'px'; };
   box.addEventListener('input', fit);
   box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); } });
-  await load();
+  if (!(await load()).some(m => m.who === 'person')) {
+    starts.append(...STARTS.map(s => h('button', { onclick: () => { box.value = t(s, e); form.requestSubmit(); } }, t(s, e))));
+    talk.append(starts); down();
+  }
   every(5000, () => busy ? null : load());
   box.focus();
 }
 
 // ---- which screen ----
 async function route() {
-  leave.forEach(f => f()); leave = [];
-  if (!me.account) return door();
+  leave.forEach(f => f()); leave = []; $('toast').classList.remove('on');
+  if (!me.account) return door(kept('known') ? 'login' : 'signup');
   const [a, id, tab] = location.hash.slice(2).split('/');
   try {
-    if (!me.account.about.business) await joining(true); else if (a === 'company') await joining(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
+    if (!me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
   } catch (x) { toast(x.message); if (me.account && a) go('/'); }
 }
-async function start() { me = await api('me'); await route(); }
-addEventListener('hashchange', route);
+async function start() { me = await api('me'); if (me.account) kept('known', '1'); await route(); }
+addEventListener('hashchange', () => {             // the employee you press walks from the team page to their own
+  const id = location.hash.split('/')[2], tile = id && $('e' + id), leaving = !id && page.querySelector('.side.moving');
+  if (tile) { page.querySelector('.moving')?.classList.remove('moving'); tile.classList.add('moving'); }
+  if ((tile || leaving) && document.startViewTransition && !matchMedia('(prefers-reduced-motion:reduce)').matches) document.startViewTransition(route); else route();
+});
 speak(lang);
 start().catch(x => toast(x.message));

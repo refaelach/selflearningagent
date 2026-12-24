@@ -155,9 +155,13 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return {"id": e["id"], "status": e["status"], "error": e["error"], "name": e["profile"].get("name") or e["answers"].get("name", ""), "face": hire.look(e),
                 "job_title": e["profile"].get("job_title", "") or e["answers"].get("job", "")}
 
+    def last_words(eid: str) -> str:
+        return next((m["text"][:400] for m in reversed(store.messages(eid, limit=6))
+                     if m["who"] == "employee" and m["status"] == "done"), "")
+
     def employees(request, body, account, e):
         if request.method == "GET":
-            return [card(x) for x in store.employees(account["id"])]
+            return [{**card(x), "last": last_words(x["id"])} for x in store.employees(account["id"])]
         return {"id": office.hire(account["id"], body.get("answers") or {}, str(body.get("tz", "")))}
 
     def names(request, body, account, e):

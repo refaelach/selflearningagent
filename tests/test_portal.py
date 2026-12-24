@@ -549,12 +549,11 @@ def test_everything_shown_has_a_hebrew_text():
     table = (STATIC / "he.js").read_text()
     pairs = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", table, re.M)
     he = {(a or b).replace("\\'", "'"): c for a, b, c in pairs}
-    shown = set(re.findall(r"\bt\('([^']+)'", page))
-    for name in ("STATUS", "TOOLS", "CHANNELS", "tabs"):
-        shown |= set(re.findall(r"'([A-Z][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
+    shown = set(re.findall(r"\b(?:t|fill)\('([^']+)'", page))
+    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS"):
+        shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
     for q in hire.COMPANY + hire.QUESTIONS:
         shown |= {q["ask"], q["hint"], *q.get("choices", ())}
-    shown |= set(k.KINDS.values())
     for f in STATIC.parent.glob("*.py"):
         text = re.sub(r'"\s*\n\s*"', "", f.read_text())
         shown |= set(re.findall(r'(?:Refused\(\d+, |ValueError\(|BrainError\(|DeskError\()"([A-Z][^"]+)"', text))
