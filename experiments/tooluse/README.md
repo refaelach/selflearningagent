@@ -1027,11 +1027,22 @@ Two practised jobs also ended with a claim about something not done; the claim-b
 
 **Changed (24 December), before the dreamer's week starts again from day 1:**
 
-- The night's check has the agent do up to 10 whole jobs under its real prompt, with stand-in tools. A step done twice or
-  more than 10 steps is a failure; 90% must come to an end (or as many as the base model manages), with no slip on top.
+- The night's check has the agent do up to 16 whole jobs under its real prompt, with stand-in tools: today's own that took
+  most work, in one conversation, and practice cases. A step done twice or more than 10 steps is a failure. The night is
+  thrown out when fewer jobs come to an end than for the agent before any sleep.
 - A practice job is dropped when a step in it is asked for neither by the rule nor by the message.
 - The last sentence of a practised job is written from its steps alone.
 - 18 lessons a night start after a step was done twice; 12 lessons on ending or going on use the real prompt.
+- At most two of today's tool calls of the same kind are studied. This changes nothing on day 1 (14 calls, all different).
+
+**The check was tried on the stopped week's night 1, which it must catch.** Its first form did not: 10 separate jobs, 9 of
+them ended, and 90% was the bar (before sleep: 10). The form above does: 14 of 16, against 16 of 16 before sleep. The bar
+was set after seeing this. Both misses are jobs from day 1 itself, and one of them looks up a worker of day 1 nobody asked about.
+The step check dropped both practice jobs with an unasked step out of 16; its first form also dropped five good ones,
+because the judge numbered steps that did not exist.
+
+The new night itself was not tried before the restart: its night 1 is the test.
 
 This is a change of method during the run, made after seeing day 1's exam and part of day 2. The proof rule stays. The
-regular agent never sleeps and none of this touches it, so its days 1 and 2 and its day-1 exam are kept.
+regular agent never sleeps and none of this touches it, so its days 1 and 2 and its day-1 exam are kept. The dreamer started again at
+about 04:31 UTC. If this night also goes round in circles, the week stops again.
