@@ -167,6 +167,7 @@ const HE = {
   'The model did not finish its answer.': 'התשובה נקטעה באמצע.',
   'The model declined this request.': 'המודל סירב לבקשה הזאת.',
   'The model\'s answer could not be read.': 'התשובה הגיעה משובשת.',
+  'The model returned an error.': 'משהו השתבש אצל המודל.',
   'The portal restarted while writing the files.': 'המערכת הופעלה מחדש באמצע ההכנה.',
   'Something went wrong while writing the files.': 'משהו השתבש בזמן ההכנה.',
 };

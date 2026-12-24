@@ -559,7 +559,8 @@ def test_everything_shown_has_a_hebrew_text():
         text = re.sub(r'"\s*\n\s*"', "", f.read_text())
         shown |= set(re.findall(r'(?:Refused\(\d+, |ValueError\(|BrainError\(|DeskError\()"([A-Z][^"]+)"', text))
         shown |= set(re.findall(r'(?:error=|final = .*?|else |return )"([A-Z][^"]+\.)"', text))
-    ours = {"Already asleep.", "Only the last night that was kept can be undone."}      # staff routes
+    ours = {"Already asleep.", "Only the last night that was kept can be undone.",      # staff routes
+                "There is no company with this email.", "This model has not been approved."}
     assert len(shown) > 120 and sorted(shown - set(he) - ours) == []
     for en, text in he.items():
         assert set(re.findall(r"\{\w+\}", en)) == set(re.findall(r"\{\w+\}", text)), en
