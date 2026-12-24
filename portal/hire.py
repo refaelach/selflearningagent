@@ -161,6 +161,11 @@ def files(e: dict, settings, work: str) -> dict:
     }
 
 
+CHAT = ("You are writing in the chat on the company's own page. It shows paragraphs, short lists, tables and bold, and "
+        "nothing else. Text that is meant to be copied and sent, such as an email, goes in lines that start with "
+        "\"> \": the page puts a copy button on it. Most answers need no formatting at all.")
+
+
 def config(settings, work: str, tz: str = "") -> str:
     """Hermes settings, as JSON (which is also YAML). Everything not named here is Hermes's default."""
     return json.dumps({
@@ -169,7 +174,14 @@ def config(settings, work: str, tz: str = "") -> str:
         "bedrock": {"region": settings.region},
         # Thinks before it answers. Without it, Sonnet 4.6 wrote a total before adding it up, and got it wrong.
         # On "medium" it still skipped the thinking on short questions (experiments/models/sums.py).
-        "agent": {"reasoning_effort": "high"},
+        # Off: advice for programmers (finish the build, package managers, the state of Python on this machine).
+        "agent": {"reasoning_effort": "high", "task_completion_guidance": False, "environment_probe": False},
+        # Hermes's own hint says plain text only, and how to send files by their path. Our page shows more than that.
+        "platform_hints": {"api_server": {"replace": CHAT}},
+        # People answer minutes later, not seconds. With the usual five minutes the whole conversation is paid for
+        # in full again after every pause; an hour costs more to keep and much less to come back to.
+        "prompt_caching": {"cache_ttl": "1h"},
+        "curator": {"enabled": False},         # it files away skills nobody used for a month; ours are kept by the night
         "timezone": tz,
         "terminal": {"cwd": work},
         # What an employee may use: remember, look up old conversations, keep a to-do list, open its

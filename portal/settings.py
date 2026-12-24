@@ -17,6 +17,7 @@ class Settings:
     invite: str = ""                # signing up needs this word when it is set
     staff_key: str = ""             # opens /staff (nights, tests, undo) for us; without it /staff is off
     idle_minutes: int = 20          # an employee nobody talks to is switched off (it wakes on a message)
+    most_awake: int = 6             # employees switched on at once: each takes about 450 MB of memory
     night_hour: int = 2             # local hour at which employees sleep
     secure_cookie: bool = True      # False only on 127.0.0.1
 
@@ -28,6 +29,7 @@ class Settings:
                    hermes_python=e.get("HERMES_PYTHON", ""), invite=e.get("PORTAL_INVITE", ""),
                    staff_key=e.get("PORTAL_STAFF_KEY", ""),
                    idle_minutes=int(e.get("PORTAL_IDLE_MINUTES", "20")),
+                   most_awake=int(e.get("PORTAL_MOST_AWAKE", "6")),
                    night_hour=int(e.get("PORTAL_NIGHT_HOUR", "2")),
                    secure_cookie=e.get("PORTAL_INSECURE_COOKIE", "") != "1")
 

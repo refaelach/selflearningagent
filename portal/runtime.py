@@ -216,9 +216,13 @@ class Building:
         return d
 
     def stop_idle(self, busy=lambda eid: False) -> None:
-        for eid, d in list(self.desks.items()):
-            if d.running() and not busy(eid) and time.time() - d.used > self.settings.idle_minutes * 60:
+        """Off: who has been idle for long, and the longest idle when more are on than the machine can hold."""
+        on = sorted(((d.used, eid, d) for eid, d in list(self.desks.items()) if d.running()), key=lambda x: x[:2])
+        over = len(on) - self.settings.most_awake
+        for used, eid, d in on:
+            if not busy(eid) and (over > 0 or time.time() - used > self.settings.idle_minutes * 60):
                 d.stop()
+                over -= 1
 
     def stop(self) -> None:
         threads = [threading.Thread(target=d.stop) for d in list(self.desks.values())]

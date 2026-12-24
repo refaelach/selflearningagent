@@ -3,14 +3,51 @@
   python hermes_launch.py run    the employee's gateway (chat over HTTP on 127.0.0.1)
   python hermes_launch.py scan   stdin: JSON list of texts; stdout: the positions Hermes would block
 
-Hermes is used as it is, but for three things. The newest Claude models can't have thinking turned off, which
+Hermes is used as it is, but for four things. The newest Claude models can't have thinking turned off, which
 this Hermes version does not know yet (it would send the setting and get an error). And an employee opens its
 skills but does not write them itself: they are written at night and tested. And Hermes's own skill about setting
-up Hermes, which it calls essential, is not in the employee's list."""
+up Hermes, which it calls essential, is not in the employee's list. And a few of the texts Hermes adds to our
+instructions are written for a programmer's assistant that writes its own skills. They told an employee not to
+note how a job is done here, to repair skills with a tool it doesn't have, and to send people to Hermes's
+website; `our_words` puts ours in their place."""
 import json
 import sys
 
 THINKING_ALWAYS_ON = ("claude-opus-5-6", "claude-sonnet-5-6")
+
+
+NOTES = ("You have a notebook (the memory tool). It is with you in every conversation. How a job is done here goes in "
+         "it too, when someone explains it or corrects you; at night that becomes a skill.")
+NOTE_WHEN = ("WHEN: someone tells you something that will still matter next week: facts, changes, how they like things, "
+             "and how a job is done here.\n\n")
+SKILLS = ("## Skills\nThe jobs you were taught to do here. Before you answer, look through this list. If one fits, even "
+          "partly, you MUST open it with skill_view(name) and follow it, also when you think you know how: it says how it "
+          "is done here.\n\n")
+
+
+def our_words() -> None:
+    """Fails loudly when Hermes's texts are not the ones these were written against."""
+    import re
+
+    from agent import prompt_builder as p, system_prompt as s
+    from tools.memory_tool import MEMORY_SCHEMA as m
+    for where, name in ((p, "build_memory_guidance"), (p, "_render_skills_index"), (s, "_active_profile_line"),
+                        (s, "HERMES_AGENT_HELP_GUIDANCE"), (s, "HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS")):
+        getattr(where, name)
+    text, a = re.subn(r"WHEN: .*?\n\n", lambda _: NOTE_WHEN, m["description"], flags=re.S)
+    text, b = re.subn(r" Reusable procedures belong in a skill, not memory\.", "", text)
+    if (a, b) != (1, 1):
+        raise RuntimeError("Hermes's memory tool has another text now: check our_words")
+    m["description"] = text
+    p.build_memory_guidance = lambda *a, **kw: NOTES
+    s.HERMES_AGENT_HELP_GUIDANCE = s.HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS = ""
+    s._active_profile_line = lambda agent: ""
+    theirs = p._render_skills_index
+
+    def index(*a, **kw):
+        text = theirs(*a, **kw)
+        return SKILLS + text[text.index("<available_skills>"):text.index("</available_skills>")] + "</available_skills>" if text else ""
+    p._render_skills_index = index
 
 
 def run() -> None:
@@ -21,6 +58,7 @@ def run() -> None:
     registry.deregister("skill_manage")
     import agent.skill_utils
     agent.skill_utils.ESSENTIAL_SKILLS = frozenset()         # or "disabled" in the settings leaves it in the list
+    our_words()
     sys.argv = ["hermes", "gateway", "run"]
     from hermes_cli.main import main
     main()

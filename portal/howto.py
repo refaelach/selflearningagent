@@ -102,6 +102,7 @@ that was only for that day."""
 
 WORK = """{soul}
 {book}{how}
+Today is {today}.
 Answer the message as you would in the chat. reply: your whole answer."""
 
 MARK = """You check two answers to the same message against a list. For every item on the list, say for the \
@@ -165,7 +166,7 @@ def side_by_side(fn, items: list) -> list:
         return list(pool.map(fn, items))
 
 
-def try_out(brain, e: dict, day: str, new: dict, old: dict | None, seed: int) -> dict:
+def try_out(brain, e: dict, day: str, new: dict, old: dict | None, seed: int, today: str = "") -> dict:
     """The same jobs with what the employee has now and with the new how-to; the marker sees no names."""
     p = e["profile"]
     book = k.handbook(p, e["knowledge"], shared=e.get("shared", []))
@@ -174,7 +175,7 @@ def try_out(brain, e: dict, day: str, new: dict, old: dict | None, seed: int) ->
 
     def work(job: Job, s) -> str:
         how = f"\n<skill>\n{text(s)}\n</skill>\nFollow this skill step by step.\n" if s else ""
-        return brain.ask(e["id"], "how-to", WORK.format(soul=k.soul(p), book=book, how=how), job.request, Work, "medium").reply
+        return brain.ask(e["id"], "how-to", WORK.format(soul=k.soul(p), book=book, how=how, today=today), job.request, Work, "medium").reply
 
     def one(n: int, job: Job) -> dict:
         a, b = side_by_side(lambda s: work(job, s), [old, new])
@@ -195,9 +196,9 @@ def try_out(brain, e: dict, day: str, new: dict, old: dict | None, seed: int) ->
 
 
 def passes(t: dict, why: str) -> bool:
-    if any(r["with"] < r["without"] for r in t["jobs"]):
-        return False
-    return t["with"] > (0 if why == "taught" else t["without"])
+    if why == "taught":                   # a person said that this is how it is done
+        return t["with"] >= max(t["without"], 1)
+    return t["with"] > t["without"] and all(r["with"] >= r["without"] for r in t["jobs"])
 
 
 def learn(brain, e: dict, day: str, today: list, earlier: list, date: str, scan=lambda texts: []) -> tuple:
@@ -223,7 +224,7 @@ def learn(brain, e: dict, day: str, today: list, earlier: list, date: str, scan=
                    "when": " ".join(h.when.split())[:900], "steps": [" ".join(x.split()) for x in h.steps if x.strip()],
                    "example": h.example.strip(), "special_cases": [" ".join(x.split()) for x in h.special_cases if x.strip()],
                    "source": f"night {date}"}
-            t = try_out(brain, e, day, new, old, len(day) + n)
+            t = try_out(brain, e, day, new, old, len(day) + n, date)
             report.append({"title": new["title"], "why": h.why, "status": "kept" if passes(t, h.why) else "not kept", "steps": new["steps"], "test": t})
             if passes(t, h.why):
                 skills = [new if s is old else s for s in skills] if old else skills + [new]
