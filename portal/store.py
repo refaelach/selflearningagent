@@ -419,6 +419,9 @@ class Store:
                                                                               "order by last desc limit 4", eid, r["room"])]}
                 for r in self._all("select room, max(id) as last from messages where employee=? and room like 'group:%' group by room order by last desc limit 20", eid)]
 
+    def circles(self, eid: str) -> list:
+        return self._all("select line,chat,name from circles where employee=? order by created", eid)
+
     def in_circle(self, line: str, chat: str, eid: str) -> bool:
         return bool(self._one("select 1 as x from circles where line=? and chat=? and employee=?", line, chat, eid))
 

@@ -38,6 +38,7 @@ const HE = {
   'This group is on WhatsApp. You write there.': 'הקבוצה הזאת בוואטסאפ, וכותבים שם.',
   'This is {who}’s chat. You can only read it.': 'זה הצ׳אט של {who}. כאן אפשר רק לקרוא.',
   'Written to you from a group': 'נשלח אליך מתוך קבוצה',
+  'Written here because a manager asked': 'נכתב כאן לבקשת מנהל',
   'Admins at {company} can read this chat.': 'האדמינים של {company} יכולים לקרוא את הצ׳אט הזה.',
   'Nothing here yet.': 'עוד אין כאן כלום.',
   'This is you': 'זה החשבון שלך',

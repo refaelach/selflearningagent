@@ -147,7 +147,8 @@ what is new. Your own chat stays first. Every chat has an address of its own (`#
 
 **Separate chats**: every person has a private chat with an employee, the same one on the site and on their WhatsApp, and every WhatsApp group is a chat
 of its own (read-only on the site). Each is a separate Hermes session. Answers, reminders and approvals come where they were asked for; an employee writes
-privately to someone from a group only when asked to, or when it isn't for the group. She is one person behind them all: what she learns about the work
+privately to someone from a group only when asked to, or when it isn't for the group. The other way round, a manager can ask in their own chat for something
+to be written in a group. She is one person behind them all: what she learns about the work
 is used with everyone. What is obviously private (pay, health, someone leaving, a sale that wasn't announced, "between us") is written down nowhere and stays in
 the conversation it was said in, where only she can look it up. The model judges what is private; code drops a line only when the same sentence asks to keep it quiet. The employee's
 folder is one too: every admin can open it.

@@ -93,6 +93,14 @@ class Folders:
             return own, name
         return company, name
 
+    def ref(self, eid: str, name: str) -> str:
+        """What an employee calls a file -> what the page calls it. A file that is not there raises."""
+        folder, path = self.find(eid, name)
+        folder.open(path).close()
+        e = self.store.employee(eid)
+        shared = next((f for f in e["folders"] if name.startswith(f"/folders/{f['name']}/")), None)
+        return (f"@{shared['id']}/" if shared else "" if folder.path == self.company(e["account"]).path else f"@{eid}/") + path
+
     def stamps(self, e: dict) -> list:
         """Every file this employee can open: [(what the page calls it, size, changed)]"""
         all_ = [("", self.company(e["account"])), (f"@{e['id']}/", self.own(e)), *((f"@{f['id']}/", self.shared(e["account"], f["id"])) for f in e["folders"])]

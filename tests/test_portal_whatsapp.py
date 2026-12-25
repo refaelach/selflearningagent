@@ -819,7 +819,7 @@ def test_a_question_is_answered_on_whatsapp(at, monkeypatch, word, yes, always):
     deliver(web, m)
     turn(o)
     assert says[0] is yes and (o.store.may(eid, "send") or "ask") == always
-    assert g.texts()[1] == ("Sent." if yes else "OK, not sent.")
+    until(lambda: ("Sent." if yes else "OK, not sent.") in g.texts()[1:])                     # with two answers in a millisecond, either may be the first
     assert (word in [x["text"] for x in o.talk(eid)]) is ("30" in word)                      # a yes is no message; other words are
     assert o.store.phone(eid)["asking"] == 0
 

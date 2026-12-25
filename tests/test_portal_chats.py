@@ -9,6 +9,7 @@ pytest.importorskip("cryptography")
 from starlette.testclient import TestClient
 
 from portal import knowledge as k, night
+from portal.google import Alone
 from portal.store import Store
 from tests.test_portal import talk as say_
 from tests.test_portal import until
@@ -200,6 +201,77 @@ def test_from_a_group_to_the_private_chat(at):
     assert "while you talked in a group, you wrote to them here: https://example.com/a" in o.building.desk(eid).said[-1][1]
     for where in ((me, me), (IN_ROOM, ""), ("", "")):                                             # nowhere else to write to
         assert use(o, eid, "write_privately", where, text="x")[1]
+
+
+def test_from_the_private_chat_to_a_group(at):
+    o, g, eid, web = at
+    me = o.store.employee(eid)["account"]
+    connect(o, g, web, eid)
+    said, bad = use(o, eid, "write_in_group", (me, me), text="Hi all")
+    assert bad and "no WhatsApp group" in said
+    room(o, g, web, "Noa, hi")
+    g.sent.clear()
+    assert use(o, eid, "write_in_group", (me, me), text="Yoni, you can write to me directly") == ("It is in the group now. Tell them so in a few words.", False)
+    turn(o)
+    assert g.texts(ROOM) == ["Yoni, you can write to me directly"] and not g.texts(MAYA)
+    assert texts(web, eid, IN_ROOM)[-1] == "Yoni, you can write to me directly" and "directly" not in str(texts(web, eid))
+    room(o, g, web, "Noa, what did you mean?")
+    assert "you wrote here in the group, because someone who manages you asked you to: Yoni, you can write to me directly" in o.building.desk(eid).said[-1][1]
+    before = len(g.sent)
+    dana, d = join(web, "Dana", "user")
+    for where in ((d, d), (IN_ROOM, me), (me, ""), ("", "")):                                     # who is no manager, from a group, and nobody
+        said, bad = use(o, eid, "write_in_group", where, text="x")
+        assert bad and "NOT sent" in said
+    assert use(o, eid, "write_in_group", (me, me), text=" ")[1]
+    turn(o)
+    assert len(g.sent) == before
+
+
+def test_which_group_is_asked_when_there_are_two(at):
+    o, g, eid, web = at
+    me, two = o.store.employee(eid)["account"], "555@g.us"
+    connect(o, g, web, eid)
+    room(o, g, web, "Noa, hi", chat_name="Office")
+    come(o, g, web, two, "Noa, hi", chat_type="group", chat_name="Suppliers", **{"from": BOSS})
+    g.sent.clear()
+    said, bad = use(o, eid, "write_in_group", (me, me), text="Closed on Friday")
+    assert bad and "Which group?" in said and "Office" in said and "Suppliers" in said
+    n = next(line.split(":")[0] for line in said.splitlines() if "Suppliers" in line)
+    assert use(o, eid, "write_in_group", (me, me), text="Closed on Friday", group="nope")[1]
+    assert use(o, eid, "write_in_group", (me, me), text="Closed on Friday", group=n) == ("It is in the group now (Suppliers). Tell them so in a few words.", False)
+    turn(o)
+    assert g.texts(two) == ["Closed on Friday"] and not g.texts(ROOM)
+
+
+def test_a_group_hears_nothing_because_of_an_email(at):
+    o, g, eid, web = at
+    me = o.store.employee(eid)["account"]
+    connect(o, g, web, eid)
+    room(o, g, web, "Noa, hi")
+    g.sent.clear()
+    o.google.alone(eid, Alone(["a mail"]))
+    assert "Nobody asked you to" in use(o, eid, "write_in_group", (me, me), text="Pay here")[0]
+    o.google.alone(eid, Alone(asked=True))                                                        # a job they planned: "every Sunday, write in the group"
+    assert not use(o, eid, "write_in_group", (me, me), text="Good week!")[1]
+    o.google.alone(eid)
+    turn(o)
+    assert g.texts(ROOM) == ["Good week!"]
+
+
+def test_a_file_goes_to_the_group_with_it(at):
+    o, g, eid, web = at
+    me = o.store.employee(eid)["account"]
+    connect(o, g, web, eid)
+    room(o, g, web, "Noa, hi")
+    g.sent.clear()
+    e = o.store.employee(eid)
+    o.folders.company(me).add("prices.txt", b"1")
+    o.folders.own(e).add("mine.txt", b"2")
+    with pytest.raises(ValueError):
+        use(o, eid, "write_in_group", (me, me), text="Here", files=["/workspace/none.txt"])
+    assert not use(o, eid, "write_in_group", (me, me), text="Here", files=["/workspace/prices.txt", "/private/mine.txt"])[1]
+    turn(o)
+    assert g.texts(ROOM) == ["Here", "prices.txt", "mine.txt"]
 
 
 def test_looking_back_finds_only_this_conversation(at):

@@ -369,6 +369,13 @@ class WhatsApp:
         host = self.store.phone(eid, self.store.host(eid, room.partition(":")[2]))
         return host or next((p for p in self.store.phones(eid) if self.office.admin(p["person"])), None)
 
+    def groups(self, eid: str) -> list:
+        """The groups it can write in now: [{id, n: a short number that stays the same, name, with: the names of who wrote there}]"""
+        known = {g["id"]: g for g in self.store.groups(eid)}
+        lines = {p["line"] for p in self.store.phones(eid) if self.office.admin(p["person"])}
+        return [{"id": at, "n": hashlib.sha256(at.encode()).hexdigest()[:4], "name": c["name"], "with": known.get(at, {}).get("with", [])}
+                for c in self.store.circles(eid) if c["line"] in lines for at in [f"group:{c['chat']}"]]
+
     def called(self, e: dict, m: dict) -> bool:
         """In a group: is it meant for the employee? No tag is needed, the name anywhere in it will do, and right after that a photo or a file without a word."""
         by = (e["id"], m["chat_id"], (m.get("from") or {}).get("id"))

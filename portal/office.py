@@ -45,7 +45,7 @@ class Office:
         self.not_before = {}               # when to look for new email again after something went wrong
         self.where = {}                    # the conversation each employee is in: {id: (room, person)}
         self.google.limited = lambda eid: not self.admin(self.where.get(eid, ("", ""))[1])
-        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside)
+        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere)
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.whatsapp = whatsapp.WhatsApp(self)
         self.has_computer = set()          # new employees whose computer was started and answered
@@ -628,6 +628,29 @@ class Office:
         self.whatsapp.tell(eid, self.store.say(eid, "employee", text, channel="aside", room=person))
         return True
 
+    def elsewhere(self, eid: str, text: str, group: str = "", files: list = ()) -> tuple:
+        """The other way round: into a group, because someone who manages the employee asked for it in their own conversation, or planned a job there that does it.
+        Never because of an email, or for others."""
+        room, person = self.where.get(eid, ("", ""))
+        work, no = self.google.later.get(eid), "It was NOT sent to the group. "
+        if work and not work.asked:
+            return no + "Nobody asked you to. Tell the person in your message what you would write there, and let them say yes.", True
+        if room.startswith("group:") or not person:
+            return no + "You can write to a group only from somebody's private chat. What you write in a group's own conversation reaches that group.", True
+        if not self.admin(person):
+            return no + "Only someone who manages you can ask for it. Tell them that in one line.", True
+        can = self.whatsapp.groups(eid)
+        if not can:
+            return no + "You are in no WhatsApp group yet. They add your number to it, and call you there by name once. Tell them so.", True
+        at = next((g for g in can if g["n"] == group), None) or (can[0] if len(can) == 1 and not group else None)
+        if not at:
+            return no + "Which group? If you can't tell from what they said, ask them.\n" + "\n".join(f"{g['n']}: {g['name'] or 'no name'}, with {', '.join(g['with']) or 'nobody who wrote yet'}" for g in can), True
+        files = [self.folders.ref(eid, f) for f in files]
+        mid = self.store.say(eid, "employee", text, channel="sent", room=at["id"])
+        self.store.finish(mid, text, files=files)
+        self.whatsapp.tell(eid, mid)
+        return "It is in the group now" + (f" ({at['name']})" if at["name"] else "") + ". Tell them so in a few words.", False
+
     def reminded(self, eid: str, asked: int, room: str) -> str:
         """What reached this conversation from elsewhere since the last message: reminders, which the page sent, and what the employee wrote here from a group."""
         new = []
@@ -639,6 +662,8 @@ class Office:
                     new.insert(0, f"[From the page: at {self.clock.says(m['created'], self.clock.zone(eid))} your reminder went out: {m['text']}]\n")
                 if m["channel"] == "aside":
                     new.insert(0, f"[From the page: at {self.clock.says(m['created'], self.clock.zone(eid))}, while you talked in a group, you wrote to them here: {m['text']}]\n")
+                if m["channel"] == "sent":
+                    new.insert(0, f"[From the page: at {self.clock.says(m['created'], self.clock.zone(eid))} you wrote here in the group, because someone who manages you asked you to: {m['text']}]\n")
         return "".join(new) + "\n" * bool(new)
 
     def watch_clock(self, job: bool, every: float = 5) -> None:

@@ -647,7 +647,7 @@ async function chat(e, paper, picked = '') {
     if (d !== day) { day = d; talk.append(h('.day', {}, d === new Date().toDateString() ? t('Today') : new Date(d).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }))); }
     const b = fill(h('.msg.' + m.who, { dir: 'auto' }), m);
     if (m.who === 'person') starts.remove();
-    const by = { mail: 'New email', reminder: 'Reminder', job: 'As planned', aside: 'Written to you from a group' }[m.channel]; if (by) talk.append(h('.day', {}, t(by)));
+    const by = { mail: 'New email', reminder: 'Reminder', job: 'As planned', aside: 'Written to you from a group', sent: 'Written here because a manager asked' }[m.channel]; if (by) talk.append(h('.day', {}, t(by)));
     if (m.who === 'person') { const now = m.channel || 'web'; if (own && now !== from) talk.append(h('.day', {}, t(now === 'whatsapp' ? 'WhatsApp' : now.startsWith('group:') ? 'WhatsApp group' : 'Chat'))); from = now;
       if (writer !== (m.writer || '')) { writer = m.writer || ''; talk.append(h('.day', { dir: 'auto' }, writer === me.account.name ? t('You') : writer || me.account.first)); } }
     talk.append(b); (m.asks || []).forEach(a => asking(a, b)); return b;

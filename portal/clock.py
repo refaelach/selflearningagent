@@ -42,6 +42,11 @@ TOOLS = [
     ("write_privately", "Only from a WhatsApp group: writes to the private chat you have with the person who is talking to you now, at once. Nobody else in the group sees it. For when they "
      "ask for something privately, or when it is not for the group's eyes.",
      {"text": {"type": "string", "description": "The whole message, as they will read it, in their language, with the links and all."}}, ["text"]),
+    ("write_in_group", "Only from the private chat with someone who manages you, or in a job they planned there: writes in a WhatsApp group you are in, at once, for everyone in it. For when they ask "
+     "you to write, tell or send something in the group or to someone there. What you write in your answer reaches only the person you are talking with, never the group.",
+     {"text": {"type": "string", "description": "The whole message, as the group will read it, in the group's language. Nothing private from this chat is in it that they didn't ask you to write."},
+      "group": {"type": "string", "description": "Only when you are in more than one: its number, as the answer of this tool lists them."},
+      "files": {"type": "array", "items": {"type": "string"}, "description": "Files to send with it, as you call them, at most 5."}}, ["text"]),
     ("cancel_plan", "Cancels one of your plans. To change one, cancel it and plan it again.",
      {"id": {"type": "integer", "description": "Its number in `plans`."}}, ["id"])]
 
@@ -92,10 +97,11 @@ def people(text: str) -> str:
 
 
 class Clock:
-    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None):
+    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None):
         """room: the conversation the employee is in now: what is planned there is of no concern to the others. leave: messages of these channels it never gets back.
-        aside(employee, text): writes to somebody in a group privately -> whether that was possible."""
-        self.store, self.busy_alone, self.room, self.leave, self.aside = store, busy_alone, room, leave, aside
+        aside(employee, text): writes to somebody in a group privately -> whether that was possible. elsewhere(employee, text, group, files): writes in a group -> (what to
+        tell the employee, did it go wrong)"""
+        self.store, self.busy_alone, self.room, self.leave, self.aside, self.elsewhere = store, busy_alone, room, leave, aside, elsewhere
 
     def zone(self, eid: str) -> ZoneInfo:
         return ZoneInfo(self.store.employee(eid)["profile"].get("tz") or "UTC")
@@ -118,6 +124,11 @@ class Clock:
         if name == "cancel_plan":
             n = int(args.get("id") or 0)
             return ("Cancelled.", False) if n in [p["id"] for p in here] and self.store.unplan(eid, n) else (NOT_THERE, True)
+        if name == "write_in_group":
+            text = people(str(args.get("text") or "").strip())
+            if not text or len(text) > 4000:
+                return "`text` is 1 to 4000 letters. Nothing was sent.", True
+            return self.elsewhere(eid, text, str(args.get("group") or "").strip(), [str(f) for f in args.get("files") or []][:5])
         if self.busy_alone(eid):                       # an email from a stranger must not set anything off, not later either
             return ALONE, True
         if name == "write_privately":
