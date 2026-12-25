@@ -371,7 +371,7 @@ class Office:
                 self.google.talking(eid, mid, parts)
                 for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + early + k.in_its_language(text, before)):
                     if kind == "done":
-                        status, final, u = "done", value["text"], value["usage"]
+                        status, final, u = "done", clock.people(value["text"]), value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
                     else:
                         if kind == "doing" and value and value not in did:
@@ -484,7 +484,7 @@ class Office:
         try:
             for part, value in self.building.desk(eid).chat(f"day-{e['session']}", prompt(hebrew)):
                 if part == "done":
-                    final, u = value["text"], value["usage"]
+                    final, u = clock.people(value["text"]), value["usage"]
                     self.store.used(eid, kind, u.get("input_tokens") or 0, u.get("output_tokens") or 0)
                 elif part == "doing" and value and value not in did:
                     did.append(value)

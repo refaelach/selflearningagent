@@ -74,7 +74,7 @@ def main():
         time.sleep(1)
     site.ask("POST", f"/api/employees/{e}/start", {})
     rows = [T["head"]] + [",".join([HE[a] if LANG == "he" else a, b, c, d, T["yes"][p]]) for a, b, c, d, p in ROWS]
-    raw(site, "POST", "/api/files/add?name=" + quote(T["file"]), "\n".join(rows).encode("utf-8-sig"))
+    raw(site, "POST", "/api/files/add?to=company&name=" + quote(T["file"]), "\n".join(rows).encode("utf-8-sig"))
     for n, (kind, text) in enumerate(T["ask"]):
         got = site.chat(e, text + (f"\n{T['added']}{T['file']}" if n == 0 else ""))
         last = [m for m in site.ask("GET", f"/api/employees/{e}/messages") if m["who"] == "employee"][-1]

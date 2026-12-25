@@ -52,12 +52,17 @@ const sure = (text, yes) => new Promise(done => {        // a question before so
     h('.row', {}, h('button.go', { value: 'no' }, t('Cancel')), h('button.link', { value: 'yes' }, yes))));
   document.body.append(box); box.showModal();
 });
+// The product was updated while this page was open: load the new one, but never while someone is writing or an answer is coming.
+let version = '', old = false;
+const newer = r => { const v = r.headers.get('x-page'); if (v && version && v !== version) old = true; version ||= v || ''; };
+const renew = () => { if (old && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('textarea,input:not([type=file])')].some(x => x.value !== x.defaultValue) && !document.querySelector('.added button')) location.reload(); };
 async function api(path, body, method) {
   let r;
   try {
     r = await fetch('/api/' + path, body || method ? {
       method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) } : {});
   } catch { throw Error(t('No connection. Try again.')); }
+  newer(r);
   const d = await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
   if (r.status === 401) { me.account = null; go('/'); }
   if (!r.ok) throw Error(t(d.error));
@@ -370,8 +375,8 @@ const big = (list, on) => h('ul.big', {}, list.map(n => { const is = [on].flat()
 const inside = f => f.replace(/^@[^/]*\//, '');      // a file's name for people: without whose folder it is in
 const link = (f, name = inside(f)) => h('a', { href: `/api/files/get?path=${encodeURIComponent(f)}`, download: f.split('/').pop() }, h('bdi', {}, name));
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
-// Puts the files someone picked in a folder: an employee's own, one that was shared, or (without `to`) the company's. -> what they are called there
-async function put(files, to = '') {
+// Puts the files someone picked in a folder: an employee's own, one that was shared, or 'company'. -> what they are called there
+async function put(files, to) {
   const names = [];
   for (const f of files) {
     if (f.size > 25e6) throw Error(t('This file is too big. Up to 25 MB.'));
@@ -423,7 +428,7 @@ async function tools(e, paper) {
   paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), big(['Computer'], 'Computer'),
     h('p', {}, t('{name} opens your files, looks at photos and scans, makes Word, Excel and PDF files, and works out the numbers. The computer has no internet: nothing leaves the company from it.', e)),
     h('h2', {}, t('{name}’s folder', e)), h('p', {}, t('Only you and {name} can open it. What you add in the chat is here too.', e), !e.alone && ' ' + t('Open a folder in it to share it with a colleague.')), add(e.id), own,
-    h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')), add(''), all,
+    h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')), add('company'), all,
     ...planned(e, route), ...google(), big(soon.filter(x => x !== 'Files'))));
   await draw();
 }
@@ -438,7 +443,7 @@ const channels = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Chann
 
 // ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
 const side = x => {                             // by most of its letters: a Hebrew line may well start with an English name, or hold a link
-  x = x.replace(/https?:\S+/g, '');
+  x = x.replace(/https?:\S+/g, '').replace(/^(File|קובץ): .+$/gm, '$1').replace(/\S+\.[A-Za-z][A-Za-z0-9]{1,4}(?![\w.])/g, '');       // nor does the name of a file say anything
   const he = (x.match(/[א-ת]/g) || []).length, en = (x.match(/[A-Za-z]/g) || []).length;
   return he === en ? (lang === 'he' ? 'rtl' : 'ltr') : he > en ? 'rtl' : 'ltr';
 };
@@ -452,6 +457,8 @@ const web = (url, name) => {
 // "\*" is a star that means nothing. It goes under another number until the drawing is done.
 const hide = x => x.replace(/\\([*_`#|~])/g, (_, c) => String.fromCharCode(0xE000 + c.charCodeAt(0)));
 const bare = x => x.replace(/[\uE000-\uE07F]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xE000));
+// What a person wrote, as it is. The name of an added file keeps its own direction.
+const typed = x => x.split(/^((?:File|קובץ): .+)$/m).map((p, i) => i % 2 ? [p.slice(0, p.indexOf(':') + 2), h('bdi', {}, p.slice(p.indexOf(':') + 2))] : [p]).flat();
 const inline = (x, whole) => x.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"'*`]*[^\s<>"'*`.,;:!?)\]])/).map(p => {
   if (/^\*\*.+\*\*$/.test(p)) return h('b', {}, inline(p.slice(2, -2), whole));
   if (/^`.+`$/.test(p)) return bare(p.slice(1, -1));
@@ -544,7 +551,7 @@ async function chat(e, paper) {
     b.classList.toggle('failed', m.status === 'failed'); if (m.text) b.dir = side(m.text);
     if (m.status === 'typing') b.replaceChildren(dots());
     else if (m.status === 'failed' || !m.text) b.replaceChildren(t(m.text) || t('This answer was lost. Please ask again.'));
-    else if (m.who === 'person') b.textContent = m.text;
+    else if (m.who === 'person') b.replaceChildren(...typed(m.text));
     else { const x = rich(m.text); b.replaceChildren(...x, ...(m.files || []).map(f => h('p.file', {}, link(f))), ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(words).join('\n\n'))])); }
     return b;
   };
@@ -568,7 +575,7 @@ async function chat(e, paper) {
     if (posting) return all;
     const fresh = all.filter(m => m.status !== 'waiting' && m.id > last), more = queue.length > waits.children.length;
     for (const m of fresh) { const b = bubble(m); if (m.status === 'typing') waitFor(m, b); last = m.id; }
-    waits.replaceChildren(...queue.map(m => h('.wait', {}, h('.msg.person', { dir: side(m.text) }, m.text), h('small', {}, t('Waiting'), ' · ',
+    waits.replaceChildren(...queue.map(m => h('.wait', {}, h('.msg.person', { dir: side(m.text) }, typed(m.text)), h('small', {}, t('Waiting'), ' · ',
       h('button.link', { ariaLabel: `${t('Delete')}: ${m.text}`, onclick: act(async () => { await api(`employees/${e.id}/waiting`, { id: m.id }); await load(); }) }, t('Delete'))))));
     if (fresh.length || more) down();
     return all;
@@ -627,7 +634,7 @@ async function chat(e, paper) {
     starts.append(...STARTS.map(s => h('button', { onclick: () => { box.value = t(s, e); form.requestSubmit(); } }, t(s, e))));
     talk.append(starts); down();
   }
-  every(5000, () => busy ? null : load());
+  every(5000, async () => { if (busy) return; await load(); if (!talk.querySelector('.dots')) renew(); });
   box.focus();
 }
 
@@ -649,6 +656,7 @@ async function googleApp(word) {
 
 // ---- which screen ----
 async function route() {
+  renew();
   leave.forEach(f => f()); leave = []; $('toast').classList.remove('on');
   if (location.hash.startsWith('#/google-app/')) { try { return await googleApp(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
   if (!me.account) return door(kept('known') ? 'login' : 'signup');

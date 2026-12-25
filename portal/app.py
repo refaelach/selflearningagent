@@ -1,5 +1,6 @@
 """The web page's server.   python -m portal.app   then open http://127.0.0.1:8000"""
 import contextlib
+import hashlib
 import json
 import os
 import queue
@@ -29,6 +30,11 @@ COOKIE = "portal"
 HEADERS = {"Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data:; "
                                       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
+
+
+# Which page belongs to this server: an open one that is older loads itself again.
+VERSION = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(STATIC.glob("*.*")))).hexdigest()[:12]
+OLD_PAGE = "הדף הזה ישן. צריך לרענן אותו ולהוסיף את הקובץ שוב. / This page is out of date. Refresh it and add the file again."
 
 
 class Static(StaticFiles):
@@ -108,7 +114,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 r = JSONResponse({"error": "Not a valid request."}, 400)
             except (ValueError, BrainError, DeskError) as x:
                 r = JSONResponse({"error": str(x)}, 400)
-            r.headers.update({**HEADERS, "Cache-Control": "no-store"})
+            r.headers.update({**HEADERS, "Cache-Control": "no-store", "X-Page": VERSION})
             return r
         return run
 
@@ -177,8 +183,12 @@ def create(office: Office, watch: bool = True) -> Starlette:
         at.remove(path)
 
     def upload(request, body, account, e):
-        """to: whose own folder, or which shared one. Without it, the company's."""
+        """to: whose own folder, which shared one, or "company". Never a guess: a page from before an update left it out, and
+        files that were meant for one employee ended up where everyone can open them."""
         to = request.query_params.get("to", "")
+        if not to:
+            raise Refused(409, OLD_PAGE)
+        to = "" if to == "company" else to
         at, _ = place(account, f"@{to}/" if to else "")
         return {"path": (f"@{to}/" if to else "") + at.add(request.query_params.get("name", ""), body["file"])}
 

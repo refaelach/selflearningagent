@@ -985,17 +985,20 @@ def test_the_company_folder_over_the_web(tmp_path):
         for c, mail in ((one, "maya@example.com"), (two, "other@example.com")):
             c.post("/api/signup", json={"company": "Carmel", "email": mail, "password": "long enough"})
         assert one.get("/api/me").json()["computer"] is True
-        assert one.post("/api/files/add?name=מחירון.xlsx", content=b"one", headers=raw).json() == {"path": "מחירון.xlsx"}
+        assert one.post("/api/files/add?to=company&name=מחירון.xlsx", content=b"one", headers=raw).json() == {"path": "מחירון.xlsx"}
         assert one.get("/api/files").json()[0]["size"] == 3
         got = one.get("/api/files/get", params={"path": "מחירון.xlsx"})
         assert got.content == b"one" and got.headers["content-disposition"].startswith("attachment") and got.headers["x-content-type-options"] == "nosniff"
         assert two.get("/api/files").json() == [] and two.get("/api/files/get", params={"path": "מחירון.xlsx"}).status_code == 400
         assert two.post("/api/files", json={"path": "מחירון.xlsx"}).status_code == 400
         for r in (stranger.get("/api/files"), stranger.get("/api/files/get?path=a"), stranger.post("/api/files", json={"path": "a"}),
-                  stranger.post("/api/files/add?name=a", content=b"x", headers=raw)):
+                  stranger.post("/api/files/add?to=company&name=a", content=b"x", headers=raw)):
             assert r.status_code == 401
-        assert one.post("/api/files/add?name=a", content=b"x" * 25_000_001, headers=raw).status_code == 413
-        assert one.post("/api/files/add?name=a", content=b"x", headers={**raw, "Origin": "https://evil.example"}).status_code == 403
+        late = one.post("/api/files/add?name=for one employee.txt", content=b"x", headers=raw)            # a page from before an update
+        assert late.status_code == 409 and "Refresh" in late.json()["error"] and len(one.get("/api/files").json()) == 1
+        assert one.get("/api/me").headers["x-page"]
+        assert one.post("/api/files/add?to=company&name=a", content=b"x" * 25_000_001, headers=raw).status_code == 413
+        assert one.post("/api/files/add?to=company&name=a", content=b"x", headers={**raw, "Origin": "https://evil.example"}).status_code == 403
         assert one.post("/api/files", json={"path": "מחירון.xlsx"}).status_code == 200 and one.get("/api/files").json() == []
 
 

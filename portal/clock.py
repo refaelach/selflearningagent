@@ -73,11 +73,14 @@ def first_time(at, in_minutes, now: datetime) -> str:
 
 
 def people(text: str) -> str:
-    """People read this: a file's name is enough for both, and a folder has a name."""
-    hebrew = bool(re.search("[א-ת]", text))
-    text = re.sub(r"/(workspace|private|folders)/(?=[^\s.,;:)])", "", text)
-    text = re.sub(r"-?/workspace\b/?", "תיקיית החברה" if hebrew else "the company's folder", text)
-    return re.sub(r"-?/private\b/?", "התיקייה שלי" if hebrew else "my folder", text)
+    """People read this: a file's name is enough for both, and a folder has a name. Web addresses, and Google Workspace, stay."""
+    company, own = ("תיקיית החברה", "התיקייה שלי") if re.search("[א-ת]", text) else ("the company's folder", "my folder")
+
+    def places(x: str) -> str:
+        x = re.sub(r"/(workspace|private|folders)/(?=[^\s.,;:)])", "", x)
+        x = re.sub(r"((?<=[א-ת])-)?(?<![\w.@/-])/?workspace\b(?!\.\w)/?|(?<=[א-ת])-/?workspace\b(?!\.\w)/?", company, x)
+        return re.sub(r"-?/private\b/?", own, x)
+    return "".join(p if i % 2 else places(p) for i, p in enumerate(re.split(r"(https?://\S+)", text)))
 
 
 class Clock:

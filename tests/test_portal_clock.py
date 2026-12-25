@@ -188,3 +188,11 @@ def test_on_the_page(o):
         assert c.post(f"/api/employees/{e}/plans", json={"id": o.store.plans(theirs)[0]["id"]}).status_code == 400
         assert c.post(f"/api/employees/{e}/plans", json={"id": p["id"]}).status_code == 200
         assert c.get(f"/api/employees/{e}").json()["plans"] == [] and o.store.plans(theirs)
+
+
+def test_people_read_names_not_places():
+    from portal.clock import people
+    assert people("הקבצים נפלו שוב ל-workspace, אקרא אותם") == "הקבצים נפלו שוב לתיקיית החברה, אקרא אותם"
+    assert people("It is in /private/offer.pdf and in /workspace.") == "It is in offer.pdf and in the company's folder."
+    for same in ("We use Google Workspace.", "https://x.example/workspace/a", "https://workspace.google.com", "admin@workspace.example", "a co-workspace"):
+        assert people(same) == same
