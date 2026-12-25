@@ -23,6 +23,8 @@ create table if not exists messages(
   id integer primary key autoincrement, employee text not null references employees(id), who text not null,
   text text not null, status text not null default 'done', channel text not null default 'web',
   did text not null default '[]', files text not null default '[]', created real);
+create table if not exists waiting(
+  id integer primary key autoincrement, employee text not null, text text not null, channel text not null, created real);
 create table if not exists nights(
   id integer primary key autoincrement, employee text not null references employees(id), status text not null,
   report text not null default '{}', before text not null default '{}', started real, ended real);
@@ -188,7 +190,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
@@ -367,6 +369,16 @@ class Store:
     def messages(self, eid: str, after: int = 0, limit: int = 200) -> list:
         return self._all("select * from (select * from messages where employee=? and id>? order by id desc limit ?) "
                          "order by id", eid, after, limit)
+
+    def wait(self, eid: str, text: str, channel: str) -> int:
+        """A message for an employee who is still busy with the last one."""
+        return self._do("insert into waiting(employee,text,channel,created) values(?,?,?,?)", eid, text, channel, time.time()).lastrowid
+
+    def waiting(self, eid: str = "") -> list:
+        return self._all("select * from waiting where employee=? or ?='' order by id", eid, eid)
+
+    def wait_no_more(self, eid: str, n: int) -> None:
+        self._do("delete from waiting where employee=? and id=?", eid, n)
 
     # ---- nights ----
 

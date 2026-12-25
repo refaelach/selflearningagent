@@ -135,6 +135,8 @@ const HE = {
   'From {from}, to open': 'מ{from}, צפייה בלבד',
   'From {from}, to open and change': 'מ{from}, צפייה ועריכה',
   'Private': 'פרטית',
+  'Waiting': 'ממתינה בתור',
+  'Too many messages are waiting already.': 'כבר יש יותר מדי הודעות בתור.',
   'Delete folder': 'למחוק את התיקייה',
   'This folder is no longer there.': 'התיקייה כבר לא שם.',
   'There are still files in this folder.': 'יש עוד קבצים בתיקייה הזו.',

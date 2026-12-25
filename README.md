@@ -117,6 +117,10 @@ whoever wrote goes out alone; everything else waits.
 employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
 the message until someone presses yes, for days if need be. Newsletters and notices are left out. At most 40 times a day, so strangers can't run up the bill.
 
+**Queue**: you can write while an employee is still working. The message waits on the server (shown under the conversation, can be deleted)
+and goes in when the answer is done; several go in together. The employee is told it was written before its last answer was read, so a "yes" in it
+approves nothing new. Survives closing the page and a restart.
+
 **Folders** (`portal/folders.py`): the computer is a container that goes when the employee is idle; what it saves stays, in
 its own folder (`/private`, where it works by default; no colleague can open it), the company's (`/workspace`, for everyone) or a
 folder shared with a colleague (`/folders/<name>`, to look at or to change). The boss shares on the Tools page or by asking in the

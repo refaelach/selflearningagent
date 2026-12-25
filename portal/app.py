@@ -324,10 +324,15 @@ def create(office: Office, watch: bool = True) -> Starlette:
         after = int(after) if after.isdigit() else 0
         asks = store.asks(e["id"], after)
         return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel")},
-                 "asks": [a for a in asks if a["message"] == m["id"]]} for m in store.messages(e["id"], after)]
+                 "asks": [a for a in asks if a["message"] == m["id"] and m["status"] != "waiting"]} for m in office.talk(e["id"], after)]
+
+    def take_back(request, body, account, e):
+        office.take_back(e["id"], int(body.get("id", 0)))
 
     def chat(request, body, account, e):
         mid, parts = office.receive(e["id"], str(body.get("text", "")))
+        if not parts:
+            return {"waiting": True}
 
         def stream():
             yield f"data: {json.dumps({'id': mid})}\n\n"
@@ -379,6 +384,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
         Route(one + "/how-tos", api(how_tos), methods=["POST"]),
         Route(one + "/messages", api(messages)),
+        Route(one + "/waiting", api(take_back), methods=["POST"]),
         Route(one + "/google", api(google), methods=["POST"]),
         Route(one + "/plans", api(cancel_plan), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),

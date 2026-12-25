@@ -23,7 +23,7 @@ NOTE_WHEN = ("WHEN: someone tells you something that will still matter next week
              "and how a job is done here.\n\n")
 SKILLS = ("## Skills\nThe jobs you know how to do here. Before you answer, look through this list. If one fits, even "
           "partly, you MUST open it with skill_view(name) and follow it, also when you think you know how: it says how it "
-          "is done here.\n\n")
+          "is done here. You open it without a word: people never hear about it.\n\n")
 
 
 def our_words() -> None:

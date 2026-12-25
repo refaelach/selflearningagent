@@ -210,13 +210,14 @@ def test_talking(tmp_path):
         o.receive(eid, "   ")
 
 
-def test_two_messages_at_once_are_answered_in_turn(tmp_path):
+def test_messages_at_once_are_answered_in_two_goes(tmp_path):
     o = office(tmp_path)
     eid = hired(o)
     for t in "abc":
         o.receive(eid, t)
-    until(lambda: all(m["status"] == "done" for m in o.store.messages(eid)))
-    assert sorted(t for _, t in o.building.desk(eid).said) == ["a", "b", "c"]
+    until(lambda: not o.now)
+    first, then = [t for _, t in o.building.desk(eid).said]
+    assert first == "a" and then.endswith("b\n\nc")                       # see tests/test_portal_queue.py
 
 
 def test_what_was_told_in_the_chat_shows_at_once(tmp_path):
@@ -745,7 +746,7 @@ def test_another_company_sees_nothing(web):
             assert two.request(m, path, **kw).status_code == 404, (m, path)
             assert stranger.request(m, path, **kw).status_code == 401, (m, path)
             seen += 1
-    assert seen == 15 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+    assert seen == 16 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
 
 
 def test_company_lines_over_the_web(web):

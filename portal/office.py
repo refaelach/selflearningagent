@@ -1,5 +1,6 @@
 """What the product does, whatever the way in: hire, talk, sleep, undo. The web page is one way in;
 WhatsApp will be another caller of `receive`."""
+import contextlib
 import json
 import queue
 import re
@@ -23,6 +24,9 @@ NOTE_EVERY, NOTE_REST = 3600, 120    # seconds: how often it writes down what is
 ALONE = ("mail", "job")            # written while nobody was in the chat: may repeat what strangers wrote, so nothing is learned from it
 CARRY = 6                          # messages of the last conversation that the next day starts with
 
+WAITING = 10            # messages that wait for one employee
+EARLY = "[From the page: they wrote this while you were still working, before they read your last answer. So it does not answer anything you asked or offered there.]\n\n"
+
 
 class Office:
     def __init__(self, settings: Settings, brain=None, building=None):
@@ -33,6 +37,7 @@ class Office:
         self.building = building or Building(settings, self.settings_of)
         self.google = self.building.google = Google(self.store, settings)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
+        self.now, self.line = {}, threading.RLock()        # what each employee is answering: {id: of the reply, text: so far}
         self.not_before = {}               # when to look for new email again after something went wrong
         self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later)
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
@@ -52,6 +57,8 @@ class Office:
                     desk.write(e)
         for p in self.store.cut_off():
             self.could_not(p)
+        for eid in {w["employee"] for w in self.store.waiting()}:
+            self.next(eid)
 
     def settings_of(self, eid: str) -> Settings:
         return self.settings.on(self.store.model_of(eid))
@@ -165,7 +172,8 @@ class Office:
         with self.lock(eid):
             e = self.store.employee(eid)
             self.building.close_desk(eid)
-            self.store.remove(eid)
+            with self.line:                            # not while a message that waited is being put in
+                self.store.remove(eid)
             self.folders.gone(e)
 
     # ---- what the employee knows ----
@@ -305,17 +313,49 @@ class Office:
 
     def receive(self, eid: str, text: str, channel: str = "web") -> tuple:
         """A message from a person, from any channel. -> (id of the reply, a queue of its parts). The
-        employee answers whether or not anyone keeps listening."""
+        employee answers whether or not anyone keeps listening. Still busy with the last one? Then it waits: (0, None)."""
         text = text.strip()
         if not text or len(text) > 8000:
             raise ValueError("Please write a message of up to 8,000 characters.")
-        self.expect(eid, "working")
-        asked = self.store.say(eid, "person", text, channel=channel)
+        with self.line:
+            self.expect(eid, "working")
+            if eid not in self.now:
+                return self._begin(eid, [text], channel)
+            if len(self.store.waiting(eid)) >= WAITING:
+                raise ValueError("Too many messages are waiting already.")
+            self.store.wait(eid, text, channel)
+            return 0, None
+
+    def _begin(self, eid: str, texts: list, channel: str, early: str = "") -> tuple:
+        asked = [self.store.say(eid, "person", x, channel=channel) for x in texts][0]
         mid, parts = self.store.say(eid, "employee", "", "typing", channel), queue.Queue()
-        threading.Thread(target=self._answer, args=(eid, asked, mid, text, parts), daemon=True).start()
+        self.now[eid] = {"id": mid, "text": ""}
+        threading.Thread(target=self._answer, args=(eid, asked, mid, "\n\n".join(texts), parts, early), daemon=True).start()
         return mid, parts
 
-    def _answer(self, eid: str, asked: int, mid: int, text: str, parts: queue.Queue) -> None:
+    def next(self, eid: str) -> None:
+        """What was written while the employee was busy, all in one go."""
+        with self.line:
+            e, all_ = self.store.employee(eid), self.store.waiting(eid)
+            if not all_ or eid in self.now or self.closing.is_set() or not e or e["status"] != "working":
+                return
+            for w in all_:
+                self.store.wait_no_more(eid, w["id"])
+            self._begin(eid, [w["text"] for w in all_], all_[-1]["channel"], EARLY)
+
+    def talk(self, eid: str, after: int = 0) -> list:
+        """The conversation as it is right now: with what is being written, and at the end what waits."""
+        with self.line:
+            now = self.now.get(eid, {})
+            return [{**m, "text": now["text"]} if m["id"] == now.get("id") else m for m in self.store.messages(eid, after)] + [
+                {"id": w["id"], "who": "person", "text": w["text"], "status": "waiting", "did": [], "files": [], "created": w["created"], "channel": w["channel"]}
+                for w in self.store.waiting(eid)]
+
+    def take_back(self, eid: str, n: int) -> None:
+        with self.line:
+            self.store.wait_no_more(eid, n)
+
+    def _answer(self, eid: str, asked: int, mid: int, text: str, parts: queue.Queue, early: str = "") -> None:
         did, files, status, final = [], [], "failed", "Something went wrong. Please try again."
         try:
             with self.lock(eid):
@@ -329,13 +369,14 @@ class Office:
                 before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2)
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
                 self.google.talking(eid, mid, parts)
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + k.in_its_language(text, before)):
+                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + early + k.in_its_language(text, before)):
                     if kind == "done":
                         status, final, u = "done", value["text"], value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
                     else:
                         if kind == "doing" and value and value not in did:
                             did.append(value)
+                        self.now[eid]["text"] += value if kind == "text" else "\n" * bool(self.now[eid]["text"])
                         parts.put({kind: value})
                 files = [f for f in self.stamps(self.store.employee(eid)) if same(f) not in had][:6]
                 self.quietly(eid, made=e["made"])
@@ -343,9 +384,15 @@ class Office:
             final = str(e)
         except Exception as e:
             print(f"answer {eid}: {e!r}", flush=True)
-        self.google.talking(eid)                       # a question still open is closed with a no
+        with contextlib.suppress(Exception):
+            self.google.talking(eid)                   # a question still open is closed with a no
         files = [path for path, *_ in files]
-        self.store.finish(mid, final, status, did, files)
+        with self.line:
+            try:
+                self.store.finish(mid, final, status, did, files)
+            finally:
+                del self.now[eid]                      # whatever happened: or everything they write from now on would wait forever
+            self.next(eid)
         parts.put({"done": {"id": mid, "text": final, "status": status, "did": did, "files": files}})
 
     def quietly(self, eid: str, **was) -> None:

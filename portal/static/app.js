@@ -531,14 +531,14 @@ function askCard(e, a, then) {
       : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
 }
 async function chat(e, paper) {
-  const talk = h('.talk', { role: 'log' }), body = h('.scroll', {}, talk), starts = h('.starts');
+  const talk = h('.talk', { role: 'log' }), waits = h('.waits'), body = h('.scroll', {}, talk, waits), starts = h('.starts');
   const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Write to {name}', e), ariaLabel: t('Write to {name}', e), maxLength: 8000 });
   const send = h('button.go', {}, t('Send')), added = h('.added'); let names = [];
   const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${inside(n)} ×`)));
   const pick = picker(got => { names.push(...got); showAdded(); box.focus(); }, e.id);
   const form = h('form.write', {}, me.computer && h('button.plus', { type: 'button', ariaLabel: t('Add files'), title: t('Add files'), onclick: () => pick.click() }, '+'), pick, box, send);
   paper.append(body, added, form);
-  let last = 0, day = '', busy = false;
+  let last = 0, day = '', busy = false, posting = false;      // busy: this page hears the answer as it is written; posting: not yet known where a message went
   const down = () => { body.scrollTop = body.scrollHeight; };
   const fill = (b, m) => {
     b.classList.toggle('failed', m.status === 'failed'); if (m.text) b.dir = side(m.text);
@@ -564,27 +564,37 @@ async function chat(e, paper) {
     if (a.status === 'open') b.after(card); else b.before(card);
   };
   const load = async () => {
-    const all = await api(`employees/${e.id}/messages?after=${last}`);
-    for (const m of all) { const b = bubble(m); if (m.status === 'typing') waitFor(m, b); last = m.id; }
-    if (all.length) down();
+    const all = await api(`employees/${e.id}/messages?after=${last}`), queue = all.filter(m => m.status === 'waiting');
+    if (posting) return all;
+    const fresh = all.filter(m => m.status !== 'waiting' && m.id > last), more = queue.length > waits.children.length;
+    for (const m of fresh) { const b = bubble(m); if (m.status === 'typing') waitFor(m, b); last = m.id; }
+    waits.replaceChildren(...queue.map(m => h('.wait', {}, h('.msg.person', { dir: side(m.text) }, m.text), h('small', {}, t('Waiting'), ' · ',
+      h('button.link', { ariaLabel: `${t('Delete')}: ${m.text}`, onclick: act(async () => { await api(`employees/${e.id}/waiting`, { id: m.id }); await load(); }) }, t('Delete'))))));
+    if (fresh.length || more) down();
     return all;
   };
-  const waitFor = (m, b) => every(2000, async () => {      // the page was reloaded while they were answering
+  const waitFor = (m, b) => every(1000, async () => {      // an answer this page doesn't hear: it was reloaded, or the message had waited
     const x = (await api(`employees/${e.id}/messages?after=${m.id - 1}`))[0];
     x.asks.forEach(a => asking(a, b));
-    if (x.status !== 'typing') { fill(b, x); return false; }
+    const stay = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+    if (x.status !== 'typing') { fill(b, x); if (stay) down(); load(); return false; }
+    if (x.text) { fill(b, { ...x, status: 'coming' }); if (stay) down(); }
   });
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const wrote = box.value.trim(), with_ = names, text = [wrote, ...names.map(n => t('File: {file}', { file: inside(n) }))].filter(Boolean).join('\n');
-    if (!text || busy) return;
-    busy = send.disabled = true; box.value = ''; names = []; showAdded(); fit();
-    const now = Date.now() / 1000, mine = bubble({ who: 'person', text, created: now });
-    const b = bubble({ who: 'employee', status: 'typing', created: now }); down();
+    if (!text || posting) return;
+    posting = send.disabled = true; let mine, b, heard = false; box.value = ''; names = []; showAdded(); fit();
+    const now = Date.now() / 1000, on = () => { posting = send.disabled = false; };
+    const open = () => { mine = bubble({ who: 'person', text, created: now }); b = bubble({ who: 'employee', status: 'typing', created: now }); down(); };
+    if (!busy && !talk.querySelector('.dots') && !waits.children.length) open();
     let got = '', id = 0;
     try {
       const r = await fetch(`/api/employees/${e.id}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
       if (!r.ok) throw Error(t((await r.json()).error));
+      if (r.headers.get('content-type').includes('json')) { await r.json(); mine?.remove(); b?.remove(); on(); await load(); box.focus(); return; }     // they are busy: it waits
+      if (!mine) open();
+      busy = heard = true;
       const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
       for (let buf = ''; ;) {
         const { value, done } = await rd.read();
@@ -595,7 +605,7 @@ async function chat(e, paper) {
         for (const p of parts) {
           if (!p.startsWith('data: ')) continue;
           const d = JSON.parse(p.slice(6));
-          if (d.id) last = id = d.id;
+          if (d.id) { last = id = d.id; on(); }
           if (d.text) fill(b, { who: 'employee', status: 'coming', text: got += d.text });
           if (d.doing && got) got += '\n';
           if (d.ask) asking(d.ask, b);
@@ -605,9 +615,10 @@ async function chat(e, paper) {
       }
     } catch (x) {
       if (id) { fill(b, { status: 'typing' }); waitFor({ id }, b); }        // they are still answering
-      else { mine.remove(); b.remove(); box.value = wrote; names = with_; showAdded(); fit(); toast(x.message || t('No connection. Try again.')); }
+      else { mine?.remove(); b?.remove(); box.value = box.value || wrote; names = with_; showAdded(); fit(); toast(x.message || t('No connection. Try again.')); }
     }
-    busy = send.disabled = false; box.focus();
+    on(); if (heard) busy = false;
+    await load(); box.focus();
   });
   const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 2 + 'px'; };
   box.addEventListener('input', fit);
