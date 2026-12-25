@@ -25,8 +25,7 @@ TOOLS = [
      "when they ask for a reminder, or for something at a time or every day, week or month. The answer says when it will really happen: tell them that. "
      "Several times a day is several plans.",
      {"text": {"type": "string", "description": "For a reminder: the message itself, exactly as they will read it at that time, in their language. For a job: what you "
-               "have to do then, complete, with every name and detail, because you may not remember this conversation. They see it on the Tools page: in their language, "
-               "and /workspace is called the company's folder."},
+               "have to do then, complete, with every name and detail, because you may not remember this conversation. They see it on the Tools page: in their language."},
       "job": {"type": "boolean", "description": "false: a reminder, only this text is sent. true: something has to be looked up, checked or done at that time."},
       "at": {"type": "string", "description": "Local time. 13:00 is the next time it is 13:00. With a date: 2027-01-31T13:00. When it repeats, this is the first time."},
       "in_minutes": {"type": "integer", "description": "Instead of `at`, for \"in half an hour\"."},
@@ -73,6 +72,12 @@ def first_time(at, in_minutes, now: datetime) -> str:
         return ""
 
 
+def people(text: str) -> str:
+    """People read this. The company's folder is where the employee already is, so a file's name is enough for both."""
+    ours = "תיקיית החברה" if re.search("[א-ת]", text) else "the company's folder"
+    return re.sub(r"-?/workspace\b/?", ours, re.sub(r"/workspace/(?=[^\s.,;:)])", "", text))
+
+
 class Clock:
     def __init__(self, store, busy_alone=lambda eid: False):
         self.store, self.busy_alone = store, busy_alone
@@ -96,7 +101,7 @@ class Clock:
             return ALONE, True
         if args.get("in_minutes") is not None:
             args = {**args, "in_minutes": min(int(args["in_minutes"]), 527_040)}         # a year
-        text, repeat = str(args.get("text") or "").strip(), args.get("repeat") or "once"
+        text, repeat = people(str(args.get("text") or "").strip()), args.get("repeat") or "once"
         days = [d for d in DAYS if d in (args.get("days") or [])] if repeat == "week" else []
         if not text or len(text) > LONGEST or repeat not in REPEAT:
             return WORDS, True

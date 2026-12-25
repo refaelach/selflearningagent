@@ -62,6 +62,15 @@ def test_what_is_not_a_plan(o, args):
     assert bad and "NOT planned" in text and not o.store.plans(eid)
 
 
+@pytest.mark.parametrize("text, shown", [
+    ("לפתוח את /workspace/קבלה 1.png ולדווח", "לפתוח את קבלה 1.png ולדווח"), ("לעבור על הקבצים ב-/workspace ולכתוב", "לעבור על הקבצים בתיקיית החברה ולכתוב"),
+    ("Look in /workspace/, then write.", "Look in the company's folder, then write."), ("Open /workspace/a/b.xlsx", "Open a/b.xlsx")])
+def test_people_do_not_see_her_paths(o, text, shown):
+    eid = hired(o)
+    plan(o, eid, text=text, at="13:00")
+    assert o.store.plans(eid)[0]["text"] == shown
+
+
 def test_the_hour_and_the_last_day_stay():
     times, t = [], at("2027-03-25T09:00") - 1
     for _ in range(3):
