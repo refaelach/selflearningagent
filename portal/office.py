@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from portal import hire, inbox, knowledge as k, night
+from portal import clock, hire, inbox, knowledge as k, night
 from portal.brain import Brain, BrainError
 from portal.folder import Folder
 from portal.google import Alone, Google
@@ -20,6 +20,7 @@ from sleepcycle.config import EMPLOYEE_TEST_MODELS
 
 LOOK_BACK = 14 * 86400             # how far back the night looks for jobs that came up before
 NOTE_EVERY, NOTE_REST = 3600, 120    # seconds: how often it writes down what is new, and how long nobody has written by then
+ALONE = ("mail", "job")            # written while nobody was in the chat: may repeat what strangers wrote, so nothing is learned from it
 CARRY = 6                          # messages of the last conversation that the next day starts with
 
 
@@ -33,6 +34,7 @@ class Office:
         self.google = self.building.google = Google(self.store, settings, self.folder)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
         self.not_before = {}               # when to look for new email again after something went wrong
+        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later)
         self.has_computer = set()          # new employees whose computer was started and answered
 
     def refresh_all(self) -> None:
@@ -47,6 +49,8 @@ class Office:
                     self.refresh(e["id"])
                 else:
                     desk.write(e)
+        for p in self.store.cut_off():
+            self.could_not(p)
 
     def settings_of(self, eid: str) -> Settings:
         return self.settings.on(self.store.model_of(eid))
@@ -320,7 +324,7 @@ class Office:
                 before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2)
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
                 self.google.talking(eid, mid, parts)
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + k.in_its_language(text, before)):
+                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + k.in_its_language(text, before)):
                     if kind == "done":
                         status, final, u = "done", value["text"], value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
@@ -358,7 +362,7 @@ class Office:
         last = self.store.messages(eid, limit=1)
         if not last or last[0]["id"] <= upto or last[0]["status"] == "typing" or now - last[0]["created"] < NOTE_REST:
             return False
-        talk = [m for m in self.store.messages(eid, limit=200) if m["status"] == "done" and m["channel"] != "mail"]
+        talk = [m for m in self.store.messages(eid, limit=200) if m["status"] == "done" and m["channel"] not in ALONE]
         new = [m for m in talk if m["id"] > upto]
         if not any(m["who"] == "person" for m in new):
             return False
@@ -403,38 +407,134 @@ class Office:
 
     def read(self, eid: str, mails: list, may_read: bool = False) -> None:
         """may_read: the person said yes to reading these, after Google had asked."""
+        work = Alone(mails, may_read)
+        hebrew, final, did = self.by_herself(eid, work, "mail", lambda hebrew: inbox.task(
+            mails, "Hebrew" if hebrew else "the language they write in", self.store.may(eid, "send") == "always"))
+        unread = [m for m in mails if {m["threadId"], m["messageId"]} & work.unread]
+        if unread and (len(unread) == len(mails) or inbox.nothing(final) and not work.prepared):
+            final, did = "הגיע מייל חדש מבחוץ. אפשר לקרוא?" if hebrew else "New email came in from outside. May I read it?", []
+        elif inbox.nothing(final):
+            if not work.prepared:
+                return
+            final = "הגיע מייל, והכנתי תשובה:" if hebrew else "An email came in, and I prepared an answer:"
+        shown = ", ".join(f"“{m['subject']}” ({m['from']})" for m in unread)
+        self.hand_over(eid, "mail", final, did, work, [["outside", shown]] if unread else [], unread)
+
+    def by_herself(self, eid: str, work: Alone, kind: str, prompt) -> tuple:
+        """The employee works while nobody is in the chat. prompt: gets whether they talk Hebrew here. -> (that, what it wrote, what it used)"""
         if self.building.desk(eid).outdated(self.store.employee(eid)):
             self.refresh(eid)
-        e, work, final, did = self.store.employee(eid), Alone(mails, may_read), "", []
+        e, final, did = self.store.employee(eid), "", []
         before = [m["text"] for m in self.store.messages(eid, limit=CARRY) if m["status"] == "done" and re.search(r"[^\W\d_]", m["text"])]
         hebrew = k.hebrew(before[-1] if before else e["profile"]["job_title"])
         self.google.alone(eid, work)
         try:
-            for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", inbox.task(
-                    mails, "Hebrew" if hebrew else "the language they write in", self.store.may(eid, "send") == "always")):
-                if kind == "done":
+            for part, value in self.building.desk(eid).chat(f"day-{e['session']}", prompt(hebrew)):
+                if part == "done":
                     final, u = value["text"], value["usage"]
-                    self.store.used(eid, "mail", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
-                elif kind == "doing" and value and value not in did:
+                    self.store.used(eid, kind, u.get("input_tokens") or 0, u.get("output_tokens") or 0)
+                elif part == "doing" and value and value not in did:
                     did.append(value)
         finally:
             self.google.alone(eid)
-        prepared, unread = work.prepared, [m for m in mails if {m["threadId"], m["messageId"]} & work.unread]
-        if unread and (len(unread) == len(mails) or inbox.nothing(final) and not prepared):
-            final, did = "הגיע מייל חדש מבחוץ. אפשר לקרוא?" if hebrew else "New email came in from outside. May I read it?", []
-        elif inbox.nothing(final):
-            if not prepared:
-                return
-            final = "הגיע מייל, והכנתי תשובה:" if hebrew else "An email came in, and I prepared an answer:"
-        mid = self.store.say(eid, "employee", "", "typing", "mail")
-        for what, call in prepared:
+        return hebrew, final, did
+
+    def hand_over(self, eid: str, channel: str, final: str, did: list, work: Alone, outside: list = (), again=None) -> None:
+        """Puts it in the chat, with what waits for a yes under it. outside, again: what it was not allowed to read, and what to do after the yes."""
+        mid = self.store.say(eid, "employee", "", "typing", channel)
+        for what, call in work.prepared:
             self.store.ask(eid, mid, what, call)
-        if unread:
-            shown = ", ".join(f"“{m['subject']}” ({m['from']})" for m in unread)
-            self.store.ask(eid, mid, {"tool": "read", "lines": [["outside", shown]], "text": "", "power": "read"}, ("", unread))
+        if again:
+            self.store.ask(eid, mid, {"tool": "read", "lines": list(outside), "text": "", "power": "read"}, ("", again))
         self.store.finish(mid, final, "done", did)
 
-    def read_now(self, eid: str, mails: list) -> None:
+    # ---- at a set time ----
+
+    def ring(self, job: bool, now: float = None) -> None:
+        """Everything whose time has come: reminders, or jobs."""
+        for p in self.store.due(job, now or time.time()):
+            if self.closing.is_set():
+                return
+            if self.store.employee(p["employee"])["status"] == "working":
+                try:
+                    self.do_job(p, now) if job else self.remind(p, now)
+                except Exception as x:
+                    print(f"plan {p['employee']}: {x!r}"[:400], flush=True)
+
+    def remind(self, p: dict, now: float = None) -> None:
+        self.clock.take(p, now or time.time())
+        self.store.say(p["employee"], "employee", p["text"], channel="reminder")
+        self.store.planned_done(p["id"])
+        if p["email"]:
+            threading.Thread(target=self.by_email, args=(p["employee"], p["text"], p["text"]), daemon=True).start()
+
+    def do_job(self, p: dict, now: float = None, may_read: bool = False) -> None:
+        """may_read: again, after the person said yes to reading what Google had asked about."""
+        eid, work = p["employee"], Alone(may_read=may_read, asked=True)
+        with self.lock(eid):
+            if not may_read:
+                if p["id"] not in [x["id"] for x in self.store.plans(eid)]:         # cancelled while it waited for its turn
+                    return
+                self.clock.take(p, now or time.time())
+            time_ = self.clock.says(now or time.time(), self.clock.zone(eid))
+            try:
+                hebrew, final, did = self.by_herself(eid, work, "job", lambda hebrew: clock.task(p["text"], time_, "Hebrew" if hebrew else "the language they write in"))
+            except Exception as x:
+                print(f"job {eid}: {x!r}"[:400], flush=True)
+                return self.could_not(p)
+            self.store.planned_done(p["id"])
+            if inbox.nothing(final):
+                if not (work.prepared or work.unread):
+                    return
+                final = "הכנתי את זה, ונשאר רק לאשר:" if hebrew else "I prepared this. It only needs your yes:"
+            self.hand_over(eid, "job", final, did, work, again={f: p[f] for f in ("id", "employee", "text", "email")} if work.unread else None)
+        if p["email"]:
+            self.by_email(eid, p["text"], final)
+
+    def could_not(self, p: dict) -> None:
+        """Said, so that nobody counts on something that did not happen."""
+        what = p["text"][:200]
+        self.store.say(p["employee"], "employee", f"לא הצלחתי לעשות את מה שתכננתי לעכשיו: {what}\nאפשר לבקש ממני לנסות שוב." if k.hebrew(p["text"])
+                       else f"I couldn't do what I had planned for now: {what}\nYou can ask me to try again.", channel="job")
+        self.store.planned_done(p["id"])
+
+    def by_email(self, eid: str, about: str, text: str) -> None:
+        """The same words to the person it works for, from its own address: they may not have the page open."""
+        e = self.store.employee(eid)
+        if not e or "mail" not in works_with_google(e):
+            return
+        name, first = e["profile"]["name"], " ".join(about.split())
+        mail = {"to": [e["their_email"] if e["their_calendar"] == "on" and e["their_email"] else e["company_email"]],
+                "subject": (f"{name}: " + first)[:90], "body": f"{text.replace('**', '')}\n\n{name}"}
+        try:
+            got, bad = self.google.do(eid, "send_message", mail)
+        except Exception as x:
+            got, bad = repr(x), True
+        if bad:
+            print(f"plan email {eid}: {got}"[:300], flush=True)
+
+    def reminded(self, eid: str, asked: int) -> str:
+        """The reminders since the last message: the page wrote them, so the employee has not seen that they went out."""
+        new = []
+        for m in reversed(self.store.messages(eid, limit=40)):
+            if m["id"] < asked:
+                if m["who"] == "person":
+                    break
+                if m["channel"] == "reminder":
+                    new.insert(0, f"[From the page: at {self.clock.says(m['created'], self.clock.zone(eid))} your reminder went out: {m['text']}]\n")
+        return "".join(new) + "\n" * bool(new)
+
+    def watch_clock(self, job: bool, every: float = 5) -> None:
+        """Runs twice beside the web server: a long job must not hold up somebody's reminder."""
+        while not self.closing.wait(every):
+            try:
+                self.ring(job)
+            except Exception as x:
+                print(f"watch clock: {x!r}", flush=True)
+
+    def read_now(self, eid: str, mails) -> None:
+        if isinstance(mails, dict):                    # it was a job
+            return self.do_job(mails, may_read=True)
         with self.lock(eid):
             try:
                 self.read(eid, mails, True)
@@ -527,7 +627,7 @@ class Office:
     def _night(self, eid: str, nid: int) -> None:
         try:
             e, desk = self.store.employee(eid), self.building.desk(eid)
-            day = [m for m in self.store.messages(eid, e["slept_to"], 1000) if m["status"] == "done" and m["channel"] != "mail"]
+            day = [m for m in self.store.messages(eid, e["slept_to"], 1000) if m["status"] == "done" and m["channel"] not in ALONE]
             if not any(m["who"] == "person" for m in day):
                 return self.store.end_night(nid, "quiet", {"summary": "Nobody talked to me since the last night."})
             earlier = [m["text"] for m in self.store.messages(eid, 0, 400) if m["who"] == "person"

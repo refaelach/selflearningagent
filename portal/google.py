@@ -26,6 +26,7 @@ from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from portal import clock
 from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, WHERE, card, file_reaches_out,
                                 note, plain, power_of, question, reaches_out, readable)
 
@@ -80,9 +81,9 @@ def post(url: str, form: dict) -> dict:
 
 
 class Alone:
-    """An employee reads new email while nobody is in the chat."""
-    def __init__(self, mails: list = (), may_read: bool = False):
-        self.mails, self.may_read = mails, may_read
+    """An employee works while nobody is in the chat: it reads new email, or (asked) does what a person asked for at this time."""
+    def __init__(self, mails: list = (), may_read: bool = False, asked: bool = False):
+        self.mails, self.may_read, self.asked = mails, may_read, asked
         self.prepared, self.unread = [], set()     # what waits for a yes; what Google would not show without one
 
 
@@ -95,6 +96,7 @@ class Google:
         self.keys, self.talks, self.open = {}, {}, {}      # gate key -> employee; employee -> its answer; questions
         self.looks = {}                                    # employee -> the answer for which it may read, just this once
         self.later = {}                                    # employee -> what it prepares while nobody is in the chat
+        self.clock = None                                  # its plans (portal/clock.py): the office puts it here
         self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
         self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did
         self.waiting = concurrent.futures.ThreadPoolExecutor(64, "ask")    # each open question holds one thread
@@ -490,8 +492,9 @@ class Google:
             send = {**send, "base64Content": f["content"], "contentMimeType": f["mimeType"]}
         work, power = self.later.get(eid), power_of(name)
         # What came in from outside set this off: then nothing is done at once but reading, and answering whoever wrote.
-        agreed = agreed or work is None and await self._at_once(eid, name, args)
-        if not agreed and self.store.may(eid, power) == "always" and (work is None or power == "read" or self._an_answer(eid, name, args, work.mails)):
+        asked = work is None or work.asked
+        agreed = agreed or asked and await self._at_once(eid, name, args)
+        if not agreed and self.store.may(eid, power) == "always" and (asked or power == "read" or self._an_answer(eid, name, args, work.mails)):
             agreed = "always"
             if name in FILE and "requests" in args and not readable(args["requests"]):
                 return UNSEEN, True
@@ -719,15 +722,25 @@ class Google:
                 return self.port
             import uvicorn
             from mcp.server.lowlevel import Server
-            from mcp_types import CallToolResult, ListToolsResult, TextContent
+            from mcp_types import CallToolResult, ListToolsResult, TextContent, Tool
+
+            def plans(ctx) -> bool:
+                """The same gate has two counters: Google, for who is connected, and the clock, for everyone."""
+                return ctx.request.headers.get("counter") == "clock"
 
             async def listed(ctx, params):
+                if self._who(ctx) and plans(ctx):
+                    return ListToolsResult(tools=[Tool(name=n, description=about, input_schema={"type": "object", "properties": props, "required": need})
+                                                  for n, about, props, need in clock.TOOLS])
                 return ListToolsResult(tools=[t for _, t in (await self.tools(self._who(ctx))).values()])
 
             async def called(ctx, params):
                 eid = self._who(ctx)
                 try:
-                    text, bad = await self.use(eid, params.name, params.arguments or {})
+                    if plans(ctx):
+                        text, bad = self.clock.use(eid, params.name, params.arguments or {}, time.time())
+                    else:
+                        text, bad = await self.use(eid, params.name, params.arguments or {})
                 except ValueError as e:            # ours, or a file that is not there
                     text, bad = str(e), True
                 except Exception as e:

@@ -214,8 +214,13 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return office.let_go(e["id"])
         return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
                 "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"], "made": e["made"],
+                "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in store.plans(e["id"])],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
                 "google": google_of(e) if office.google.client() else None}
+
+    def cancel_plan(request, body, account, e):
+        if not (isinstance(body.get("id"), int) and store.unplan(e["id"], body["id"])):
+            raise ValueError("This is no longer planned.")
 
     # ---- Google ----
 
@@ -353,6 +358,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/how-tos", api(how_tos), methods=["POST"]),
         Route(one + "/messages", api(messages)),
         Route(one + "/google", api(google), methods=["POST"]),
+        Route(one + "/plans", api(cancel_plan), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),
         Route("/api/google/app", api(google_app, public=True), methods=["POST"]),
         Route("/api/google/callback", api(google_back)),
@@ -371,6 +377,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
             office.refresh_all()
             threading.Thread(target=office.watch, daemon=True).start()
             threading.Thread(target=office.watch_mail, daemon=True).start()
+            for job in (False, True):
+                threading.Thread(target=office.watch_clock, args=(job,), daemon=True).start()
         yield
         await run_in_threadpool(office.close)
 

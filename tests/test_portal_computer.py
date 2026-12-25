@@ -1,5 +1,6 @@
 """The real Hermes on the real locked computer, with a scripted model that tries the doors. Needs HERMES_PYTHON,
 PORTAL_COMPUTER (the image, deploy/computer) and Docker; skipped without them."""
+import base64
 import json
 import os
 import subprocess
@@ -29,6 +30,28 @@ import sys; sys.path.insert(0, "/root/.hermes/skills/office-files/scripts")
 from office import excel, word
 excel("סיכום.xlsx", {{"סיכום": [["ספק", "סכום"], ["מדליין", 1850], ["שבא", 620]]}}, total=["סכום"], money="₪")
 word("מכתב.docx", "# שלום\\n\\nטקסט **חשוב**")"""
+
+
+def photo(kind: str, size: int) -> bytes:
+    """An orange square, made with Hermes's own Python: the portal's has no picture library."""
+    code = ("import sys, io; from PIL import Image; import pillow_heif; pillow_heif.register_heif_opener(); b = io.BytesIO(); "
+            f"Image.new('RGB', ({size}, {size}), (250, 140, 20)).save(b, '{kind}'); sys.stdout.buffer.write(b.getvalue())")
+    return subprocess.run([os.environ["HERMES_PYTHON"], "-c", code], capture_output=True, check=True).stdout
+
+
+def color(data: bytes) -> tuple:
+    """-> (the longer side, red, blue)"""
+    code = ("import sys, io; from PIL import Image; p = Image.open(io.BytesIO(sys.stdin.buffer.read())).convert('RGB'); "
+            "print(max(p.size), p.getpixel((5, 5))[0], p.getpixel((5, 5))[2])")
+    out = subprocess.run([os.environ["HERMES_PYTHON"], "-c", code], input=data, capture_output=True, check=True).stdout
+    return tuple(map(int, out.split()))
+
+
+def pictures(fake) -> list:
+    """What the model got to see from the last tool it used."""
+    last = [r["messages"][-1]["content"] for r in fake.requests if r.get("tools")]
+    results = [[b for b in c if b["type"] == "tool_result"] for c in last if isinstance(c, list)]
+    return [p for r in [r for r in results if r][-1] if isinstance(r["content"], list) for p in r["content"] if p["type"] == "image"]
 
 
 def reply(body):
@@ -68,12 +91,23 @@ def test_a_locked_computer(tmp_path, monkeypatch):
         picture = data / "employees" / "x.png"
         picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 50)
         assert "base64" not in talk(o, eid, f"CALL write_file {json.dumps({'path': '/tmp/b', 'content': f'MEDIA:{picture}'})}")["text"]
+        for name, kind in (("קבלה 1.png", "PNG"), ("IMG_1.HEIC", "HEIF"), ("big.jpg", "JPEG")):
+            company.add(name, photo(kind, 6000 if kind == "JPEG" else 400))
+            call("vision_analyze", image_url=f"/workspace/{name}", question="?")
+            block, = pictures(fake)
+            side, red, blue = color(base64.b64decode(block["source"]["data"]))
+            assert side <= 1568 and red > 200 > blue                     # the picture itself, not a text about it
+        outside = data / "employees" / "secret.png"
+        outside.write_bytes(photo("PNG", 40))
+        for closed in (str(outside), "http://127.0.0.1:9/x.png", "https://example.com/a.png?data=secret", "prices.txt"):
+            call("vision_analyze", image_url=closed, question="?")
+            assert not pictures(fake), closed
         chats = [r for r in fake.requests if r.get("tools")]
         system = "\n".join(b["text"] for b in chats[0]["system"])
         assert "- office-files: Making a file" in system and "closes at 18:00" in system and "Terminal backend" not in system
         assert {t["name"] for t in chats[0]["tools"]} == {
             "memory", "session_search", "todo_list", "skill_view", "skills_list", "read_file", "write_file", "patch",
-            "search_files", "terminal", "process_manage"}
+            "search_files", "terminal", "process_manage", "vision_analyze", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan"}
     finally:
         o.close()
         fake.close()

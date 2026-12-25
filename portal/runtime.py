@@ -133,7 +133,7 @@ class Desk:
                 # Docker has to see the same folders as Hermes, and the service's own /tmp is private.
                 "TMPDIR": str(self.home / "tmp"), "HERMES_DOCKER_BINARY": shutil.which("docker") or "",
                 **({"PORTAL_GATE": str(self.google.open_gate()), "PORTAL_GATE_KEY": self.google.key_for(self.home.name)}
-                   if self.google and self.google.connected(self.home.name) else {})}
+                   if self.google else {})}
 
     def running(self) -> bool:
         return self.process is not None and self.process.poll() is None

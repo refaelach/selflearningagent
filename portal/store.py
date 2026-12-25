@@ -40,10 +40,13 @@ create table if not exists allowed(
 create table if not exists asks(
   id integer primary key autoincrement, employee text not null, message integer not null, what text not null,
   status text not null default 'open', created real, answered real);
+create table if not exists planned(
+  id integer primary key autoincrement, employee text not null, text text not null, job integer not null, at text not null,
+  repeat text not null, days text not null default '[]', email integer not null, due real not null, running integer not null default 0, created real);
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
-JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "files", "report", "before", "shared", "skills", "can", "what"}
+JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "carry", "did", "files", "report", "before", "shared", "skills", "can", "what", "days"}
 
 
 def _row(r) -> dict:
@@ -180,7 +183,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from employees where id=?", (eid,))
@@ -238,6 +241,34 @@ class Store:
     def may(self, eid: str, power: str) -> str:
         """-> always, ask, or "" when the person has not decided yet"""
         return (self._one("select how from allowed where employee=? and power=?", eid, power) or {"how": ""})["how"]
+
+    # ---- plans ----
+
+    def plan(self, eid: str, text: str, job: bool, at: str, repeat: str, days: list, email: bool, due: float) -> int:
+        """at: the first time, as the clock on the wall says it; due: the next time."""
+        return self._do("insert into planned(employee,text,job,at,repeat,days,email,due,created) values(?,?,?,?,?,?,?,?,?)", eid, text, int(job),
+                        at, repeat, json.dumps(days), int(email), due, time.time()).lastrowid
+
+    def plans(self, eid: str) -> list:
+        return self._all("select * from planned where employee=? and due>0 order by due", eid)
+
+    def unplan(self, eid: str, n: int) -> bool:
+        return bool(self._do("delete from planned where employee=? and id=? and due>0", eid, n).rowcount)
+
+    def due(self, job: bool, now: float) -> list:
+        return self._all("select * from planned where job=? and due>0 and due<=? order by due", int(job), now)
+
+    def planned_next(self, n: int, due: float) -> None:
+        """due: 0 when there is no next time. A job is under way from here until `planned_done`."""
+        self._do("update planned set due=?, running=job where id=?", due, n)
+
+    def planned_done(self, n: int) -> None:
+        self._do("update planned set running=0 where id=?", n)
+        self._do("delete from planned where id=? and due=0", n)
+
+    def cut_off(self) -> list:
+        """Jobs that were under way when the portal stopped."""
+        return self._all("select * from planned where running=1")
 
     # What an employee wanted to do outside, and what the person answered. Kept: it is the record of who said yes.
     ASKED = "select id, message, what, status, answered from asks where employee=? "

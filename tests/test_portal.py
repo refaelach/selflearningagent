@@ -146,7 +146,7 @@ def test_files_carry_the_rules_the_model_cannot_change(tmp_path):
     assert soul.startswith("You are Noa, Office manager at Carmel Dental.") and "You never make up" in soul
     assert "The clinic closes at 18:00." in book and "not connected to any outside tool" in book
     c = json.loads((home / "config.yaml").read_text())
-    assert c["platform_toolsets"]["api_server"] == ["memory", "session_search", "todo", "skills"]
+    assert c["platform_toolsets"]["api_server"] == ["memory", "session_search", "todo", "skills", "clock"]
     assert c["timezone"] == "Asia/Jerusalem"
     assert o.store.messages(eid)[0]["text"] == story.FILES["first_message"]
 
@@ -745,7 +745,7 @@ def test_another_company_sees_nothing(web):
             assert two.request(m, path, **kw).status_code == 404, (m, path)
             assert stranger.request(m, path, **kw).status_code == 401, (m, path)
             seen += 1
-    assert seen == 12 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+    assert seen == 13 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
 
 
 def test_company_lines_over_the_web(web):
@@ -887,7 +887,7 @@ def test_everything_shown_has_a_hebrew_text():
     pairs = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", table, re.M)
     he = {(a or b).replace("\\'", "'"): c for a, b, c in pairs}
     shown = set(re.findall(r"\b(?:t|fill)\('([^']+)'", page))
-    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS"):
+    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS", "POWERS", "DAYS"):
         shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
     shown |= set(re.findall(r"(?:yes|no|late): '([A-Z][^']+)'", page))
     for q in hire.COMPANY + hire.QUESTIONS:

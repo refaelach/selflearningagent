@@ -3,13 +3,14 @@
   python hermes_launch.py run    the employee's gateway (chat over HTTP on 127.0.0.1)
   python hermes_launch.py scan   stdin: JSON list of texts; stdout: the positions Hermes would block
 
-Hermes is used as it is, but for four things. The newest Claude models can't have thinking turned off, which
+Hermes is used as it is, but for five things. The newest Claude models can't have thinking turned off, which
 this Hermes version does not know yet (it would send the setting and get an error). And an employee opens its
 skills but does not write them itself: they are written at night and tested. And Hermes's own skill about setting
 up Hermes, which it calls essential, is not in the employee's list. And a few of the texts Hermes adds to our
 instructions are written for a programmer's assistant that writes its own skills. They told an employee not to
 note how a job is done here, to repair skills with a tool it doesn't have, and to send people to Hermes's
-website; `our_words` puts ours in their place."""
+website; `our_words` puts ours in their place. And its tool for looking at pictures also opens web addresses: the
+employee's computer has no internet, and an address is a way to send something out, so it only opens files."""
 import json
 import sys
 
@@ -57,6 +58,14 @@ def our_words() -> None:
     p._render_skills_index = index
 
 
+def only_files() -> None:
+    from tools import image_source, vision_tools
+    getattr(image_source, "_http_block_reason")                  # fails loudly when Hermes does this somewhere else now
+    image_source._http_block_reason = lambda url: "You have no internet. You can only look at a file on your computer."
+    v = vision_tools.VISION_ANALYZE_SCHEMA["parameters"]["properties"]["image_url"]
+    v["description"] = "The path of the picture on your computer, like /workspace/receipt.jpg."
+
+
 def run() -> None:
     from agent import anthropic_adapter as a
     a._MANDATORY_THINKING_CLAUDE_SUBSTRINGS += THINKING_ALWAYS_ON
@@ -66,6 +75,7 @@ def run() -> None:
     import agent.skill_utils
     agent.skill_utils.ESSENTIAL_SKILLS = frozenset()         # or "disabled" in the settings leaves it in the list
     our_words()
+    only_files()
     sys.argv = ["hermes", "gateway", "run"]
     from hermes_cli.main import main
     main()

@@ -389,7 +389,7 @@ async function tools(e, paper) {
   const soon = TOOLS.filter(x => !(e.google && Object.values(GOOGLE).includes(x)));
   const google = () => e.google ? googling(e, route) : [];
   if (!me.computer) return paper.append(h('.sheet', {}, h('h1', {}, t('Tools')),
-    e.google ? google() : h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(soon)));
+    ...planned(e, route), e.google ? google() : h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(soon)));
   const list = h('ul.files'), more = h('button.link', {}, t('Show all'));
   let all = false;
   const draw = async () => {
@@ -402,11 +402,18 @@ async function tools(e, paper) {
   more.onclick = () => { all = true; draw(); };
   const pick = picker(draw);
   paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), big(['Computer'], 'Computer'),
-    h('p', {}, t('{name} opens your files, makes Word, Excel and PDF files, and works out the numbers. The computer has no internet: nothing leaves the company from it.', e)),
+    h('p', {}, t('{name} opens your files, looks at photos and scans, makes Word, Excel and PDF files, and works out the numbers. The computer has no internet: nothing leaves the company from it.', e)),
     h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')),
-    h('.row', {}, h('button.go', { onclick: () => pick.click() }, t('Add files')), pick), list, more, ...google(), big(soon.filter(x => x !== 'Files'))));
+    h('.row', {}, h('button.go', { onclick: () => pick.click() }, t('Add files')), pick), list, more, ...planned(e, route), ...google(), big(soon.filter(x => x !== 'Files'))));
   await draw();
 }
+const DAYS = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
+const often = p => p.repeat === 'day' ? t('Every day') : p.repeat === 'month' ? t('Every month') : p.repeat === 'week' ? (p.days.length ? Object.keys(DAYS).filter(d => p.days.includes(d)).map(d => t(DAYS[d])).join(', ') : t('Every week')) : '';
+// What they will do or write at a set time, by themselves.
+const planned = (e, reload) => [big(['Reminders'], 'Reminders'), h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
+  e.plans.length > 0 && h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text),
+    h('small', {}, [often(p), new Date(p.due * 1000).toLocaleString(lang, { ...(p.repeat !== 'day' && { weekday: p.repeat === 'week' ? undefined : 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })].filter(Boolean).join(' · ')),
+    h('button.link', { ariaLabel: `${t('Cancel')}: ${p.text}`, onclick: act(async () => { await api(`employees/${e.id}/plans`, { id: p.id }); reload(); }) }, t('Cancel')))))];
 const channels = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Channels')), h('p', {}, t('Where you talk to {name}.', e)), big(CHANNELS, 'Chat')));
 
 // ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
@@ -522,7 +529,7 @@ async function chat(e, paper) {
     if (d !== day) { day = d; talk.append(h('.day', {}, d === new Date().toDateString() ? t('Today') : new Date(d).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }))); }
     const b = fill(h('.msg.' + m.who, { dir: 'auto' }), m);
     if (m.who === 'person') starts.remove();
-    if (m.channel === 'mail') talk.append(h('.day', {}, t('New email')));
+    const by = { mail: 'New email', reminder: 'Reminder', job: 'As planned' }[m.channel]; if (by) talk.append(h('.day', {}, t(by)));
     talk.append(b); (m.asks || []).forEach(a => asking(a, b)); return b;
   };
   const cards = {};                              // an open question stands under the answer it stops, a closed one above it

@@ -52,16 +52,18 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
             threading.Thread(target=run, daemon=True).start()
 
         talk(o, eid, "Hi")
-        assert not any(t["name"].startswith("mcp__") for t in fake.requests[-1]["tools"])      # not connected: no such tools
+        assert not any(t["name"].startswith("mcp__google") for t in fake.requests[-1]["tools"])      # not connected: no such tools
         connect(o, eid)
         assert "Prices for January" in call("search_threads", query="medline")["text"]
         chat = next(r for r in reversed(fake.requests) if r.get("tools"))
         assert {t["name"] for t in chat["tools"]} == {
-            "memory", "session_search", "todo_list", "skill_view", "skills_list",
+            "memory", "session_search", "todo_list", "skill_view", "skills_list", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
             *(f"mcp__google__{n}" for n in asyncio.run(o.google.tools(eid)))}
         system = "\n".join(b["text"] for b in chat["system"])
         assert "# Google" in system and "own Google account, noa@carmel.example: email, the calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts." in system
         assert len(asyncio.run(o.google.tools(eid))) == 23
+        said = talk(o, eid, 'CALL mcp__clock__plan {"text": "Call Dana", "job": false, "in_minutes": 1}')["text"]
+        assert "Planned for" in said and [p["text"] for p in o.store.plans(eid)] == ["Call Dana"]
         press(False)
         assert "NOT done" in call("send_message", **LETTER)["text"] and theirs.did("send_message") == []
         press(True)

@@ -117,6 +117,14 @@ whoever wrote goes out alone; everything else waits.
 employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
 the message until someone presses yes, for days if need be. Newsletters and notices are left out. At most 40 times a day, so strangers can't run up the bill.
 
+**Pictures**: an employee with a computer sees the photos, screenshots and scans in the company's folder (Hermes's `vision_analyze`; HEIC from iPhones too,
+large ones made smaller). It opens files only, no web addresses: its computer has no internet, and an address could carry something out.
+
+**At a set time** (`portal/clock.py`): people ask in the chat for a reminder, or for a job every day, week or month. The employee plans it with a
+tool of ours, through the same gate, and the portal looks every five seconds what is due. A reminder goes into the chat without the model; for a job the
+employee is woken, and what needs a yes waits under its message. Both are also sent by email when the employee has an address. The Tools page shows every
+plan, with a cancel button. Hermes's own clock is not used: it stops when an idle employee is switched off. An email that came in can't plan anything.
+
 Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own Python, then
 `HERMES_PYTHON=/path/to/hermes/python PORTAL_INSECURE_COOKIE=1 python -m portal.app` and open
 http://127.0.0.1:8000. Settings: `portal/settings.py`. The model is `EMPLOYEE_MODEL` in `sleepcycle/config.py`

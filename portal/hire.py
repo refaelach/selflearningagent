@@ -215,6 +215,7 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
     """Hermes settings, as JSON (which is also YAML). Everything not named here is Hermes's default."""
     return json.dumps({
         "model": {"default": settings.model_id, "provider": "bedrock", "context_length": settings.window,
+                  "supports_vision": settings.claude,          # Hermes would look this up on a website; without it pictures are described by nobody
                   "base_url": f"https://bedrock-runtime.{settings.region}.amazonaws.com"},
         "bedrock": {"region": settings.region},
         # Thinks before it answers. Without it, Sonnet 4.6 wrote a total before adding it up, and got it wrong.
@@ -236,12 +237,12 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         # button. What a command can reach is limited by the container, not by a question.
         "approvals": {"mode": "off"},
         "platform_toolsets": {"api_server": ["memory", "session_search", "todo", "skills",
-                                             *(["file", "terminal"] if settings.computer else []),
-                                             *(["google"] if google else [])]},
-        # Only our own gate (portal/google.py): it holds the keys, and it waits for a person before anything goes out.
-        **({"mcp_servers": {"google": {"url": "http://127.0.0.1:${PORTAL_GATE}/mcp", "timeout": 900, "connect_timeout": 30,
-                                       "headers": {"Authorization": "Bearer ${PORTAL_GATE_KEY}"},
-                                       "sampling": {"enabled": False}, "elicitation": {"enabled": False}}}} if google else {}),
+                                             *(["file", "terminal"] + ["vision"] * settings.claude if settings.computer else []),
+                                             "clock", *(["google"] if google else [])]},
+        # Only our own gate (portal/google.py): the clock, and Google. It holds the keys, and it waits for a person before anything goes out.
+        "mcp_servers": {name: {"url": "http://127.0.0.1:${PORTAL_GATE}/mcp", "timeout": 900, "connect_timeout": 30,
+                               "headers": {"Authorization": "Bearer ${PORTAL_GATE_KEY}", "Counter": name},
+                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock"] + ["google"] * google},
         # The list of skills shows whole descriptions: at the usual 60 letters it can't be told when to use one.
         "skills": {"creation_nudge_interval": 0, "index_desc_limit": 1024, "disabled": ["hermes-agent"]},
         "tools": {"tool_search": {"enabled": "off"}},
