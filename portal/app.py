@@ -16,7 +16,7 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from portal import hire
+from portal import hire, whatsapp
 from portal.brain import BrainError
 from portal.folder import MANY, ONE
 from portal.google import GoogleError
@@ -248,7 +248,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 "internet": e["internet"],
                 "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in store.plans(e["id"])],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
-                "google": google_of(e) if office.google.client() else None}
+                "google": google_of(e) if office.google.client() else None, "whatsapp": office.whatsapp.view(e) if e["status"] == "working" else None}
 
     def cancel_plan(request, body, account, e):
         if not (isinstance(body.get("id"), int) and store.unplan(e["id"], body["id"])):
@@ -260,6 +260,44 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise ValueError("This can't be done right now.")
         store.allow(e["id"], "internet", "always" if body["on"] else "off")
         office.new_tools(e["id"])
+
+    # ---- WhatsApp ----
+
+    async def webhook(request):
+        """The gateway's messages. Everything else that knocks here is turned away before it is read as anything."""
+        raw = bytearray()
+        async for part in request.stream():
+            raw += part
+            if len(raw) > 1_000_000:
+                return Response(status_code=413)
+        line = request.path_params["line"]
+        if not whatsapp.genuine(await run_in_threadpool(office.whatsapp.secret, line), request.headers.get("x-gateway-timestamp", ""),
+                                request.headers.get("x-gateway-signature", ""), bytes(raw)):
+            return Response(status_code=401)
+        try:
+            said = json.loads(bytes(raw))
+            if said.get("event") == "message.received":
+                await run_in_threadpool(office.whatsapp.came, line, said["message"])
+        except (ValueError, KeyError, AttributeError):
+            return Response(status_code=400)
+        return Response(status_code=200)
+
+    def whatsapp_line(request, body, account, e):
+        """Staff only: one more number in stock. -> the line, and the word of its one-time page."""
+        return office.whatsapp.stock(str(body.get("url", "")), str(body.get("number", "")))
+
+    def whatsapp_setup(request, body, account, e):
+        """For us, once for each number: its secrets, through a link that ends when it has been used."""
+        word = str(body.get("word", ""))[:200]
+        line = office.whatsapp.new_line(word)
+        if not line:
+            raise Refused(404, "This link has already been used, or it is not right.")
+        if "key" in body:
+            office.whatsapp.set_secrets(word, *(str(body.get(f, ""))[:600] for f in ("key", "secret")))
+        return {"number": line["number"], "hook": way_back(request).replace("google/callback", f"whatsapp/{line['id']}")}
+
+    def phone(request, body, account, e):
+        office.whatsapp.disconnect(e["id"])
 
     # ---- Google ----
 
@@ -407,6 +445,10 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/plans", api(cancel_plan), methods=["POST"]),
         Route(one + "/internet", api(internet), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),
+        Route(one + "/whatsapp/off", api(phone), methods=["POST"]),
+        Route("/api/whatsapp/setup", api(whatsapp_setup, public=True), methods=["POST"]),
+        Route("/api/whatsapp/{line}", webhook, methods=["POST"]),
+        Route("/staff/whatsapp", api(whatsapp_line, staff=True), methods=["POST"]),
         Route("/api/google/app", api(google_app, public=True), methods=["POST"]),
         Route("/api/google/callback", api(google_back)),
         Route(one + "/chat", api(chat), methods=["POST"]),
@@ -424,6 +466,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
             office.refresh_all()
             threading.Thread(target=office.watch, daemon=True).start()
             threading.Thread(target=office.watch_mail, daemon=True).start()
+            threading.Thread(target=office.whatsapp.watch, daemon=True).start()
+            threading.Thread(target=office.whatsapp.watch_out, daemon=True).start()
             for job in (False, True):
                 threading.Thread(target=office.watch_clock, args=(job,), daemon=True).start()
         yield

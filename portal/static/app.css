@@ -242,3 +242,4 @@ form.line textarea{font-size:19px;line-height:1.4}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [dir=rtl] .msg.person{justify-self:start;border-radius:20px;border-end-start-radius:4px}
+.google a.go{color:#fff;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}.phone .row+p{margin-top:18px}

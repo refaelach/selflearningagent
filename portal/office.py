@@ -1,5 +1,5 @@
-"""What the product does, whatever the way in: hire, talk, sleep, undo. The web page is one way in;
-WhatsApp will be another caller of `receive`."""
+"""What the product does, whatever the way in: hire, talk, sleep, undo. The web page is one way in,
+WhatsApp (portal/whatsapp.py) the other."""
 import contextlib
 import json
 import queue
@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from portal import clock, hire, inbox, knowledge as k, night
+from portal import clock, hire, inbox, knowledge as k, night, whatsapp
 from portal.brain import Brain, BrainError
 from portal.folders import Folders
 from portal.google import Alone, Google
@@ -41,6 +41,7 @@ class Office:
         self.not_before = {}               # when to look for new email again after something went wrong
         self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later)
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
+        self.whatsapp = whatsapp.WhatsApp(self)
         self.has_computer = set()          # new employees whose computer was started and answered
 
     def refresh_all(self) -> None:
@@ -330,7 +331,9 @@ class Office:
         asked = [self.store.say(eid, "person", x, channel=channel) for x in texts][0]
         mid, parts = self.store.say(eid, "employee", "", "typing", channel), queue.Queue()
         self.now[eid] = {"id": mid, "text": ""}
-        threading.Thread(target=self._answer, args=(eid, asked, mid, "\n\n".join(texts), parts, early), daemon=True).start()
+        threading.Thread(target=self._answer, args=(eid, asked, mid, "\n\n".join(texts), parts, early, channel), daemon=True).start()
+        if channel == "whatsapp":
+            self.whatsapp.follow(eid, mid, parts)
         return mid, parts
 
     def next(self, eid: str) -> None:
@@ -341,7 +344,8 @@ class Office:
                 return
             for w in all_:
                 self.store.wait_no_more(eid, w["id"])
-            self._begin(eid, [w["text"] for w in all_], all_[-1]["channel"], EARLY)
+            phone = any(w["channel"] == "whatsapp" for w in all_)           # the page shows every answer anyway
+            self._begin(eid, [w["text"] for w in all_], "whatsapp" if phone else all_[-1]["channel"], EARLY)
 
     def talk(self, eid: str, after: int = 0) -> list:
         """The conversation as it is right now: with what is being written, and at the end what waits."""
@@ -355,7 +359,7 @@ class Office:
         with self.line:
             self.store.wait_no_more(eid, n)
 
-    def _answer(self, eid: str, asked: int, mid: int, text: str, parts: queue.Queue, early: str = "") -> None:
+    def _answer(self, eid: str, asked: int, mid: int, text: str, parts: queue.Queue, early: str = "", channel: str = "web") -> None:
         did, files, status, final = [], [], "failed", "Something went wrong. Please try again."
         try:
             with self.lock(eid):
@@ -369,7 +373,7 @@ class Office:
                 before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2)
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
                 self.google.talking(eid, mid, parts)
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + early + k.in_its_language(text, before)):
+                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + whatsapp.NOTE * (channel == "whatsapp") + early + k.in_its_language(text, before)):
                     if kind == "done":
                         status, final, u = "done", clock.people(value["text"]), value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
@@ -500,6 +504,7 @@ class Office:
         if again:
             self.store.ask(eid, mid, {"tool": "read", "lines": list(outside), "text": "", "power": "read"}, ("", again))
         self.store.finish(mid, final, "done", did)
+        self.whatsapp.tell(eid, mid, wait=channel == "mail")
 
     # ---- at a set time ----
 
@@ -516,7 +521,7 @@ class Office:
 
     def remind(self, p: dict, now: float = None) -> None:
         self.clock.take(p, now or time.time())
-        self.store.say(p["employee"], "employee", p["text"], channel="reminder")
+        self.whatsapp.tell(p["employee"], self.store.say(p["employee"], "employee", p["text"], channel="reminder"))
         self.store.planned_done(p["id"])
         if p["email"]:
             threading.Thread(target=self.by_email, args=(p["employee"], p["text"], p["text"]), daemon=True).start()
@@ -547,8 +552,9 @@ class Office:
     def could_not(self, p: dict) -> None:
         """Said, so that nobody counts on something that did not happen."""
         what = p["text"][:200]
-        self.store.say(p["employee"], "employee", f"לא הצלחתי לעשות את מה שתכננתי לעכשיו: {what}\nאפשר לבקש ממני לנסות שוב." if k.hebrew(p["text"])
+        mid = self.store.say(p["employee"], "employee", f"לא הצלחתי לעשות את מה שתכננתי לעכשיו: {what}\nאפשר לבקש ממני לנסות שוב." if k.hebrew(p["text"])
                        else f"I couldn't do what I had planned for now: {what}\nYou can ask me to try again.", channel="job")
+        self.whatsapp.tell(p["employee"], mid, wait=True)
         self.store.planned_done(p["id"])
 
     def by_email(self, eid: str, about: str, text: str) -> None:
@@ -596,7 +602,7 @@ class Office:
                 sorry = "I couldn't read the email. You can ask me to try again."
                 if k.hebrew(self.store.employee(eid)["profile"]["job_title"]):
                     sorry = "לא הצלחתי לקרוא את המייל. אפשר לבקש ממני לנסות שוב."
-                self.store.say(eid, "employee", sorry)
+                self.whatsapp.tell(eid, self.store.say(eid, "employee", sorry))
 
     def decide(self, eid: str, n: int, yes: bool, always: bool = False) -> dict:
         """Someone pressed yes or no: under an answer that waits for it, or on something prepared earlier. always: and from now
@@ -719,7 +725,7 @@ class Office:
                               "skills": e["skills"], "skills_after": skills, "added": added, "gone": gone}
                     self.store.update(eid, knowledge=new, skills=skills)
                     if r["morning"]:               # before refresh, so that the new conversation knows it
-                        self.store.say(eid, "employee", r["morning"])
+                        self.whatsapp.tell(eid, self.store.say(eid, "employee", r["morning"]), wait=True)
                     self.refresh(eid)
                 profile = {f: v for f, v in now["profile"].items() if f != "struck"}
                 self.store.update(eid, slept_to=day[-1]["id"], profile=profile)

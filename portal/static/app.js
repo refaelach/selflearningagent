@@ -442,7 +442,21 @@ const planned = (e, reload) => [big(['Reminders'], 'Reminders'), h('p', {}, t('A
   e.plans.length > 0 && h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text),
     h('small', {}, [often(p), new Date(p.due * 1000).toLocaleString(lang, { ...(p.repeat !== 'day' && { weekday: p.repeat === 'week' ? undefined : 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })].filter(Boolean).join(' · ')),
     h('button.link', { ariaLabel: `${t('Cancel')}: ${p.text}`, onclick: act(async () => { await api(`employees/${e.id}/plans`, { id: p.id }); reload(); }) }, t('Cancel')))))];
-const channels = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Channels')), h('p', {}, t('Where you talk to {name}.', e)), big(CHANNELS, 'Chat')));
+const TROUBLE = { not_allowed: 'WhatsApp doesn’t let {name} write to this number yet. We have to add it first.', limit: 'Today’s limit for WhatsApp messages was reached. It goes on tomorrow.', failed: 'The last message didn’t reach your phone. It’s here in the chat.' };
+function channels(e, paper) {
+  const w = e.whatsapp, on = w && w.on, title = h('h1', {}, t('Channels'));
+  const theirs = w && h('p', {}, t('{name}’s number:', e), ' ', h('bdi', { dir: 'ltr' }, '+' + w.number));
+  const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
+      w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
+      h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/whatsapp/off`, {}); await route(); })(); } }, t('Disconnect')))]
+    : [h('p', {}, t('The same conversation, from your phone. Press, and send the message that is already written.')),
+      h('.row', {}, h('a.go', { href: `https://wa.me/${w.number}?text=${encodeURIComponent(w.text)}`, target: '_blank', rel: 'noopener' }, t('Connect WhatsApp'))),
+      h('p', {}, t('Or from the phone itself, send this code:'), ' ', h('bdi', { dir: 'ltr' }, w.code)), theirs];
+  const state = n => n === 'Chat' || on ? 'on' : w ? 'not connected' : 'soon';
+  paper.append(h('.sheet', {}, title, h('p', {}, t('Where you talk to {name}.', e)),
+    h('ul.big', {}, CHANNELS.map(n => h('li' + (state(n) === 'on' ? '' : '.soon'), {}, t(n), h('small', {}, t(state(n)))))), w && h('section.google.phone', {}, ...phone().filter(Boolean))));
+  if (w && !on) every(3000, async () => { if ((await api('employees/' + e.id)).whatsapp?.on) { toast(t('WhatsApp is connected')); route(); return false; } });
+}
 
 // ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
 const side = x => {                             // by most of its letters: a Hebrew line may well start with an English name, or hold a link
@@ -541,7 +555,7 @@ function askCard(e, a, then) {
       : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
 }
 async function chat(e, paper) {
-  const talk = h('.talk', { role: 'log' }), waits = h('.waits'), body = h('.scroll', {}, talk, waits), starts = h('.starts');
+  let from = 'web'; const talk = h('.talk', { role: 'log' }), waits = h('.waits'), body = h('.scroll', {}, talk, waits), starts = h('.starts');
   const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Write to {name}', e), ariaLabel: t('Write to {name}', e), maxLength: 8000 });
   const send = h('button.go', {}, t('Send')), added = h('.added'); let names = [];
   const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${inside(n)} ×`)));
@@ -564,6 +578,7 @@ async function chat(e, paper) {
     const b = fill(h('.msg.' + m.who, { dir: 'auto' }), m);
     if (m.who === 'person') starts.remove();
     const by = { mail: 'New email', reminder: 'Reminder', job: 'As planned' }[m.channel]; if (by) talk.append(h('.day', {}, t(by)));
+    if (m.who === 'person') { const now = m.channel || 'web'; if (now !== from) talk.append(h('.day', {}, t(now === 'whatsapp' ? 'WhatsApp' : 'Chat'))); from = now; }
     talk.append(b); (m.asks || []).forEach(a => asking(a, b)); return b;
   };
   const cards = {};                              // an open question stands under the answer it stops, a closed one above it
@@ -657,11 +672,28 @@ async function googleApp(word) {
   show(h('.top', {}, h('span.end'), other()), box);
 }
 
+// ---- for us, once for every new WhatsApp number: its secrets ----
+async function whatsAppSetup(word) {
+  const { number, hook } = await api('whatsapp/setup', { word });
+  const f = {}, field = k => h('label', {}, k, f[k] = h('input', { id: k, type: 'password', autocomplete: 'off', dir: 'ltr', required: true }));
+  const shown = h('p', {}, h('bdi', { dir: 'ltr' }, '+' + number));
+  const box = h('.sheet.alone', {}, h('h1', {}, t('A new WhatsApp number')), shown, h('p', {}, t('For one employee. Customers never see this page: they only press Connect WhatsApp.')),
+    h('form.setup', { onsubmit: act(async () => {
+      await api('whatsapp/setup', { word, key: f.AGENT_API_KEY.value, secret: f.WEBHOOK_SECRET.value });
+      history.replaceState(null, '', '/');
+      box.replaceChildren(h('h1', {}, t('Saved')), h('p', {}, t('Last thing: this address goes to whoever runs the WhatsApp service, as WEBHOOK_URL.')),
+        h('.setup', {}, h('code', { dir: 'ltr' }, hook)), h('.row', {}, copy(() => hook), h('button.link', { onclick: act(route) }, t('Go on'))));
+    }) },
+      field('AGENT_API_KEY'), field('WEBHOOK_SECRET'), h('.row', {}, h('button.go', {}, t('Save')))));
+  show(h('.top', {}, h('span.end'), other()), box);
+}
+
 // ---- which screen ----
 async function route() {
   renew();
   leave.forEach(f => f()); leave = []; $('toast').classList.remove('on');
   if (location.hash.startsWith('#/google-app/')) { try { return await googleApp(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
+  if (location.hash.startsWith('#/whatsapp-setup/')) { try { return await whatsAppSetup(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
   if (!me.account) return door(kept('known') ? 'login' : 'signup');
   const [a, id, tab] = location.hash.slice(2).split('/');
   try {

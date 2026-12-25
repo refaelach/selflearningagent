@@ -305,6 +305,11 @@ class Google:
         parts.put({"ask": said})
         return {"yes": True, "no": False}.get(said["status"])
 
+    def waits(self, eid: str, n: int) -> bool:
+        """Does the employee stand still for this answer?"""
+        with self.lock:
+            return self.open.get(n, ("",))[0] == eid
+
     def decide(self, eid: str, n: int, yes) -> bool:
         """The person pressed a button; the first press counts. -> was the question still open?"""
         with self.lock:

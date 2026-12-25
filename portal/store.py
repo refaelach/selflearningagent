@@ -48,6 +48,17 @@ create table if not exists planned(
 create table if not exists folders(
   id text primary key, account text not null, owner text not null, name text not null, was text not null, created real);
 create table if not exists opens(folder text not null, employee text not null, how text not null, primary key(folder, employee));
+create table if not exists phones(
+  employee text primary key, line text not null, chat text not null, phone text not null, asking integer not null default 0, asked real not null default 0,
+  owes integer not null default 0, trouble text not null default '', created real, unique(line, chat));
+create table if not exists lines(
+  id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
+  employee text not null default '', created real);
+create table if not exists came(line text not null, seq integer not null, chat text not null, message text not null, at real not null, done integer not null default 0,
+  primary key(line, seq));
+create table if not exists going(
+  id integer primary key autoincrement, line text not null, chat text not null, employee text not null, text text not null, file text not null, ask integer not null,
+  key text not null, due real not null, created real not null);
 create table if not exists news(id integer primary key autoincrement, employee text not null, text text not null);
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
@@ -173,7 +184,8 @@ class Store:
 
     def _made(self, e: dict) -> dict:
         return {**e, "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
-                "folders": self.folders(e["account"], e["id"]), "internet": self.may(e["id"], "internet") != "off"}
+                "folders": self.folders(e["account"], e["id"]), "internet": self.may(e["id"], "internet") != "off",
+                "whatsapp": bool(self.phone(e["id"]))}
 
     def employee(self, eid: str, account: str = None):
         """account: whose employee it must be. None only for the portal's own work (nights, replies)."""
@@ -190,11 +202,12 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
             self._db.execute("delete from folders where owner=?", (eid,))
+            self._db.execute("update lines set employee='' where employee=?", (eid,))           # the number goes back in stock
             self._db.execute("delete from employees where id=?", (eid,))
 
     # ---- shared folders (portal/folders.py) ----
@@ -235,6 +248,91 @@ class Store:
         if got:
             self._do("delete from news where employee=? and id<=?", eid, got[-1]["id"])
         return [n["text"] for n in got][-10:]
+
+    # ---- WhatsApp (portal/whatsapp.py) ----
+
+    def add_line(self, id: str, number: str, url: str, word: str) -> None:
+        """A number, not yet working: its secrets are still to come."""
+        self._do("insert into lines(id,number,url,word,created) values(?,?,?,?,?)", id, number, url, word, time.time())
+
+    def line(self, id: str):
+        return self._one("select * from lines where id=?", id)
+
+    def lines(self) -> list:
+        """Every number that works."""
+        return self._all("select * from lines where sealed!='' order by created")
+
+    def line_for(self, word: str, since: float):
+        return self._one("select * from lines where word=? and word!='' and created>?", word, since)
+
+    def line_ready(self, id: str, sealed: str) -> None:
+        self._do("update lines set sealed=?, word='' where id=?", sealed, id)
+
+    def line_of(self, eid: str):
+        """The number of an employee, or None."""
+        return self._one("select * from lines where employee=? and sealed!=''", eid)
+
+    def free_line(self):
+        return self._one("select * from lines where employee='' and sealed!='' order by created limit 1")
+
+    def take_line(self, id: str, eid: str) -> bool:
+        """From now on this is the employee's own number, unless it is somebody else's, or they have another."""
+        with self._lock, self._db:
+            return self._db.execute("update lines set employee=? where id=? and employee in ('',?) and not exists(select 1 from lines where employee=? and id!=?)",
+                                    (eid, id, eid, eid, id)).rowcount > 0
+
+    def phone(self, eid: str):
+        return self._one("select * from phones where employee=?", eid)
+
+    def phone_of(self, line: str, chat: str):
+        return self._one("select * from phones where line=? and chat=?", line, chat)
+
+    def add_phone(self, eid: str, line: str, chat: str, phone: str) -> None:
+        """One phone for an employee: the last one connected."""
+        with self._lock, self._db:
+            self._db.execute("delete from phones where employee=?", (eid,))
+            self._db.execute("insert into phones(employee,line,chat,phone,created) values(?,?,?,?,?)", (eid, line, chat, phone, time.time()))
+
+    def drop_phone(self, eid: str) -> None:
+        self._do("delete from phones where employee=?", eid)
+        self._do("delete from going where employee=?", eid)
+
+    def asking(self, eid: str, n: int) -> None:
+        """The question that is the last thing this phone got; 0 = something else was."""
+        self._do("update phones set asking=?, asked=? where employee=?", n, time.time(), eid)
+
+    def owe(self, eid: str, mid: int) -> None:
+        self._do("update phones set owes=? where employee=?", mid, eid)
+
+    def owed(self) -> list:
+        return [p["employee"] for p in self._all("select employee from phones where owes>0")]
+
+    def trouble(self, eid: str, what: str) -> None:
+        self._do("update phones set trouble=? where employee=?", what, eid)
+
+    def came(self, line: str, seq: int, chat: str, message: dict) -> None:
+        """The same one twice is one."""
+        self._do("insert or ignore into came(line,seq,chat,message,at) values(?,?,?,?,?)", line, seq, chat, json.dumps(message, ensure_ascii=False), time.time())
+
+    def new_came(self) -> list:
+        return [{**c, "message": json.loads(c["message"])} for c in self._all("select * from came where done=0 order by line, seq")]
+
+    def came_done(self, line: str, seq: int) -> None:
+        """Its number stays, so that it is known when it comes again; what it said goes."""
+        self._do("update came set done=1, message='', chat='' where line=? and seq=?", line, seq)
+
+    def last_came(self, line: str) -> int:
+        return self._one("select coalesce(max(seq),0) as n from came where line=?", line)["n"]
+
+    def go(self, line: str, chat: str, eid: str, text: str, file: str = "", ask: int = 0, due: float = 0) -> None:
+        self._do("insert into going(line,chat,employee,text,file,ask,key,due,created) values(?,?,?,?,?,?,?,?,?)", line, chat, eid, text, file, ask,
+                 secrets.token_hex(12), due, time.time())
+
+    def new_going(self) -> list:
+        return self._all("select * from going order by id")
+
+    def gone(self, n: int) -> None:
+        self._do("delete from going where id=?", n)
 
     # ---- Google ----
 

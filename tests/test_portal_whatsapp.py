@@ -1,0 +1,627 @@
+"""WhatsApp: whose phone it is, what comes in and goes out, and what happens when either side stops halfway."""
+import base64
+import hashlib
+import hmac
+import json
+import re
+import threading
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
+
+import pytest
+
+pytest.importorskip("anthropic")
+pytest.importorskip("cryptography")
+from starlette.testclient import TestClient
+
+from portal import whatsapp as w
+from portal.app import STATIC, create
+from portal.store import Store
+from tests.test_portal import FakeDesk, hired, office, until
+
+KEY, SECRET, NUMBER = "agent-key-123", "test-secret-test-secret", "972500000001"
+MAYA, OMER = "111@s.whatsapp.net", "222@s.whatsapp.net"
+
+
+class Gateway:
+    """What the real one does, without WhatsApp."""
+
+    def __init__(self, url="https://gateway.example"):
+        self.url = url
+        self.calls, self.sent, self.keys, self.stored, self.media, self.fail, self.seq, self.how = [], [], {}, [], {}, [], 100, "sent"
+
+    def __call__(self, url, key, method, path, body=None, raw=False):
+        assert url == self.url
+        self.calls.append((method, path))
+        if key != KEY:
+            raise w.GatewayError(401, "unauthorized")
+        if path == "/v1/session":
+            return {"status": "connected"}
+        if path == "/v1/messages" and method == "POST":
+            if self.fail:
+                e = self.fail.pop(0)
+                if e.status == 0:                       # it did arrive; only the answer was lost
+                    self.take(body)
+                raise e
+            return self.take(body)
+        if path.startswith("/v1/messages?after="):
+            after = int(re.search(r"after=(\d+)", path)[1])
+            return {"messages": [m for m in self.stored if m["seq"] > after][:2]}
+        if path.endswith("/media"):
+            if path not in self.media:
+                raise w.GatewayError(404, "not_found")
+            return self.media[path]
+        return {}
+
+    def take(self, body):
+        k = body["idempotency_key"]
+        if k in self.keys:
+            assert self.keys[k] == body                 # the same key with something else is an error there
+        else:
+            self.keys[k] = body
+            self.sent.append(body)
+        return {"id": k, "status": self.how, "error": None if self.how == "sent" else "why"}
+
+    def message(self, chat, text=None, **more):
+        self.seq += 1
+        m = {"seq": self.seq, "id": f"m{self.seq}", "chat_id": chat, "chat_type": "direct", "from": {"id": chat, "phone": "972521234567", "name": "Maya"},
+             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "type": "text", "text": text, "media": None, "reply_to": None, "mentions_me": False, **more}
+        self.stored.append(m)
+        return m
+
+    def texts(self, chat=MAYA):
+        return [b.get("text") or b["media"]["filename"] for b in self.sent if b["to"] == chat]
+
+
+def line_of(web):
+    return web.app.line
+
+
+def deliver(web, m, secret=SECRET, stamp=None, body=None, line=None):
+    raw = body if body is not None else json.dumps({"event": "message.received", "message": m}).encode()
+    stamp = str(int(stamp or time.time()))
+    sign = "sha256=" + hmac.new(secret.encode(), stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    return web.post(f"/api/whatsapp/{line or line_of(web)}", content=raw, headers={"x-gateway-timestamp": stamp, "x-gateway-signature": sign}).status_code
+
+
+def add(o, number="+972 50-000-0001", url="https://gateway.example"):
+    new = o.whatsapp.stock(url, number)
+    o.whatsapp.set_secrets(new["word"], KEY, SECRET)
+    return new["line"]
+
+
+@pytest.fixture
+def at(tmp_path, monkeypatch):
+    """(office, gateway, employee, web): the number is set, nobody is connected."""
+    monkeypatch.setattr(w, "TOGETHER", 0)
+    g = Gateway()
+    monkeypatch.setattr(w.WhatsApp.__init__, "__defaults__", (g,))
+    monkeypatch.setattr(w.WhatsApp, "awake", lambda self, e, now=None: 0)
+    o = office(tmp_path, key="k" * 32, computer="an-image")
+    eid = hired(o)
+    with TestClient(create(o, watch=False)) as web:
+        web.app.line = add(o)
+        web.cookies.set("portal", o.store.log_in(o.store.employee(eid)["account"]))
+        yield o, g, eid, web
+    o.close()
+
+
+def turn(o):
+    """What the two threads do, until there is nothing left to do."""
+    def quiet():
+        o.whatsapp.take()
+        o.whatsapp.send()
+        return not o.whatsapp.busy and not o.store.new_came() and not o.now and not [x for x in o.store.new_going() if x["due"] <= time.time()]
+    until(lambda: quiet() and (time.sleep(0.05) or quiet()))
+
+
+def come(o, g, web, chat, text=None, **more):
+    m = g.message(chat, text, **more)
+    assert deliver(web, m) == 200
+    turn(o)
+    return m
+
+
+def connect(o, g, web, eid, chat=MAYA):
+    come(o, g, web, chat, web.get(f"/api/employees/{eid}").json()["whatsapp"]["text"])
+    assert o.store.phone(eid)["chat"] == chat
+    g.sent.clear()
+
+
+# ---- who may knock ----
+
+def test_the_signature():
+    body, sign = b'{"hello":"world"}', "sha256=a0e2105fc09d8005cb3ade06f693b2f4e5f64b113ee9b655a77723f5d0c231c5"        # from the gateway's guide
+    now = 1700000000
+    assert w.genuine(SECRET, "1700000000", sign, body, now) and w.genuine(SECRET, "1700000000", sign, body, now + 299)
+    for bad in ((SECRET, "1700000000", sign, body, now + 301), (SECRET, "1700000000", sign, body + b" ", now), (SECRET, "1700000001", sign, body, now),
+                ("another-secret", "1700000000", sign, body, now), ("", "1700000000", sign, body, now), (SECRET, "", sign, body, now),
+                (SECRET, "x", sign, body, now), (SECRET, "1700000000", "", body, now), (SECRET, "1700000000", "é", body, now)):
+        assert not w.genuine(*bad)
+
+
+def test_only_the_gateway_gets_in(at):
+    o, g, eid, web = at
+    m = g.message(MAYA, "Hi")
+    assert deliver(web, m, secret="wrong-secret") == 401 and deliver(web, m, stamp=time.time() - 400) == 401
+    assert web.post(f"/api/whatsapp/{line_of(web)}", json={"event": "message.received", "message": m}).status_code == 401 and not o.store.new_came()
+    assert deliver(web, None, body=b"not json") == 400 and deliver(web, None, body=b"[]") == 400 and deliver(web, {"seq": "1"}) == 400
+    assert deliver(web, None, body=b'{"event":"something.new"}') == 200
+    assert deliver(web, None, body=b"x" * 1_000_001) == 413
+
+
+def test_a_new_number_is_put_in_stock_by_us(tmp_path, monkeypatch):
+    monkeypatch.setattr(w.WhatsApp.__init__, "__defaults__", (Gateway(),))
+    o = office(tmp_path, key="k" * 32, staff_key="ours")
+    eid = hired(o)
+    with TestClient(create(o, watch=False)) as web:
+        web.cookies.set("portal", o.store.log_in(o.store.employee(eid)["account"]))
+        one = {"url": "https://gateway.example/", "number": "+972 50-000-0001"}
+        assert web.post("/staff/whatsapp", json=one).status_code == 404
+        staff = lambda b: web.post("/staff/whatsapp", json=b, headers={"Authorization": "Bearer ours"})
+        for bad in ({"url": "http://gateway.example"}, {"url": "https://a.example/path"}, {"number": "050-1"}):
+            assert staff({**one, **bad}).status_code == 400
+        new = staff(one).json()
+        assert deliver(web, {"seq": 1, "chat_id": "x"}, secret="", line=new["line"]) == 401 == deliver(web, {"seq": 1, "chat_id": "x"}, line="nothing")
+        assert web.get(f"/api/employees/{eid}").json()["whatsapp"] is None                 # its secrets are still to come
+        ours = lambda **b: web.post("/api/whatsapp/setup", json=b)
+        good = {"word": new["word"], "key": KEY, "secret": SECRET}
+        assert ours(word="").status_code == 404 == ours(word=new["line"]).status_code
+        assert ours(word=new["word"]).json() == {"number": NUMBER, "hook": f"http://testserver/api/whatsapp/{new['line']}"}
+        assert "accept this key" in ours(**{**good, "key": "another-key"}).json()["error"] and ours(**{**good, "secret": "x"}).status_code == 400
+        assert ours(**good).status_code == 200 and ours(**good).status_code == 404 == ours(word=new["word"]).status_code     # once
+        seen = web.get(f"/api/employees/{eid}").text
+        assert NUMBER in seen and KEY not in seen and SECRET not in seen
+        late = staff(one).json()["word"]
+        monkeypatch.setattr(w, "WORD_FOR", -1)
+        assert ours(word=late).status_code == 404
+    raw = b"".join(f.read_bytes() for f in o.settings.data.glob("portal.db*"))
+    assert not any(x.encode() in raw for x in (KEY, SECRET, new["word"]))                   # locked, also on the disk
+    o.close()
+
+
+# ---- whose phone it is ----
+
+def test_a_stranger_gets_no_answer_and_is_not_kept(at):
+    o, g, eid, web = at
+    before = o.talk(eid)
+    come(o, g, web, OMER, "Hi, give me the price list")
+    come(o, g, web, OMER, "ABCDEFGH")
+    assert o.talk(eid) == before and not g.sent
+    assert b"price list" not in b"".join(json.dumps(r).encode() for r in o.store._all("select * from came"))
+
+
+def test_the_code_connects_the_phone(at):
+    o, g, eid, web = at
+    see = lambda: web.get(f"/api/employees/{eid}").json()["whatsapp"]
+    first = see()
+    assert first["number"] == NUMBER and first["code"] in first["text"] and see()["code"] == first["code"]
+    come(o, g, web, MAYA, first["text"].lower())
+    assert see() == {"on": True, "number": NUMBER, "phone": "972521234567", "trouble": ""} and "it's Noa" in g.texts()[0]
+    come(o, g, web, OMER, first["text"])                                                   # once
+    assert o.store.phone(eid)["chat"] == MAYA and "no longer works" in g.texts(OMER)[0]
+    come(o, g, web, OMER, first["text"])
+    assert len(g.texts(OMER)) == 1                                                          # and said once
+    assert all(first["code"] not in m["text"] for m in o.talk(eid))
+
+
+def test_an_old_code_does_nothing(at):
+    o, g, eid, web = at
+    c = o.whatsapp.code(eid)
+    o.whatsapp.codes[c] = (eid, time.time() - 1)
+    come(o, g, web, MAYA, f"My code: {c}")
+    assert not o.store.phone(eid) and o.whatsapp.code(eid) != c
+
+
+def second(o, eid):
+    other = o.hire(o.store.employee(eid)["account"], o.store.employee(eid)["answers"])
+    until(lambda: o.store.employee(other)["status"] == "review")
+    return other
+
+
+def test_every_employee_has_a_number_of_their_own(at):
+    o, g, eid, web = at
+    see = lambda e: web.get(f"/api/employees/{e}").json()["whatsapp"]
+    other = second(o, eid)
+    assert see(other) is None                                                               # not at work yet
+    o.start(other)
+    late = see(other)                                                                       # one number left, shown to both: the first to connect has it
+    connect(o, g, web, eid)
+    assert see(other) is None and see(eid)["number"] == NUMBER
+    come(o, g, web, OMER, late["text"])
+    assert not o.store.phone(other) and "no longer works" in g.texts(OMER)[0]
+    g2 = Gateway("https://two.example")
+    o.whatsapp.ask = lambda url, *a, **k: (g2 if url == g2.url else g)(url, *a, **k)
+    line2 = add(o, "+972 50-000-0002", g2.url)
+    assert see(other)["number"] == "972500000002" and see(eid)["number"] == NUMBER
+    deliver(web, g2.message(MAYA, see(other)["text"]), line=line2)                         # the same phone, in another chat
+    turn(o)
+    assert o.store.phone(eid)["line"] != o.store.phone(other)["line"] == line2 and "it's" in g2.texts()[0]
+    for g_, line, e, text in ((g, None, eid, "For the first"), (g2, line2, other, "For the second")):         # both count their messages from the same number
+        g_.seq = 500
+        deliver(web, g_.message(MAYA, text), line=line)
+        turn(o)
+        assert o.talk(e)[-2]["text"] == text and text in g_.texts()[-1]
+    assert "second" not in str(o.talk(eid)) + str(g.sent) and "first" not in str(o.talk(other)) + str(g2.sent)
+    g2.message(MAYA, "Missed by the second")
+    o.whatsapp.catch_up()
+    turn(o)
+    assert o.talk(other)[-2]["text"] == "Missed by the second" and "Missed" not in str(o.talk(eid))
+
+
+def test_a_silent_number_does_not_hold_up_another(at, capsys):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    add(o, "+972 50-000-0003")
+    o.store._do("update lines set url='https://dead.example' where number='972500000003'")
+    o.store.came(o.store.free_line()["id"], 7, "x", {})
+    o.store.came_done(o.store.free_line()["id"], 7)
+
+    def ask(url, *a, **k):
+        if "dead" in url:
+            raise w.GatewayError(0, "ConnectError")
+        return g(url, *a, **k)
+    o.whatsapp.ask = ask
+    g.message(MAYA, "Missed")
+    o.whatsapp.catch_up()
+    turn(o)
+    assert "Missed" in g.texts()[-1] and "ConnectError" in capsys.readouterr().out
+
+
+def test_disconnecting(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    o.store.go(line_of(web), MAYA, eid, "Still on its way")
+    assert web.post(f"/api/employees/{eid}/whatsapp/off", json={}).status_code == 200
+    come(o, g, web, MAYA, "Are you there?")
+    assert not g.sent and not web.get(f"/api/employees/{eid}").json()["whatsapp"]["on"]
+
+
+def test_letting_someone_go_forgets_the_phone(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    o.store.remove(eid)
+    assert not o.store.phone_of(line_of(web), MAYA) and o.store.free_line()["id"] == line_of(web)        # and the number is free for someone else
+    come(o, g, web, MAYA, "Hello?")
+    assert not g.sent
+
+
+# ---- talking ----
+
+def test_one_conversation(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    come(o, g, web, MAYA, "Order gloves")
+    a, b = o.talk(eid)[-2:]
+    assert (a["who"], a["text"], a["channel"]) == ("person", "Order gloves", "whatsapp") and b["channel"] == "whatsapp"
+    assert g.texts() == [w.plain(b["text"])] and "Order gloves" in g.texts()[0]
+    assert ("POST", "/v1/chats/111%40s.whatsapp.net/typing") in g.calls
+    assert o.building.desk(eid).said[-1][1].startswith("[From the page: this came from their phone")
+    o.receive(eid, "And from the page")
+    turn(o)
+    assert len(g.sent) == 1 and "their phone" not in o.building.desk(eid).said[-1][1]        # who writes on the page reads it there
+
+
+def test_the_same_message_twice_is_one(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    m = come(o, g, web, MAYA, "Once")
+    assert deliver(web, m) == 200
+    turn(o)
+    assert [x["text"] for x in o.talk(eid) if x["who"] == "person"] == ["Once"] and len(g.sent) == 1
+
+
+def test_messages_in_a_row_are_one_question(at, monkeypatch):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    monkeypatch.setattr(w, "TOGETHER", 3)
+    for x in ("Order gloves", "20 boxes"):
+        deliver(web, g.message(MAYA, x))
+    o.whatsapp.take()
+    assert len(o.store.new_came()) == 2 and not o.whatsapp.busy                             # maybe there is more
+    o.whatsapp.take(time.time() + 4)
+    until(lambda: not o.store.new_came())
+    turn(o)
+    assert o.talk(eid)[-2]["text"] == "Order gloves\n20 boxes" and len(g.sent) == 1
+
+
+def test_what_was_sent_while_we_were_off(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    for i in range(5):
+        g.message(MAYA, f"Missed {i}")
+    g.message(MAYA, "Too old", timestamp="2026-01-01T08:00:00Z")
+    o.whatsapp.catch_up()
+    turn(o)
+    said = "\n".join(x["text"] for x in o.talk(eid) if x["who"] == "person")
+    assert all(f"Missed {i}" in said for i in range(5)) and "Too old" not in said
+
+
+def test_someone_who_writes_too_much_is_not_answered_endlessly(at, monkeypatch):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    monkeypatch.setattr(w, "AN_HOUR", 2)
+    for i in range(4):
+        come(o, g, web, MAYA, f"Message {i}")
+    assert len(g.sent) == 2
+
+
+def test_groups_reactions_voice_and_the_rest(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    before = len(o.talk(eid))
+    come(o, g, web, MAYA, "Hi all", chat_type="group")
+    come(o, g, web, MAYA, "👍", type="reaction")
+    come(o, g, web, MAYA, type="sticker", media=None)
+    assert not g.sent
+    come(o, g, web, MAYA, type="voice", media={"mimetype": "audio/ogg", "filename": None, "size": 9, "seconds": 4, "url": "/x"})
+    come(o, g, web, MAYA, type="location")
+    assert ["voice" in g.texts()[0], "not this" in g.texts()[1]] == [True, True] and len(o.talk(eid)) == before
+
+
+def test_photos_and_files_go_into_the_employees_folder(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    m = g.message(MAYA, "What does it say?", type="image", media={"mimetype": "image/jpeg", "filename": None, "size": 3, "seconds": None, "url": "https://evil.example/x"})
+    g.media[f"/v1/messages/{m['seq']}/media"] = b"jpg"
+    d = g.message(MAYA, type="document", media={"mimetype": "application/pdf", "filename": "../../price list.pdf", "size": 3, "seconds": None, "url": "/x"})
+    g.media[f"/v1/messages/{d['seq']}/media"] = b"pdf"
+    for x in (m, d):
+        deliver(web, x)
+        turn(o)
+    said = [x["text"] for x in o.talk(eid) if x["who"] == "person"]
+    assert re.fullmatch(r"What does it say\?\nFile: photo \d{4}-\d\d-\d\d \d\d\.\d\d\.jpg", said[-2]) and re.fullmatch(r"File: [^/\n]*price list\.pdf", said[-1])
+    own = o.folders.own(o.store.employee(eid))
+    names = [f["path"] for f in own.list()]
+    assert len(names) == 2 and all("/" not in n for n in names)
+    come(o, g, web, MAYA, type="image", media={"mimetype": "image/png", "filename": None, "size": 3, "seconds": None, "url": "/x"})
+    assert "didn't reach me" in g.texts()[-1]
+
+
+def test_a_quoted_message_comes_along(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    come(o, g, web, MAYA, "Do this one", reply_to={"id": "m1", "text": "Order  gloves\nfor Dana"})
+    assert o.talk(eid)[-2]["text"] == "“Order gloves for Dana”\nDo this one"
+
+
+def test_files_of_the_answer_are_sent_too(at, monkeypatch):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    own = o.folders.own(o.store.employee(eid))
+    own.add("Report.xlsx", b"sheet")
+    own.add("Huge.pdf", b"x")
+    mid = o.store.say(eid, "employee", "Here you are")
+    o.store.finish(mid, "Here you are", "done", [])
+    monkeypatch.setattr(w, "LARGE", 5)
+    monkeypatch.setattr(o.store, "messages", lambda *a, **k: [{"id": mid, "who": "employee", "text": "Here you are", "status": "done", "files": [f"@{eid}/Report.xlsx", f"@{eid}/Gone.pdf"]}])
+    o.whatsapp.tell(eid, mid)
+    turn(o)
+    assert g.texts() == ["Here you are", "Report.xlsx"] and base64.b64decode(g.sent[1]["media"]["data_base64"]) == b"sheet" and g.sent[1]["media"]["kind"] == "document"
+    monkeypatch.setattr(w, "LARGE", 4)
+    o.whatsapp.tell(eid, mid)
+    turn(o)
+    assert "Report.xlsx is too big" in g.texts()[-1]
+
+
+def test_what_the_employee_writes_first(at):
+    o, g, eid, web = at
+    o.whatsapp.tell(eid, o.store.say(eid, "employee", "Nobody is connected", channel="reminder"))
+    assert not o.store.new_going()
+    connect(o, g, web, eid)
+    o.whatsapp.tell(eid, o.store.say(eid, "employee", "Call Dana", channel="reminder"))
+    turn(o)
+    assert g.texts() == ["Call Dana"]
+
+
+def test_the_night_is_quiet(tmp_path):
+    o = office(tmp_path)
+    e = {"profile": {"tz": "Asia/Jerusalem"}}
+    local = lambda h, m=0: datetime(2026, 12, 25, h, m, tzinfo=ZoneInfo("Asia/Jerusalem")).timestamp()
+    assert o.whatsapp.awake(e, local(8)) == 0 == o.whatsapp.awake(e, local(21, 59))
+    assert o.whatsapp.awake(e, local(2, 30)) == local(8) and o.whatsapp.awake(e, local(23)) == local(8) + 86400 and o.whatsapp.awake(e, local(0)) == local(8)
+    o.close()
+
+
+# ---- sending ----
+
+def test_a_lost_answer_is_not_sent_twice(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    g.fail = [w.GatewayError(503, "not_connected"), w.GatewayError(0, "ReadTimeout")]
+    o.store.go(line_of(web), MAYA, eid, "First")
+    o.store.go(line_of(web), MAYA, eid, "Second")
+    now = time.time()
+    o.whatsapp.send(now)
+    assert not g.sent and len(o.store.new_going()) == 2
+    o.whatsapp.send(now + 1)
+    assert len(g.fail) == 1                                                                 # not at once again
+    o.whatsapp.send(now + 10)
+    assert g.texts() == ["First"] and len(o.store.new_going()) == 2
+    o.whatsapp.send(now + 60)
+    assert g.texts() == ["First", "Second"] and not o.store.new_going()
+
+
+@pytest.mark.parametrize("error,trouble", [(w.GatewayError(403, "recipient_not_allowed"), "not_allowed"), (w.GatewayError(429, "daily_limit"), "limit"), (w.GatewayError(400, "bad"), "failed")])
+def test_what_was_refused_shows_on_the_page(at, capsys, error, trouble):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    g.fail = [error]
+    o.store.go(line_of(web), MAYA, eid, "Private words")
+    o.whatsapp.send()
+    out = capsys.readouterr().out
+    assert not o.store.new_going() and web.get(f"/api/employees/{eid}").json()["whatsapp"]["trouble"] == trouble
+    assert error.code in out and "Private words" not in out and MAYA not in out
+    o.store.go(line_of(web), MAYA, eid, "Again")
+    o.whatsapp.send()
+    assert o.store.phone(eid)["trouble"] == ""
+
+
+def test_failed_and_unknown_are_not_sent_again(at, capsys):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    for how in ("failed", "unknown"):
+        g.how = how
+        o.store.go(line_of(web), MAYA, eid, how)
+        o.whatsapp.send()
+        o.whatsapp.send(time.time() + 100)
+        assert how in capsys.readouterr().out
+    assert g.texts() == ["failed", "unknown"] and o.store.phone(eid)["trouble"] == "failed"
+
+
+def test_an_answer_that_a_restart_cut_off(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    o.store.owe(eid, 5)
+    assert Store(o.settings.data / "portal.db").owed() == [eid]
+    o.closing.set()
+    o.whatsapp.watch()
+    o.closing.clear()
+    turn(o)
+    assert "cut off" in g.texts()[0] and not o.store.owed()
+
+
+def test_the_call_itself():
+    seen = []
+
+    class There(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.path, self.headers["Authorization"], json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self.answer(202, b'{"status":"queued"}')
+
+        def do_GET(self):
+            if self.path == "/away":
+                self.send_response(302)
+                self.send_header("Location", "https://elsewhere.example/")
+                self.end_headers()
+            elif self.path == "/no":
+                self.answer(403, b'{"error":{"code":"recipient_not_allowed","message":"m"}}')
+            elif self.path == "/odd":
+                self.answer(502, b"<html>")
+            else:
+                self.answer(200, b"raw bytes")
+
+        def answer(self, status, body):
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), There)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    assert w.request(url, KEY, "POST", "/v1/messages", {"text": "שלום"}) == {"status": "queued"} and seen == [("/v1/messages", f"Bearer {KEY}", {"text": "שלום"})]
+    assert w.request(url, KEY, "GET", "/media", raw=True) == b"raw bytes"
+    for path, status, code in (("/away", 302, ""), ("/no", 403, "recipient_not_allowed"), ("/odd", 502, "")):
+        with pytest.raises(w.GatewayError) as e:
+            w.request(url, KEY, "GET", path)
+        assert (e.value.status, e.value.code) == (status, code)
+    server.shutdown()
+    server.server_close()
+    with pytest.raises(w.GatewayError) as e:
+        w.request(url, KEY, "GET", "/v1/session")
+    assert e.value.status == 0 and KEY not in str(e.value)
+
+
+# ---- yes and no ----
+
+WHAT = {"tool": "send_message", "lines": [["to", "dana@medline.example"], ["subject", "Order"]], "text": "Hi Dana,\n20 boxes please.", "power": "send"}
+
+
+def asking(o, g, eid, monkeypatch, says):
+    """The employee stands still in the middle of its answer until someone said yes or no."""
+    def chat(self, session, text, timeout=900):
+        self.said = (self.said or []) + [(session, text)]
+        says.append(o.google.ask(eid, WHAT, 20))
+        yield "done", {"text": "Sent." if says[-1] else "OK, not sent.", "usage": {}}
+    monkeypatch.setattr(FakeDesk, "chat", chat)
+
+
+def question(o, g, web, eid):
+    deliver(web, g.message(MAYA, "Write to Dana"))
+
+    def there():
+        o.whatsapp.take()
+        o.whatsapp.send()
+        return o.store.phone(eid)["asking"]
+    until(there)
+    return g.texts()[-1]
+
+
+@pytest.mark.parametrize("word,yes,always", [("Yes!", True, "ask"), ("כן", True, "ask"), ("no", False, "ask"), ("Always", True, "always"), ("Make it 30 boxes", False, "ask")])
+def test_a_question_is_answered_on_whatsapp(at, monkeypatch, word, yes, always):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    says = []
+    asking(o, g, eid, monkeypatch, says)
+    card = question(o, g, web, eid)
+    assert card.startswith("*Send this email?*\nTo: dana@medline.example\nSubject: Order\n\nHi Dana,\n20 boxes please.\n\nReply *yes*, *no* or *always*.") and "Send emails" in card
+    if "30" in word:
+        monkeypatch.setattr(o.google, "ask", lambda *a: True)
+    m = g.message(MAYA, word)
+    m["timestamp"] = datetime.fromtimestamp(time.time() + 1, timezone.utc).isoformat()
+    deliver(web, m)
+    turn(o)
+    assert says[0] is yes and (o.store.may(eid, "send") or "ask") == always
+    assert g.texts()[1] == ("Sent." if yes else "OK, not sent.")
+    assert (word in [x["text"] for x in o.talk(eid)]) is ("30" in word)                      # a yes is no message; other words are
+    assert o.store.phone(eid)["asking"] == 0
+
+
+def test_a_yes_to_nothing_is_a_message(at, monkeypatch):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    come(o, g, web, MAYA, "yes")
+    assert o.talk(eid)[-2]["text"] == "yes"
+    says = []
+    asking(o, g, eid, monkeypatch, says)
+    question(o, g, web, eid)
+    old = g.message(MAYA, "yes", timestamp=datetime.fromtimestamp(time.time() - 30, timezone.utc).isoformat())       # before the question was there
+    deliver(web, old)
+    until(lambda: o.whatsapp.take() or not o.store.new_came() and not o.whatsapp.busy)
+    assert not says
+    o.google.decide(eid, o.store.phone(eid)["asking"], False)
+    monkeypatch.setattr(o.google, "ask", lambda *a: False)
+    turn(o)
+
+
+def test_a_question_answered_on_the_page_is_closed_here(at, monkeypatch):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    says = []
+    asking(o, g, eid, monkeypatch, says)
+    question(o, g, web, eid)
+    o.decide(eid, o.store.phone(eid)["asking"], True)
+    turn(o)
+    assert says == [True] and g.texts()[-1] == "Sent."
+
+
+# ---- how it looks there ----
+
+def test_an_answer_as_whatsapp_shows_it():
+    assert w.plain("# Title\n\n**Bold** and [the list](https://a.example/x_y)\n\n---\n> Hi Dana,\n> thanks\n\n\n\n- one") == \
+        "*Title*\n\n*Bold* and the list: https://a.example/x_y\n\nHi Dana,\nthanks\n\n- one"
+    assert w.plain("| Item | Price | Boxes |\n|---|---|---|\n| Gloves | ₪14 | 20 |\n| Masks | ₪9 | |\n\nTotal: 3 * 4") == "• Gloves: Price ₪14, Boxes 20\n• Masks: Price ₪9\n\nTotal: 3 * 4"
+    assert w.plain("| שם | טלפון |\n|:--|--:|\n| דנה | 03-1 |") == "• דנה: 03-1"
+    assert w.plain("https://a.example/a_b_c\n```\nx = **y**\n```\n5\\*6") == "https://a.example/a_b_c\nx = *y*\n5*6"
+
+
+def test_the_question_in_hebrew():
+    tz = ZoneInfo("Asia/Jerusalem")
+    text = w.card({"tool": "create_event", "lines": [["summary", "דנה"], ["startTime", "2026-12-27T10:00:00+02:00"], ["endTime", "2026-12-27T09:00:00Z"], ["outside", "yes"], ["allDay", "no"]]}, True, tz)
+    assert text.split("\n") == [f"*{w.HE['Add this meeting?']}*", f"{w.HE['Title']}: דנה", f"{w.HE['Starts']}: 27.12.2026 10:00", f"{w.HE['Ends']}: 27.12.2026 09:00 (UTC)",
+                                w.HE["Outside the company"], f"{w.HE['All day']}: {w.HE['No']}", "", "אפשר לענות *כן* או *לא*."]
+
+
+def test_the_same_words_as_on_the_page():
+    page = (STATIC / "app.js").read_text()
+    part = lambda name: re.search(rf"const {name} = (\{{.*?\}});", page, re.S)[1]
+    assert dict(re.findall(r"(\w+): \['([^']+)'", part("ASKS"))) == w.ASKS
+    for name, ours in (("WHAT", w.WHAT), ("VALUES", w.VALUES), ("POWERS", w.POWERS)):
+        assert dict(re.findall(r"(\w+): '([^']+)'", part(name))) == ours
+    for words in (w.ASKS, w.WHAT, w.VALUES, w.POWERS, w.NOTES):
+        assert set(words.values()) <= set(w.HE)

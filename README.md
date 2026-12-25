@@ -84,7 +84,7 @@ A web page where a company tells about itself once (three questions), then hires
      compiling Hermes at set-up: 12 seconds, one waking alone. The next answer took 1.3. Opening the chat already
      starts the waking.
    - Caching holds over a break: after 6 minutes, 12,067 of 12,137 tokens were read from the cache.
-7. **Channels** (where people talk to them): the browser chat is on, WhatsApp is shown as coming soon.
+7. **Channels** (where people talk to them): the browser chat, and WhatsApp (below).
 8. **Names and faces**: 12 drawn faces, each with an Israeli name nobody in the team or the answers has yet.
 9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
    and forth: 20 of 20). Texts: `portal/static/he.js` (a test finds a missing one).
@@ -121,6 +121,15 @@ the message until someone presses yes, for days if need be. Newsletters and noti
 and goes in when the answer is done; several go in together. The employee is told it was written before its last answer was read, so a "yes" in it
 approves nothing new. Survives closing the page and a restart.
 
+**WhatsApp** (`portal/whatsapp.py`): the same conversation from the phone, with files, reminders and yes/no questions. Every employee has a
+number of their own, for every customer. One number = one copy of the gateway service (a normal WhatsApp account through an unofficial library:
+WhatsApp can ban it, and it sends up to 200 messages a day).
+- A new number: `POST /staff/whatsapp {"url", "number"}` with the staff key gives a word. `/#/whatsapp-setup/<word>` takes its two secrets, once, and
+  shows the address to set as the gateway's `WEBHOOK_URL`. From then on the number is in stock, and the first employee someone connects gets it.
+- A customer presses Connect and sends the code that is already written: only that phone gets answers. Anyone else is ignored.
+- Between 22:00 and 8:00 only answers and reminders go out; the rest waits for the morning.
+- Not there yet: listening to voice messages, groups.
+
 **Internet** (`portal/internet.py`): an employee searches the web and reads pages by itself, and gives a link to the source. The search is
 Amazon's (AgentCore Web Search, $7 per 1,000; at most 150 a day each); its index is weak in Hebrew, so it searches in English with the
 country's name. It only opens an address that a search found or that a person wrote in the chat, never one it made up, so a page can't talk it into
@@ -153,7 +162,7 @@ to update it: `git pull` in `/opt/portal/app`, then run the script again.
 
 Not done yet, and needed before a second customer: backups (the company folders too), and stronger walls between
 employees. Their commands run in separate containers, but Hermes itself is a separate process, not a separate container,
-under one user that may start containers, which on that server is as strong as root. Also missing: password reset, WhatsApp.
+under one user that may start containers, which on that server is as strong as root. Also missing: password reset.
 
 ### Which model for the employees? (24 Dec 2026)
 

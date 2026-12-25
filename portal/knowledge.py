@@ -78,7 +78,7 @@ def secret(text: str) -> bool:
 
 
 def handbook(profile: dict, items: list, carry: list = (), shared: list = (), computer: bool = False,
-             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False) -> str:
+             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False) -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
            "This is what you know about this business. It was checked, and it is newer than anything you "
@@ -97,6 +97,8 @@ def handbook(profile: dict, items: list, carry: list = (), shared: list = (), co
             ("You can talk, think, write drafts, remember, write to people first at a set time, work with files on your computer, and see pictures. " if computer else
              "You can talk, think, write drafts, remember, and write to people first at a set time. You can't open or make files. ")
             + ("You can look things up on the internet. " if internet else "")
+            + ("The person you work for also writes to you on WhatsApp, in this same conversation. Your reminders and what you write first reach them there too. "
+               "You can't write to anyone else on WhatsApp. " if whatsapp else "")
             + ((f"You have your own Google account{f', {email}' if email else ''}: {together([CALLED[g] for g in google])}. "
                 "People can write to you there. " if google else "You have no email address of your own yet. ")
                + (f"You also look after the calendar of {looks_after}, like a personal assistant. Files that you make for them you share with that address. " if looks_after else "")
