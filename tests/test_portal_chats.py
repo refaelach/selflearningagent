@@ -1,0 +1,252 @@
+"""One employee, many conversations: a private one with every person, one for every group. What is said in one is not seen in another."""
+import sqlite3
+import time
+
+import pytest
+
+pytest.importorskip("anthropic")
+pytest.importorskip("cryptography")
+from starlette.testclient import TestClient
+
+from portal import knowledge as k, night
+from portal.store import Store
+from tests.test_portal import talk as say_
+from tests.test_portal import until
+from tests.test_portal_whatsapp import BOSS, GUEST, IN_ROOM, MAYA, ROOM, at, come, connect, guests, room, says, turn  # noqa: F401
+
+YONI = "333@s.whatsapp.net"
+YONI_THERE = {"id": "99@lid", "phone": "972533333333", "name": "whoever"}
+
+
+def join(web, name="Yoni", role="admin"):
+    """-> (their own browser, their id)"""
+    word = web.post("/api/people", json={"action": "invite", "name": name, "email": f"{name}@example.com", "role": role}).json()["word"]
+    c = TestClient(web.app)
+    assert c.post("/api/join", json={"word": word, "password": "long enough"}).status_code == 200
+    return c, next(p["id"] for p in web.get("/api/people").json()["people"] if p["name"] == name)
+
+
+def chat(o, c, eid, text):
+    c.post(f"/api/employees/{eid}/chat", json={"text": text})
+    until(lambda: not o.now)
+
+
+def texts(c, eid, room=""):
+    r = c.get(f"/api/employees/{eid}/messages", params={"room": room} if room else {})
+    return [m["text"] for m in r.json()] if r.status_code == 200 else r.status_code
+
+
+def phone_of(o, g, c, web, eid, chat, number):
+    code = c.get(f"/api/employees/{eid}").json()["whatsapp"]["text"]
+    come(o, g, web, chat, code, **{"from": {"id": chat, "phone": number, "name": "x"}})
+    g.sent.clear()
+
+
+def test_everyone_has_a_conversation_of_their_own(at):
+    o, g, eid, web = at
+    yoni, y = join(web)
+    me = o.store.employee(eid)["account"]
+    chat(o, web, eid, "I am selling the company")
+    chat(o, yoni, eid, "I am looking for another job")
+    assert "I am selling the company" in texts(web, eid) and "I am looking for another job" in texts(yoni, eid)
+    assert "another job" not in str(texts(web, eid)) and "selling" not in str(texts(yoni, eid))
+    assert texts(web, eid, y) == texts(yoni, eid, me) == 404                                     # not between admins either
+    said = o.building.desk(eid).said
+    assert said[-1][0] != said[-2][0] and said[-1][0].startswith("day-")                         # two sessions for Hermes
+    assert "selling" not in o.building.desk(eid).before and "selling" not in o.ended(eid, y) and "selling" in o.ended(eid, me)
+    assert "another job" not in str(web.get("/api/employees").json()) and "selling" not in str(yoni.get("/api/employees").json())
+    o.refresh(eid)
+    chat(o, yoni, eid, "Hello again")
+    assert "Yoni said: I am looking for another job" in o.building.desk(eid).before and o.building.desk(eid).said[-1][0] != said[-2][0]
+
+
+def test_a_user_has_a_chat_and_nothing_else(at):
+    o, g, eid, web = at
+    dana, d = join(web, "Dana", "user")
+    chat(o, dana, eid, "Where do I send my hours?")
+    assert "Where do I send my hours?" in texts(dana, eid) and "Where do I send my hours?" in texts(web, eid, d)       # an admin can read it
+    assert "does not manage you" in o.building.desk(eid).said[-1][1]
+    connect(o, g, web, eid)
+    room(o, g, web, "Noa, hi")
+    assert IN_ROOM in [r["id"] for r in web.get(f"/api/employees/{eid}").json()["rooms"]] and texts(dana, eid, IN_ROOM) == 404
+    e = dana.get(f"/api/employees/{eid}").json()
+    assert [r["kind"] for r in e["rooms"]] == ["own"] and not {"knowledge", "plans", "google", "profile"} & set(e)
+    open_ = {"/api/me", "/api/signup", "/api/login", "/api/logout", "/api/join", "/api/employees", "/api/files/add", "/api/files/get", "/api/whatsapp/setup", "/api/google/app",
+             "/api/employees/{eid}", *("/api/employees/{eid}/" + x for x in ("messages", "waiting", "whatsapp/off", "chat"))}
+    tried = 0
+    for r in web.app.routes:
+        if getattr(r, "methods", None) and r.path.startswith("/api/") and r.path not in open_ and "{line}" not in r.path:
+            for m in r.methods - {"HEAD"}:
+                tried += 1
+                assert dana.request(m, r.path.replace("{eid}", eid), json={} if m != "GET" else None).status_code == 403, r.path
+    assert tried > 15
+    assert dana.post("/api/employees", json={}).status_code == dana.request("DELETE", f"/api/employees/{eid}", json={}).status_code == 403
+    assert o.store.employee(eid)
+
+
+def test_files_of_a_user(at):
+    o, g, eid, web = at
+    dana, d = join(web, "Dana", "user")
+    add = lambda c, to: c.post(f"/api/files/add?name=a.txt&to={to}", content=b"x", headers={"content-type": "application/octet-stream"})
+    assert add(dana, "company").status_code == 403 and add(dana, eid).status_code == 200
+    get = lambda c, path: c.get("/api/files/get", params={"path": path}).status_code
+    secret, made = add(web, eid).json()["path"], f"@{eid}/for dana.txt"
+    o.folders.own(o.store.employee(eid)).add("for dana.txt", b"x")
+    assert get(dana, secret) == get(dana, made) == 404 and get(web, secret) == 200
+    o.store.finish(o.store.say(eid, "employee", "Here", room=d), "Here", "done", [], [made])
+    assert get(dana, made) == 200 and get(dana, secret) == 404
+
+
+def test_what_someone_adds_is_not_part_of_an_answer(at, monkeypatch):
+    o, g, eid, web = at
+    desk = o.building.desk(eid)
+    was = desk.chat
+
+    def busy(session, text, before="", timeout=900):
+        o.bring(o.folders.own(o.store.employee(eid)), f"@{eid}/", "salaries.xlsx", b"x")        # another person, meanwhile
+        o.folders.own(o.store.employee(eid)).add("made.txt", b"x")
+        yield from was(session, text)
+    monkeypatch.setattr(desk, "chat", busy)
+    chat(o, web, eid, "Make a file")
+    assert o.store.messages(eid)[-1]["files"] == [f"@{eid}/made.txt"]
+
+
+def test_an_admin_becomes_a_user_at_once(at):
+    o, g, eid, web = at
+    yoni, y = join(web)
+    first = web.get("/api/people").json()["people"][0]["id"]
+    role = lambda c, who, to: c.post("/api/people", json={"action": "role", "id": who, "role": to}).status_code
+    assert role(yoni, y, "user") == 400 and role(web, y, "owner") == 400
+    role(yoni, first, "user")
+    assert web.get("/api/people").status_code == 200                                             # whoever opened the company stays one
+    assert role(web, y, "user") == 200 and yoni.get("/api/people").status_code == 403 and role(yoni, y, "admin") == 403
+
+
+def test_two_phones_two_conversations(at):
+    o, g, eid, web = at
+    yoni, y = join(web)
+    connect(o, g, web, eid)
+    phone_of(o, g, yoni, web, eid, YONI, "972533333333")
+    come(o, g, web, YONI, "From my phone")
+    assert "From my phone" in texts(yoni, eid) and "From my phone" not in texts(web, eid) and g.texts(YONI) and not g.texts(MAYA)
+    g.sent.clear()
+    come(o, g, web, MAYA, "And from mine")
+    assert "And from mine" in texts(web, eid) and "And from mine" not in texts(yoni, eid) and g.texts(MAYA) and not g.texts(YONI)
+    g.sent.clear()
+    room(o, g, web, "Noa, when do we open?", who=YONI_THERE)                                     # an admin in the group too, by the phone and not by the name
+    assert g.texts(ROOM) and not guests(o) and "[From Yoni, who also manages you" in o.building.desk(eid).said[-1][1]
+    assert [(m["text"], m["writer"]) for m in web.get(f"/api/employees/{eid}/messages", params={"room": IN_ROOM}).json()][0] == ("Noa, when do we open?", "Yoni")
+    assert "when do we open" not in str(texts(yoni, eid)) + str(texts(web, eid))
+    web.post("/api/people", json={"action": "remove", "id": y})
+    g.sent.clear()
+    come(o, g, web, YONI, "Still there?")
+    assert not g.sent and o.store.phone(eid)["chat"] == MAYA
+
+
+def test_a_question_goes_to_the_admin_who_is_in_the_group(at):
+    o, g, eid, web = at
+    yoni, y = join(web)
+    connect(o, g, web, eid)
+    phone_of(o, g, yoni, web, eid, YONI, "972533333333")
+    room(o, g, web, "Lunch?", who=YONI_THERE)
+    says(o, "I'll check.", "The price list")
+    room(o, g, web, "Noa, send me the price list", who=GUEST)
+    assert "answer in the group?" in g.texts(YONI)[-1] and not g.texts(MAYA)
+    ask = o.store.asks(eid)[-1]
+    assert web.post(f"/api/employees/{eid}/answer", json={"id": ask["id"], "yes": True}).status_code == 400            # not put to them
+    assert "price list" not in str(texts(web, eid)) and yoni.post(f"/api/employees/{eid}/answer", json={"id": ask["id"], "yes": False}).status_code == 200
+    assert {"Noa, send me the price list", "I'll check."} <= set(texts(web, eid, IN_ROOM))                             # what others wrote to her there can be read
+    before = [m["text"] for m in night.talked(o.store.messages(eid))] if hasattr(night, "talked") else []
+    assert "price list" not in str(before) and "price list" not in o.ended(eid, IN_ROOM)
+
+
+def use(o, eid, name, where, **args):
+    o.where[eid] = where
+    return o.clock.use(eid, name, args, time.time())
+
+
+def test_what_is_planned_stays_where_it_was_asked(at):
+    o, g, eid, web = at
+    yoni, y = join(web)
+    connect(o, g, web, eid)
+    phone_of(o, g, yoni, web, eid, YONI, "972533333333")
+    room(o, g, web, "Noa, remind us")
+    g.sent.clear()
+    me = o.store.employee(eid)["account"]
+    for where, text in (((me, me), "Mine"), ((y, y), "Yoni's"), ((IN_ROOM, me), "Everyone's")):
+        assert not use(o, eid, "plan", where, text=text, job=False, in_minutes=1, email=False)[1]
+    shown = lambda c: {p["text"] for p in c.get(f"/api/employees/{eid}").json()["plans"]}
+    assert shown(web) == {"Mine", "Everyone's"} and shown(yoni) == {"Yoni's", "Everyone's"}
+    listed = use(o, eid, "plans", (y, y))[0]
+    assert "Yoni's" in listed and "Mine" not in listed and "Everyone's" not in listed
+    mine = next(p["id"] for p in o.store.plans(eid) if p["text"] == "Mine")
+    assert use(o, eid, "cancel_plan", (y, y), id=mine)[1] and yoni.post(f"/api/employees/{eid}/plans", json={"id": mine}).status_code == 400
+    o.ring(False, time.time() + 100)
+    turn(o)
+    assert (g.texts(MAYA), g.texts(YONI), g.texts(ROOM)) == (["Mine"], ["Yoni's"], ["Everyone's"])
+    assert texts(web, eid)[-1] == "Mine" and texts(yoni, eid)[-1] == "Yoni's" and texts(web, eid, IN_ROOM)[-1] == "Everyone's"
+
+
+def test_from_a_group_to_the_private_chat(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    me = o.store.employee(eid)["account"]
+    room(o, g, web, "Noa, send me the links privately")
+    g.sent.clear()
+    assert use(o, eid, "write_privately", (IN_ROOM, me), text="https://example.com/a") == ("It is in their private chat now.", False)
+    turn(o)
+    assert g.texts(MAYA) == ["https://example.com/a"] and not g.texts(ROOM) and texts(web, eid)[-1] == "https://example.com/a"
+    chat(o, web, eid, "Thanks for the links")
+    assert "while you talked in a group, you wrote to them here: https://example.com/a" in o.building.desk(eid).said[-1][1]
+    for where in ((me, me), (IN_ROOM, ""), ("", "")):                                             # nowhere else to write to
+        assert use(o, eid, "write_privately", where, text="x")[1]
+
+
+def test_looking_back_finds_only_this_conversation(at):
+    o, g, eid, web = at
+    yoni, y = join(web)
+    me = o.store.employee(eid)["account"]
+    chat(o, web, eid, "The Medline order is 4,000")
+    chat(o, yoni, eid, "Is Medline expensive?")
+    assert "4,000" in use(o, eid, "earlier", (me, me), words="medline order")[0] and "4,000" not in use(o, eid, "earlier", (y, y), words="Medline order")[0]
+    assert "Nothing like that" in use(o, eid, "earlier", (y, y), words="'; drop")[0] and "Nothing" in use(o, eid, "earlier", (y, y), words="")[0]
+
+
+def test_nothing_from_google_for_who_is_no_admin(at):
+    o, g, eid, web = at
+    dana, d = join(web, "Dana", "user")
+    yoni, y = join(web)
+    for person, closed in ((d, True), (y, False), ("", False), ("gone", True)):
+        o.where[eid] = (person, person)
+        assert o.google.limited(eid) is closed
+
+
+def test_the_night_reads_each_conversation_apart():
+    m = lambda room, text, who="person": {"room": room, "who": who, "text": text, "writer": "", "status": "done", "channel": "web"}
+    said = night.day_text([m("a", "One"), m("group:x", "Two"), m("a", "Three", "employee")], "Noa")
+    assert said.index("One") < said.index("Three") < said.index("Two") and "with one person" in said and "with a group" in said
+    assert "Conversation" not in night.day_text([m("a", "One")], "Noa") and k.ended([]) == ""
+
+
+def test_a_database_from_when_there_was_one_conversation(at, tmp_path):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    say_(o, eid, "Hello")
+    o.store.say(eid, "person", "In the group", channel=IN_ROOM, room=IN_ROOM)
+    o.store.plan(eid, "Call", False, "2030-01-01T10:00", "once", [], False, 1893492000)
+    me, p = o.store.employee(eid)["account"], o.store.phone(eid)
+    copy = tmp_path / "old.db"
+    db = sqlite3.connect(copy)
+    o.store._db.backup(db)
+    db.executescript("""alter table messages drop column room; alter table waiting drop column room; alter table waiting drop column person; alter table planned drop column room;
+        alter table news drop column room; alter table circles drop column person; alter table people drop column role; alter table invites drop column role;
+        create table old(employee text primary key, line text not null, chat text not null, phone text not null, asking integer not null default 0, asked real not null default 0,
+          owes integer not null default 0, trouble text not null default '', created real, unique(line, chat));
+        insert into old select employee,line,chat,phone,asking,asked,owes,trouble,created from phones; drop table phones; alter table old rename to phones;""")
+    db.close()
+    for _ in range(2):
+        st = Store(copy)
+        assert {m["text"]: m["room"] for m in st.messages(eid)}.items() >= {"Hello": me, "In the group": IN_ROOM}.items()
+        assert (st.phone(eid)["chat"], st.phone(eid)["person"], st.phone(eid)["created"]) == (p["chat"], me, p["created"]) and st.plans(eid)[0]["room"] == me
+        assert [x["role"] for x in st.people(me)] == ["admin"]
+        st.close()

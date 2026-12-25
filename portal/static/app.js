@@ -14,6 +14,7 @@ function t(s, v = {}) {
 function speak(l) {
   lang = l; document.documentElement.lang = l; document.documentElement.dir = l === 'he' ? 'rtl' : 'ltr'; document.title = t('Your AI team');
 }
+const admin = () => me.account.admin;          // the others have only a conversation of their own
 const other = () => h('button', { lang: lang === 'he' ? 'en' : 'he', onclick: () => { const l = lang === 'he' ? 'en' : 'he'; kept('lang', l); speak(l); route(); } }, lang === 'he' ? 'English' : 'עברית');
 let me = {}, leave = [];                       // leave: what to stop when the screen changes
 
@@ -105,16 +106,16 @@ function door(mode = 'signup') {
 
 // ---- the team ----
 const SAYS = { writing: '{name} is getting ready', review: 'I have a question before I start', failed: 'Something went wrong. Press to try again.' };
-const plain = x => x.replace(/^[-=_*|: ]{3,}$/gm, '').replace(/^#+ |[*`]|^> /gm, '').replace(/\s+/g, ' ').trim();
+const plain = x => x.replace(/\[([^\]\n]+)\]\(https?:[^\s)]+\)/g, '$1').replace(/https?:\/\/\S+/g, '').replace(/^[-=_*|: ]{3,}$/gm, '').replace(/^#+ |[*`]|^> /gm, '').replace(/\s+/g, ' ').trim();
 let near = '';                                 // the employee we just came from
 async function team() {
   const list = await api('employees');
-  if (!list.length) return hiring(true);
-  show(h('.top', {}, h('button', { onclick: () => go('/company'), title: t('About the company') }, h('b', {}, auto(me.account.company))), h('span.end'), list.length > 3 && hire(), h('button', { onclick: () => go('/people') }, t('Users')), other(), out()),
-    me.missing && h('.top', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')),
+  if (!list.length && admin()) return hiring(true);
+  show(h('.top', {}, h('b', {}, auto(me.account.company)), h('span.end'), admin() && list.length > 3 && hire(), ...admin() ? [h('button', { onclick: () => go('/people') }, t('Settings'))] : [other(), out()]),
+    list.length ? '' : h('p.top', {}, t('Nobody works here yet.')), me.missing ? h('.top', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')) : '',
     h('.team', {}, list.map(e => h(`button.tile.c${e.face}` + (e.id === near ? '.moving' : ''), { id: 'e' + e.id, onclick: () => go('/e/' + e.id) },
       h('b', {}, auto(e.name)), auto(e.job_title), h('p', {}, SAYS[e.status] ? t(SAYS[e.status], e) : auto(plain(e.last))), face(e.face))),
-      list.length < 4 && h('button.tile.new', { onclick: () => go('/hire') }, h('span', { ariaHidden: 'true' }, '+'), t('Hire'))));
+      admin() && list.length < 4 && h('button.tile.new', { onclick: () => go('/hire') }, h('span', { ariaHidden: 'true' }, '+'), t('Hire'))));
   if (list.some(e => e.status === 'writing')) every(3000, async () => { await team(); return false; });
 }
 const hire = () => h('button', { onclick: () => go('/hire') }, '+ ' + t('Hire'));       // a full team: no block of its own
@@ -147,9 +148,12 @@ function telling(qs, key, saved) {               // what was typed stays if the 
   });
   return { b, fill, keep, send };
 }
+// The company's settings, for admins: who is in, and what everyone knows about the company. An employee's own things are on their page.
+const settings = on => h('nav.rooms', { ariaLabel: t('Settings') }, [['people', 'Users'], ['company', 'About the company']].map(([to, name]) =>
+  h('button' + (to === on ? '.on' : ''), { ariaCurrent: to === on ? 'page' : null, onclick: () => go('/' + to) }, t(name))));
 function joining(first) {
   const saved = { ...me.account.about }, { fill, send } = telling(me.about, 'company', saved), v = { company: me.account.company };
-  show(h('.half', {}, h('.words', {}, h('.top', {}, !first && home(), h('span.end'), other(), first && out()),
+  show(h('.half', {}, h('.words', {}, h('.top', {}, !first && home(), h('span.end'), other(), out()), first ? '' : settings('company'),
     h('form', { onsubmit: send(async answers => {
       await api('company', { answers }); me = await api('me');
       if (!first) toast(t('Saved. Anyone you hire from now on will know this.'));
@@ -159,11 +163,13 @@ function joining(first) {
   if (first) $('q-you').focus();
 }
 // Who can log in here, and an invitation for one more: a link that works once.
+const ROLES = { admin: ['Admin', 'Hires, changes settings, and sees the groups and the users’ chats. Not the private chats of other admins.'], user: ['User', 'Only a chat of their own with each employee.'] };
 async function users() {
   const list = h('div'), made = h('div'), name = h('input', { id: 'who', dir: 'auto', required: true, maxLength: 60, placeholder: t('Name'), ariaLabel: t('Name') }),
+    role = Object.entries(ROLES).map(([k, [name, about]]) => h('label.as', {}, h('input', { type: 'radio', name: 'role', value: k, checked: k === 'user' }), h('span', {}, t(name), h('small', {}, t(about))))),
     email = h('input', { id: 'mail', type: 'email', dir: 'auto', required: true, maxLength: 200, placeholder: t('Email'), ariaLabel: t('Email') });
-  const invite = async (n, m) => {
-    const link = `${location.origin}/#/join/${(await api('people', { action: 'invite', name: n, email: m })).word}`;
+  const invite = async (n, m, as) => {
+    const link = `${location.origin}/#/join/${(await api('people', { action: 'invite', name: n, email: m, role: as })).word}`;
     const words = t('Hi {name}, this is your link to {company}’s AI team. It works once, for a week:', { name: n, company: me.account.company }) + '\n' + link;
     made.replaceChildren(h('.made', {}, h('h2', {}, t('A link for {name}', { name: n })), h('p', {}, t('Send it only to them. Whoever opens it first gets in.')), h('p', { dir: 'ltr' }, h('bdi', {}, link)),
       h('.row', {}, h('a.go', { href: 'https://wa.me/?text=' + encodeURIComponent(words), target: '_blank', rel: 'noopener' }, t('Send on WhatsApp')), copy(() => link))));
@@ -172,15 +178,16 @@ async function users() {
   const remove = (x, ask) => act(async () => { if (await sure(ask, t('Remove'))) { await api('people', { action: 'remove', id: x.id }); made.replaceChildren(); await draw(); } });
   const draw = async () => {
     const all = await api('people');
-    list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.name && h('bdi', {}, p.email), p.name && ' ', p.me ? t('This is you') : p.first && t('Opened the company'))),
+    list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.name && h('bdi', {}, p.email), p.name && ' ', p.me ? t('This is you') : p.first ? t('Opened the company') : t(ROLES[p.role][0]))),
+      !p.me && !p.first && h('button.link', { onclick: act(async () => { const to = p.role === 'admin' ? 'user' : 'admin'; if (await sure(t(to === 'admin' ? 'Make {name} an admin? They will be able to do everything here.' : 'Make {name} a user? They will only have a chat of their own.', { name: p.name }), t('Change'))) { await api('people', { action: 'role', id: p.id, role: to }); await draw(); } }) }, t(p.role === 'admin' ? 'Make user' : 'Make admin')),
       !p.me && !p.first && h('button.link', { onclick: remove(p, t('Remove {name}? They will be logged out right away.', { name: p.name })) }, t('Remove')))),
-      ...all.invites.map(i => h('.learned', {}, h('.line', {}, auto(i.name), h('small', {}, h('bdi', {}, i.email), ' ', t('Invitation open'))),
-        h('button.link', { onclick: act(() => invite(i.name, i.email)) }, t('New link')), h('button.link', { onclick: remove(i, t('Remove the invitation for {name}?', { name: i.name })) }, t('Remove')))));
+      ...all.invites.map(i => h('.learned', {}, h('.line', {}, auto(i.name), h('small', {}, h('bdi', {}, i.email), ' ', t(ROLES[i.role][0]), ' · ', t('Invitation open'))),
+        h('button.link', { onclick: act(() => invite(i.name, i.email, i.role)) }, t('New link')), h('button.link', { onclick: remove(i, t('Remove the invitation for {name}?', { name: i.name })) }, t('Remove')))));
   };
   await draw();
-  show(h('.half', {}, h('.words', {}, h('.top', {}, home(), h('span.end'), other()),
-    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone here can do what you can: hire, change settings and see every chat with your employees.')), list,
-      h('form.invite', { onsubmit: act(async () => { await invite(name.value.trim(), email.value.trim()); name.value = email.value = ''; }) }, h('h2', {}, t('Invite someone')), name, email, h('.row', {}, h('button.go', {}, t('Create a link')))), made)), wall()));
+  show(h('.half', {}, h('.words', {}, h('.top', {}, home(), h('span.end'), other(), out()), settings('people'),
+    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a private chat with each employee. What an employee learns about the work is used with everyone.')), list,
+      h('form.invite', { onsubmit: act(async () => { await invite(name.value.trim(), email.value.trim(), document.querySelector('[name=role]:checked').value); name.value = email.value = ''; }) }, h('h2', {}, t('Invite someone')), name, email, ...role, h('.row', {}, h('button.go', {}, t('Create a link')))), made)), wall()));
 }
 async function joinIn(word) {                    // the page an invitation opens
   const i = await api('join', { word }), box = h('input', { id: 'password', type: 'password', required: true, minLength: 8, dir: 'auto', autocomplete: 'new-password' });
@@ -243,11 +250,12 @@ async function employee(id, tab) {
       h('button.go', { onclick: act(async () => { await api(`employees/${id}/again`, {}); route(); }) }, t('Try again')),
       h('button.link', { onclick: act(() => letGo(e)) }, t('Delete'))), face(e.face)));
   }
-  const ready = e.status === 'working', paper = h('.paper');
+  if (!admin() && e.status !== 'working') return go('/');
+  const ready = e.status === 'working', paper = h('.paper'), tabs = Object.entries(TABS).filter(([k]) => admin() || k === 'chat' || k === 'channels');
   if (ready && tab === 'email' && e.google) return signUp(e);
-  if (!TABS[tab]) tab = 'chat';
+  if (!tabs.some(([k]) => k === tab)) tab = 'chat';
   show(h(`.desk.c${e.face}`, {}, h('.side.moving', {}, home(), h('div', {}, h('.name', {}, auto(e.name)), h('.role', {}, auto(e.job_title))),
-    ready && h('nav', {}, Object.entries(TABS).map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e)))),
+    ready && h('nav', {}, tabs.map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e)))),
     face(e.face)), paper));
   await (ready ? { chat, know, tools, channels }[tab] : review)(e, paper);
 }
@@ -478,10 +486,10 @@ const TROUBLE = { not_allowed: 'WhatsApp doesn’t let {name} write to this numb
 function channels(e, paper) {
   const w = e.whatsapp, on = w && w.on, title = h('h1', {}, t('Channels'));
   const theirs = w && h('p', {}, t('{name}’s number:', e), ' ', h('bdi', { dir: 'ltr' }, '+' + w.number));
-  const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), h('p', {}, t('In a group that you are in, {name} answers whoever writes “{name}”, also without a tag, and takes in the photos and files that were sent there. Emails, the calendar and files stay closed to others: you are asked first.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
+  const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), admin() && h('p', {}, t('In a group that you are in, {name} answers whoever writes “{name}”, also without a tag, and takes in the photos and files that were sent there. Emails, the calendar and files stay closed to others: you are asked first.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
       w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
       h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/whatsapp/off`, {}); await route(); })(); } }, t('Disconnect')))]
-    : [h('p', {}, t('The same conversation, from your phone. Press, and send the message that is already written.')),
+    : [h('p', {}, t('Your private chat, from your phone. Press, and send the message that is already written.')),
       h('.row', {}, h('a.go', { href: `https://wa.me/${w.number}?text=${encodeURIComponent(w.text)}`, target: '_blank', rel: 'noopener' }, t('Connect WhatsApp'))),
       h('p', {}, t('Or from the phone itself, send this code:'), ' ', h('bdi', { dir: 'ltr' }, w.code)), theirs];
   const state = n => n === 'Chat' || on ? 'on' : w ? 'not connected' : 'soon';
@@ -586,14 +594,18 @@ function askCard(e, a, then) {
     open && (a.what.power ? [h('p.note', {}, t('“Always” means:'), ' ', t(POWERS[a.what.power])), h('.row', {}, h('button.go', { onclick: say(true, true) }, t('Yes, always')), h('button.link', { onclick: say(true) }, t('Just this once')), h('button.link', { onclick: say(false) }, t('No')))]
       : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
 }
+const rooms = {};                               // which conversation is open, for each employee: their own, until they pick another
+const called = r => r.kind === 'own' ? t('Private chat') : r.kind === 'group' ? [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0];       // WhatsApp doesn't tell us what a group is called
 async function chat(e, paper) {
+  const room = e.rooms.find(r => r.id === rooms[e.id]) || e.rooms[0], own = room.kind === 'own', at = after => `employees/${e.id}/messages?after=${after}&room=${encodeURIComponent(room.id)}`;
+  if (e.rooms.length > 1) paper.append(h('nav.rooms', { ariaLabel: t('Chats') }, e.rooms.map(r => h('button' + (r === room ? '.on' : ''), { dir: 'auto', ariaCurrent: r === room ? 'true' : null, onclick: () => { rooms[e.id] = r.id; route(); } }, called(r)))));
   let from = 'web', writer = me.account.name; const talk = h('.talk', { role: 'log' }), waits = h('.waits'), body = h('.scroll', {}, talk, waits), starts = h('.starts');
   const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Write to {name}', e), ariaLabel: t('Write to {name}', e), maxLength: 8000 });
   const send = h('button.go', {}, t('Send')), added = h('.added'); let names = [];
   const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${inside(n)} ×`)));
   const pick = picker(got => { names.push(...got); showAdded(); box.focus(); }, e.id);
   const form = h('form.write', {}, me.computer && h('button.plus', { type: 'button', ariaLabel: t('Add files'), title: t('Add files'), onclick: () => pick.click() }, '+'), pick, box, send);
-  paper.append(body, added, form);
+  if (own) paper.append(body, added, form); else paper.append(body, h('p.elsewhere', {}, t(room.kind === 'group' ? 'This group is on WhatsApp. You write there.' : 'This is {who}’s chat. You can only read it.', { who: room.with[0] })));
   let last = 0, day = '', busy = false, posting = false;      // busy: this page hears the answer as it is written; posting: not yet known where a message went
   const down = () => { body.scrollTop = body.scrollHeight; };
   const fill = (b, m) => {
@@ -609,8 +621,8 @@ async function chat(e, paper) {
     if (d !== day) { day = d; talk.append(h('.day', {}, d === new Date().toDateString() ? t('Today') : new Date(d).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }))); }
     const b = fill(h('.msg.' + m.who, { dir: 'auto' }), m);
     if (m.who === 'person') starts.remove();
-    const by = { mail: 'New email', reminder: 'Reminder', job: 'As planned' }[m.channel]; if (by) talk.append(h('.day', {}, t(by)));
-    if (m.who === 'person') { const now = m.channel || 'web'; if (now !== from) talk.append(h('.day', {}, t(now === 'whatsapp' ? 'WhatsApp' : now.startsWith('group:') ? 'WhatsApp group' : 'Chat'))); from = now;
+    const by = { mail: 'New email', reminder: 'Reminder', job: 'As planned', aside: 'Written to you from a group' }[m.channel]; if (by) talk.append(h('.day', {}, t(by)));
+    if (m.who === 'person') { const now = m.channel || 'web'; if (own && now !== from) talk.append(h('.day', {}, t(now === 'whatsapp' ? 'WhatsApp' : now.startsWith('group:') ? 'WhatsApp group' : 'Chat'))); from = now;
       if (writer !== (m.writer || '')) { writer = m.writer || ''; talk.append(h('.day', { dir: 'auto' }, writer === me.account.name ? t('You') : writer || me.account.first)); } }
     talk.append(b); (m.asks || []).forEach(a => asking(a, b)); return b;
   };
@@ -622,17 +634,17 @@ async function chat(e, paper) {
     if (a.status === 'open') b.after(card); else b.before(card);
   };
   const load = async () => {
-    const all = await api(`employees/${e.id}/messages?after=${last}`), queue = all.filter(m => m.status === 'waiting');
+    const all = await api(at(last)), queue = all.filter(m => m.status === 'waiting');
     if (posting) return all;
     const fresh = all.filter(m => m.status !== 'waiting' && m.id > last), more = queue.length > waits.children.length;
     for (const m of fresh) { const b = bubble(m); if (m.status === 'typing') waitFor(m, b); last = m.id; }
     waits.replaceChildren(...queue.map(m => h('.wait', {}, h('.msg.person', { dir: side(m.text) }, typed(m.text)), h('small', {}, t('Waiting'), ' · ',
-      h('button.link', { ariaLabel: `${t('Delete')}: ${m.text}`, onclick: act(async () => { await api(`employees/${e.id}/waiting`, { id: m.id }); await load(); }) }, t('Delete'))))));
+      own && h('button.link', { ariaLabel: `${t('Delete')}: ${m.text}`, onclick: act(async () => { await api(`employees/${e.id}/waiting`, { id: m.id }); await load(); }) }, t('Delete'))))));
     if (fresh.length || more) down();
     return all;
   };
   const waitFor = (m, b) => every(1000, async () => {      // an answer this page doesn't hear: it was reloaded, or the message had waited
-    const x = (await api(`employees/${e.id}/messages?after=${m.id - 1}`))[0];
+    const x = (await api(at(m.id - 1)))[0];
     x.asks.forEach(a => asking(a, b));
     const stay = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
     if (x.status !== 'typing') { fill(b, x); if (stay) down(); load(); return false; }
@@ -644,7 +656,7 @@ async function chat(e, paper) {
     if (!text || posting) return;
     posting = send.disabled = true; let mine, b, heard = false; box.value = ''; names = []; showAdded(); fit();
     const now = Date.now() / 1000, on = () => { posting = send.disabled = false; };
-    const open = () => { mine = bubble({ who: 'person', text, created: now }); b = bubble({ who: 'employee', status: 'typing', created: now }); down(); };
+    const open = () => { mine = bubble({ who: 'person', text, created: now, writer: me.account.name }); b = bubble({ who: 'employee', status: 'typing', created: now }); down(); };
     if (!busy && !talk.querySelector('.dots') && !waits.children.length) open();
     let got = '', id = 0;
     try {
@@ -681,12 +693,15 @@ async function chat(e, paper) {
   const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 2 + 'px'; };
   box.addEventListener('input', fit);
   box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); } });
-  if (!(await load()).some(m => m.who === 'person')) {
+  const all = await load();
+  if (own && !admin()) talk.prepend(h('.day', {}, t('Admins at {company} can read this chat.', { company: me.account.company })));
+  if (!own && !all.length) talk.append(h('.day', {}, t('Nothing here yet.')));
+  if (own && !all.some(m => m.who === 'person')) {
     starts.append(...STARTS.map(s => h('button', { onclick: () => { box.value = t(s, e); form.requestSubmit(); } }, t(s, e))));
     talk.append(starts); down();
   }
   every(5000, async () => { if (busy) return; await load(); if (!talk.querySelector('.dots')) renew(); });
-  box.focus();
+  if (own) box.focus();
 }
 
 // ---- for us, once: the product's own Google app ----
@@ -731,10 +746,12 @@ async function route() {
   if (!me.account) return door(kept('known') ? 'login' : 'signup');
   const [a, id, tab] = location.hash.slice(2).split('/');
   try {
-    if (!me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'people') await users(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
+    if (!admin() && a !== 'e') await team(); else if (admin() && !me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'people') await users(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
+    renew();                                     // what it just heard from the server may be that this page is out of date
   } catch (x) { toast(x.message); if (me.account && a) go('/'); }
 }
 async function start() { me = await api('me'); if (me.account) kept('known', '1'); await route(); }
+document.addEventListener('visibilitychange', async () => { if (!document.hidden) try { await api('me'); renew(); } catch { /* the next press tells */ } });       // a tab that was left open
 addEventListener('hashchange', () => {             // the employee you press walks from the team page to their own
   const id = location.hash.split('/')[2], tile = id && $('e' + id), leaving = !id && page.querySelector('.side.moving');
   if (tile) { page.querySelector('.moving')?.classList.remove('moving'); tile.classList.add('moving'); }

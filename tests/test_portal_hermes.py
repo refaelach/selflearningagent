@@ -33,8 +33,9 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         system = "\n".join(b["text"] for b in chats[0]["system"])
         assert system.startswith("You are Noa, Office manager at Carmel Dental.") and "closes at 18:00" in system
         assert {t["name"] for t in chats[0]["tools"]} == {
-            "memory", "session_search", "todo_list", "skill_view", "skills_list",
-            "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan"}     # reads its how-tos, writes none
+            "memory", "todo_list", "skill_view", "skills_list",
+            "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
+            "mcp__clock__earlier", "mcp__clock__write_privately"}     # reads its how-tos, writes none
         assert all((r.get("thinking") or {}).get("type") != "disabled" for r in fake.requests)
         assert all(r["thinking"]["type"] == "adaptive" for r in chats)
         o.sleep(eid, wait=True)
@@ -56,8 +57,14 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         o.store.update(eid, skills=[{"id": "order-summary", "title": "Order summary", "when": "Someone asks for a summary of the orders, by day, by week or by supplier.",
                                      "steps": ["Start with the total.", "One line per supplier."], "source": "night x"}])
         o.refresh(eid)                                                      # a new conversation: only the list is there
+        other = o.receive(eid, "Hello from someone else", person=o.store.join(o.store.invite(o.store.employee(eid)["account"], "Yoni", "yoni@example.com"), "long enough"))[1]
+        while "done" not in other.get(timeout=120):
+            pass
+        asked = next(json.dumps(r["messages"]) for r in reversed(fake.requests) if "Hello from someone else" in json.dumps(r["messages"]))
+        assert "gloves" not in asked.lower() and "The last things that were said" not in asked      # Hermes keeps the two conversations apart
         done = talk(o, eid, "Write the order summary please")               # the real skill_view opens the file
         assert done["did"] == ["skill_view"] and done["text"].startswith("Opened: ") and "Start with the total." in done["text"]
+        assert "They said: Where do we order now?" in json.dumps(fake.requests[-1]["messages"])      # the same conversation goes on
         chat = next(r for r in reversed(fake.requests) if "Write the order summary" in json.dumps(r["messages"]))
         system = "\n".join(b["text"] for b in chat["system"])
         assert "- order-summary: Order summary. Someone asks for a summary of the orders, by day, by week or by supplier." in system

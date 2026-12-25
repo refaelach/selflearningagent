@@ -121,7 +121,7 @@ the message until someone presses yes, for days if need be. Newsletters and noti
 and goes in when the answer is done; several go in together. The employee is told it was written before its last answer was read, so a "yes" in it
 approves nothing new. Survives closing the page and a restart.
 
-**WhatsApp** (`portal/whatsapp.py`): the same conversation from the phone, with files, reminders and yes/no questions. Every employee has a
+**WhatsApp** (`portal/whatsapp.py`): each person's own conversation from the phone, with files, reminders and yes/no questions. Every employee has a
 number of their own, for every customer. One number = one copy of the gateway service (a normal WhatsApp account through an unofficial library:
 WhatsApp can ban it, and it sends up to 200 messages a day).
 - A new number: `POST /staff/whatsapp {"url", "number"}` with the staff key gives a word. `/#/whatsapp-setup/<word>` takes its two secrets, once, and
@@ -138,8 +138,15 @@ WhatsApp can ban it, and it sends up to 200 messages a day).
   counts. About 1 to 2 seconds for a short one. $0.02 a minute ($0.01 per language), up to 10 minutes each and 60 an hour. Shown with 🎤; the recording isn't kept here.
   A spoken yes answers a yes/no question, but never "always".
 
-**Users**: whoever opened a company can invite others (`/#/people`): a link that works once, for a week, and they choose a password. Everyone may do the
-same. There is one conversation with an employee, shared by all, like with a person in the office; it is told who wrote when it isn't the person it works for. The one who opened the company can't be removed.
+**Users** (Settings → Users): an admin invites others with a link that works once, for a week, and they choose a password. An **admin** does
+everything, and can read the groups and the users' chats, but not another admin's private chat. A **user** only has a chat of their own with each
+employee. The one who opened the company can't be removed and stays an admin.
+
+**Separate chats**: every person has a private chat with an employee, the same one on the site and on their WhatsApp, and every WhatsApp group is a chat
+of its own (read-only on the site). Each is a separate Hermes session. Answers, reminders and approvals come where they were asked for; an employee writes
+privately to someone from a group only when asked to, or when it isn't for the group. She is one person behind them all: what she learns about the work
+is used with everyone, and a rule tells her not to pass on what someone told her privately. That rule is an instruction, not a lock. The employee's
+folder is one too: every admin can open it.
 Not there yet: a user's own phone on WhatsApp (one phone per employee), reminders by email to anyone but the first, a forgotten password.
 
 **Internet** (`portal/internet.py`): an employee searches the web and reads pages by itself, and gives a link to the source. The search is

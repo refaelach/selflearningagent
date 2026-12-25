@@ -161,7 +161,7 @@ def files(e: dict, settings, work: str) -> dict:
     p = e["profile"]
     return {
         "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e)), e.get("internet", True)),
-        "work/AGENTS.md": k.handbook(p, e["knowledge"], e["carry"], e.get("shared", []), bool(settings.computer),
+        "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
                                     works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False)),
         **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
@@ -237,7 +237,8 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         # Hermes would stop and wait for someone to approve a command, and nobody can: our chat has no such
         # button. What a command can reach is limited by the container, not by a question.
         "approvals": {"mode": "off"},
-        "platform_toolsets": {"api_server": ["memory", "session_search", "todo", "skills",
+        # No session_search: it finds what others said in their own conversation. `earlier` (portal/clock.py) looks only in this one.
+        "platform_toolsets": {"api_server": ["memory", "todo", "skills",
                                              *(["file", "terminal"] + ["vision"] * settings.claude if settings.computer else []),
                                              "clock", *(["internet"] if internet else []), *(["folders"] if settings.computer else []), *(["google"] if google else [])]},
         # Only our own gate (portal/google.py): the clock, the internet, the folders, and Google. It holds the keys, and it waits for a person before anything goes out.

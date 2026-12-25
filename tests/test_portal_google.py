@@ -584,8 +584,8 @@ def test_new_email(o, eid, fake):
         o.decide(eid, a["id"], True)
     assert len(fake.did("send_message")) == 1
     asked = o.store.say(eid, "person", "And now?")
-    assert "they pressed yes and it was done" in o.pressed(eid, asked)
-    assert not o.pressed(eid, o.store.say(eid, "person", "Thanks"))      # told once
+    assert "they pressed yes and it was done" in o.pressed(eid, asked, "")
+    assert not o.pressed(eid, o.store.say(eid, "person", "Thanks"), "")      # told once
 
 
 def test_new_email_from_outside_that_google_asks_about(o, eid, fake):

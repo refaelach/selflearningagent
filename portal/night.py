@@ -171,6 +171,11 @@ they will tell you when something is off. Under 40 words, plain text, in the lan
 
 
 def day_text(messages: list, name: str) -> str:
+    """One conversation after the other, each with its own people."""
+    rooms = list(dict.fromkeys(m.get("room", "") for m in messages))
+    if len(rooms) > 1:
+        return "\n\n".join(f"[Conversation {n}, with {'a group' if r.startswith('group:') else 'one person'}. The others did not see it.]\n" + day_text([m for m in messages if m.get("room", "") == r], name)
+                           for n, r in enumerate(rooms, 1))
     return "\n".join(f"[{name if m['who'] == 'employee' else 'Person' if not m.get('writer') else m['writer'] + ', another manager'}] {m['text']}" for m in messages) or "(nothing)"
 
 
@@ -208,7 +213,7 @@ def apply(items: list, review: Review, said: list, source: str, scan=lambda text
             out.append(k.for_all(c.kind, text, source, c.quote, by) if everyone
                        else k.item(items + out, c.kind, text, source, c.quote))
         done.append({"action": c.action, "kind": c.kind, "text": text, "was": old["text"] if old else "",
-                     "everyone": everyone})
+                     "everyone": everyone, "quote": c.quote})
     return out, done, dropped
 
 
@@ -272,7 +277,10 @@ def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda
     if learned and out["status"] != "kept":       # what to forget still counts when a how-to now holds it
         out.update(changes=[], forget=out["forget"] if out["status"] == "quiet" else [], status="kept")
     if out["status"] == "kept":
-        out["morning"] = morning(brain, e, out["changes"], learned, today)
+        # It goes to the person the employee works for: not a word of what others told it in a conversation of their own.
+        theirs = [m["text"] for m in messages if m["who"] == "person" and (m.get("room", "") in ("", e.get("account")) or m["room"].startswith("group:"))]
+        alone = len(theirs) == len(today)
+        out["morning"] = morning(brain, e, out["changes"] if alone else [c for c in out["changes"] if k.said(c["quote"], theirs)], learned if alone else [], theirs)
     return {**out, "skills": skills, "how_tos": tried}
 
 

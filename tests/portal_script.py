@@ -69,6 +69,7 @@ def answer(question: str, book: str) -> str:
 def reply(body: dict):
     said = body["messages"][-1]["content"]
     said = said if isinstance(said, str) else "\n".join(b.get("text", "") for b in said if b["type"] == "text")
+    said = said.split("Now they write to you:]\n\n")[-1]
     shape = set(((body.get("output_config") or {}).get("format") or {}).get("schema", {}).get("properties", {}))
     if "ask_first" in shape:
         return json.dumps(HEBREW_FILES if re.search("[א-ת]", said) else FILES)

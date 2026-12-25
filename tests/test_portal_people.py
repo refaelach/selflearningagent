@@ -24,8 +24,8 @@ def at(tmp_path):
     o.close()
 
 
-def invite(c, name="Yoni", email="Yoni@example.com"):
-    return c.post("/api/people", json={"action": "invite", "name": name, "email": email})
+def invite(c, name="Yoni", email="Yoni@example.com", role="admin"):
+    return c.post("/api/people", json={"action": "invite", "name": name, "email": email, "role": role})
 
 
 def joined(boss, new, **who):
@@ -98,7 +98,7 @@ def test_the_employee_knows_who_is_writing(at):
         c.post(f"/api/employees/{eid}/chat", json={"text": text})
         until(lambda: not o.now)
     assert "[From" not in heard[0] and heard[1].startswith("[From Yoni, who also manages you") and heard[1].endswith("I'm away on Sunday")
-    said = [m for m in boss.get(f"/api/employees/{eid}/messages").json() if m["who"] == "person"]
+    said = [m for m in o.store.messages(eid) if m["who"] == "person"]
     assert [(m["text"], m["writer"]) for m in said[-2:]] == [("Hi", ""), ("I'm away on Sunday", "Yoni")]
     assert "[Yoni, another manager] I'm away on Sunday" in night.day_text(said, "Noa") and "[Person] Hi" in night.day_text(said, "Noa")
 
@@ -113,7 +113,9 @@ def test_a_company_from_before_keeps_its_login(tmp_path):
     token = st.log_in(a)
     st.close()
     db = sqlite3.connect(tmp_path / "a.db")
-    db.executescript("drop table people; drop table invites; alter table logins drop column person; alter table messages drop column writer; alter table waiting drop column writer;")
+    db.executescript("drop table people; drop table invites; alter table logins drop column person; alter table messages drop column writer; alter table waiting drop column writer; alter table messages drop column room; "
+                     "alter table waiting drop column room; alter table waiting drop column person; alter table planned drop column room; alter table news drop column room; "
+                     "alter table circles drop column person;")
     db.close()
     for _ in range(2):
         st = Store(tmp_path / "a.db")

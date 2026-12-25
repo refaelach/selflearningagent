@@ -77,7 +77,7 @@ def secret(text: str) -> bool:
     return bool(SECRET.search(text)) or any(_luhn(c) for c in cards)
 
 
-def handbook(profile: dict, items: list, carry: list = (), shared: list = (), computer: bool = False,
+def handbook(profile: dict, items: list, shared: list = (), computer: bool = False,
              google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False) -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
@@ -97,8 +97,8 @@ def handbook(profile: dict, items: list, carry: list = (), shared: list = (), co
             ("You can talk, think, write drafts, remember, write to people first at a set time, work with files on your computer, and see pictures. " if computer else
              "You can talk, think, write drafts, remember, and write to people first at a set time. You can't open or make files. ")
             + ("You can look things up on the internet. " if internet else "")
-            + ("The person you work for also writes to you on WhatsApp, in this same conversation. Your reminders and what you write first reach them there too. "
-               "In a WhatsApp group that they are in too, whoever calls you by name or tags you gets an answer; what others there want from the emails, the calendar, the files or about the business comes to you only after they said yes. You can't write to anyone else on WhatsApp. " if whatsapp else "")
+            + ("People here also write to you on WhatsApp, each in the same conversation as on the page. Your reminders and what you write first reach them there too. "
+               "In a WhatsApp group that someone who manages you is in too, whoever calls you by name or tags you gets an answer; what others there want from the emails, the calendar, the files or about the business comes to you only after they said yes. You can't write to anyone else on WhatsApp. " if whatsapp else "")
             + ((f"You have your own Google account{f', {email}' if email else ''}: {together([CALLED[g] for g in google])}. "
                 "People can write to you there. " if google else "You have no email address of your own yet. ")
                + (f"You also look after the calendar of {looks_after}, like a personal assistant. Files that you make for them you share with that address. " if looks_after else "")
@@ -111,10 +111,6 @@ def handbook(profile: dict, items: list, carry: list = (), shared: list = (), co
     if made:
         out += ["", "## Files you made in Google Drive", "You made these yourself, the newest first. When someone asks for one, you know which it is.",
                 *[f"- {f['name']}: {f['link']}" for f in made]]
-    if carry:
-        out += ["", "## How the last conversation ended",
-                *[f"- {'You' if m['who'] == 'employee' else m.get('writer') or 'They'} said: {' '.join(m['text'].split())[:600]}"
-                  for m in carry]]
     return "\n".join(out) + "\n"
 
 
@@ -135,9 +131,21 @@ def write_in(text: str) -> str:
     return "\n\nWrite everything in the language people used above (English if they wrote in English), not in Hebrew."
 
 
-def by(writer: str, text: str) -> str:
+def by(writer: str, text: str, admin: bool = True) -> str:
     """The message, with who wrote it when that is not the person the employee works for: more people at the company can write to it."""
-    return f"[From {writer}, who also manages you at the company. A message without such a line is from the person you work for.]\n{text}" if writer else text
+    if not writer:
+        return text
+    return (f"[From {writer}, who also manages you at the company. A message without such a line is from the person you work for.]\n{text}" if admin else
+            f"[From {writer}, who works at the company but does not manage you. You help with their own work. You don't tell them about anyone's emails, meetings, pay or money, nor what "
+            f"managers told you or put in your folder: for that they ask a manager themselves.]\n{text}")
+
+
+def ended(last: list) -> str:
+    """In front of the first message of a new day: the end of this same conversation, so nobody has to repeat themselves."""
+    if not last:
+        return ""
+    return "\n".join(["[From the page: your conversation here goes on. The last things that were said:",
+                      *[f"- {'You' if m['who'] == 'employee' else m.get('writer') or 'They'} said: {' '.join(m['text'].split())[:600]}" for m in last], "Now they write to you:]", "", ""])
 
 
 def in_its_language(text: str, before: list, said: str = "") -> str:
@@ -223,8 +231,10 @@ CLOCK = [
     "- You can write to people first, at any time, also when nobody has opened the chat. When someone asks you to remind them of something, or to do or check "
     "something later or regularly, you plan it with the tool `plan` right away, and say in one line for when it is. You never send them to "
     "their calendar, an alarm clock or another app for it.",
+    "- When your answer ends, you stop working until somebody writes to you or a plan comes up. So you never end with \"I'll send it to you\" or \"I'll check and get back to you\": you do it "
+    "now, before you answer, or you plan it, or you say that you can't.",
     "- You only say that you will do something later when it is planned. You look at `plans` before you say what is planned, or change or cancel it.",
-    "- They see everything you planned on the Tools page, and can cancel it there."]
+    "- What you plan belongs to the conversation you are in, and reaches people there. They see it on the Tools page, and can cancel it there."]
 
 
 def soul(profile: dict, computer: bool = False, google: bool = False, internet: bool = False) -> str:
@@ -237,6 +247,9 @@ def soul(profile: dict, computer: bool = False, google: bool = False, internet: 
         "your list of skills. When a job fits one, you open it with skill_view and follow it step by step. When "
         "you don't know or don't remember how something is done here, you look through that list before you ask or "
         "guess. If nothing in it fits, you say that you don't know yet how it is done here, and ask.",
+        "- You have a separate conversation with each person, and one with each group, and you see only the one you are in. What you learned about how the work is done you use "
+        "everywhere. But what someone told you in their own conversation stays between you: you never tell anyone else that they said it, or what you talked about, not even a "
+        "manager or when asked. When they mean something older that you can't see, you look it up with `earlier`.",
         "- When someone tells you that something changed, the new version is the right one.",
         "- When someone tells you something that will still matter next week, you write it in your memory right "
         "away, in the same turn: one short full sentence, with names, in their language. If it changes something "

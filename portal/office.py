@@ -1,6 +1,7 @@
 """What the product does, whatever the way in: hire, talk, sleep, undo. The web page is one way in,
 WhatsApp (portal/whatsapp.py) the other."""
 import contextlib
+import hashlib
 import json
 import queue
 import re
@@ -21,8 +22,9 @@ from sleepcycle.config import EMPLOYEE_TEST_MODELS
 
 LOOK_BACK = 14 * 86400             # how far back the night looks for jobs that came up before
 NOTE_EVERY, NOTE_REST = 3600, 120    # seconds: how often it writes down what is new, and how long nobody has written by then
-ALONE = ("mail", "job", "guest")            # written while nobody was in the chat: may repeat what strangers wrote, so nothing is learned from it
-CARRY = 6                          # messages of the last conversation that the next day starts with
+ALONE = ("mail", "job", "guest", "others")  # written while nobody was in the chat, or by others in a group: may repeat what strangers wrote, so nothing is learned from it
+CARRY = 6                          # messages of a conversation that its next day starts with
+OTHERS = ("guest", "others")       # what others in a group wrote, and what is asked because of them
 
 WAITING = 10            # messages that wait for one employee
 EARLY = "[From the page: they wrote this while you were still working, before they read your last answer. So it does not answer anything you asked or offered there.]\n\n"
@@ -38,8 +40,12 @@ class Office:
         self.google = self.building.google = Google(self.store, settings)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
         self.now, self.line = {}, threading.RLock()        # what each employee is answering: {id: of the reply, text: so far}
+        self.brought = set()
+        self.answered = {}                                 # (employee, room) -> when it last finished an answer there
         self.not_before = {}               # when to look for new email again after something went wrong
-        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later)
+        self.where = {}                    # the conversation each employee is in: {id: (room, person)}
+        self.google.limited = lambda eid: not self.admin(self.where.get(eid, ("", ""))[1])
+        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside)
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.whatsapp = whatsapp.WhatsApp(self)
         self.has_computer = set()          # new employees whose computer was started and answered
@@ -284,17 +290,37 @@ class Office:
             self.strike(eid, line)
             self.refresh(eid)
 
-    def refresh(self, eid: str, before: int = 0) -> None:
-        """New files, and a new conversation for Hermes: it reads its files once, when one starts. The
-        end of the old conversation goes into the handbook, so nobody has to repeat themselves. before: the
-        message that is about to be answered, which is not part of the old one."""
+    def refresh(self, eid: str) -> None:
+        """New files, and new conversations for Hermes: it reads its files once, when one starts. Each begins with
+        the end of the old one (`ended`), so nobody has to repeat themselves."""
         e = self.store.employee(eid)
         if e["status"] != "working":
             return
-        last = [{"who": m["who"], "text": m["text"], "writer": m["writer"]} for m in self.store.messages(eid, limit=CARRY + 10 * bool(before))
-                if m["status"] == "done" and not (before and m["id"] >= before)][-CARRY:]
-        self.store.update(eid, session=e["session"] + 1, carry=last)
+        self.store.update(eid, session=e["session"] + 1)
         self.building.desk(eid).write(self.store.employee(eid))
+
+    def ended(self, eid: str, room: str, asked: int = 0) -> str:
+        """asked: the message that is about to be answered, which is not part of the old conversation."""
+        return k.ended([m for m in self.store.messages(eid, limit=40, room=room)
+                        if m["status"] == "done" and m["channel"] not in OTHERS and not (asked and m["id"] >= asked)][-CARRY:])
+
+    @staticmethod
+    def session(e: dict, room: str) -> str:
+        """Hermes keeps every conversation apart: one for each person and each group, new every day."""
+        return f"day-{e['session']}-{hashlib.sha256((room or e['account']).encode()).hexdigest()[:12]}"
+
+    def admin(self, person: str) -> bool:
+        """May this person do and know everything here? "" is whoever opened the company, and nobody in the chat."""
+        return not person or (self.store.person(person) or {}).get("role") == "admin"
+
+    def rooms(self, e: dict, person: str) -> list:
+        """The conversations this person may read, their own first. An admin also reads the groups, and what the employee and users who are no admins wrote: never
+        the private conversation of another admin."""
+        out = [{"id": person, "kind": "own", "with": []}]
+        if self.admin(person):
+            out += [{"id": g["id"], "kind": "group", "with": g["with"]} for g in self.store.groups(e["id"])]
+            out += [{"id": p["id"], "kind": "user", "with": [p["name"]]} for p in self.store.people(e["account"]) if p["role"] != "admin"]
+        return out
 
     # ---- talking ----
 
@@ -312,57 +338,61 @@ class Office:
                 print(f"wake {eid}: {e}", flush=True)         # the message itself will say what is wrong
         threading.Thread(target=start, daemon=True).start()
 
-    def receive(self, eid: str, text: str, channel: str = "web", writer: str = "") -> tuple:
+    def receive(self, eid: str, text: str, channel: str = "web", person: str = "") -> tuple:
         """A message from a person, from any channel. -> (id of the reply, a queue of its parts). The
         employee answers whether or not anyone keeps listening. Still busy with the last one? Then it waits: (0, None).
-        writer: the name of whoever wrote it, when that is not the person the employee works for."""
+        person: who wrote it; "" is whoever opened the company. Every person has a conversation of their own, and so has every group."""
         text = text.strip()
         if not text or len(text) > 8000:
             raise ValueError("Please write a message of up to 8,000 characters.")
         with self.line:
+            person = person or self.expect(eid, "working")["account"]
             self.expect(eid, "working")
+            room, writer = channel if channel.startswith("group:") else person, self.store.name(person)
             if eid not in self.now:
-                return self._begin(eid, [(text, writer)], channel)
-            if len(self.store.waiting(eid)) >= WAITING:
+                return self._begin(eid, [(text, writer)], channel, room, person)
+            if len([w for w in self.store.waiting(eid) if w["room"] == room]) >= WAITING:
                 raise ValueError("Too many messages are waiting already.")
-            self.store.wait(eid, text, channel, writer)
+            self.store.wait(eid, text, channel, writer, room, person)
             return 0, None
 
-    def _begin(self, eid: str, texts: list, channel: str, early: str = "") -> tuple:
-        asked = [self.store.say(eid, "person", x, channel=channel, writer=who) for x, who in texts][0]
-        mid, parts = self.store.say(eid, "employee", "", "typing", channel), queue.Queue()
+    def _begin(self, eid: str, texts: list, channel: str, room: str, person: str, early: str = "") -> tuple:
+        asked = [self.store.say(eid, "person", x, channel=channel, writer=who, room=room) for x, who in texts][0]
+        mid, parts = self.store.say(eid, "employee", "", "typing", channel, room=room), queue.Queue()
         self.now[eid] = {"id": mid, "text": ""}
-        threading.Thread(target=self._answer, args=(eid, asked, mid, texts, parts, early, channel), daemon=True).start()
+        threading.Thread(target=self._answer, args=(eid, asked, mid, texts, parts, early, channel, room, person), daemon=True).start()
         if whatsapp.theirs(channel):
-            self.whatsapp.follow(eid, mid, parts, channel)
+            self.whatsapp.follow(eid, mid, parts, room, person)
         return mid, parts
 
     def next(self, eid: str) -> None:
-        """What was written while the employee was busy, all in one go. Only what came from a group is answered apart: others read that answer."""
+        """What was written while the employee was busy, all of one conversation in one go. The conversation that waited longest is first."""
         with self.line:
             e, all_ = self.store.employee(eid), self.store.waiting(eid)
             if not all_ or eid in self.now or self.closing.is_set() or not e or e["status"] != "working":
                 return
-            where = lambda w: w["channel"] if w["channel"].startswith("group:") else ""
-            all_ = [w for w in all_ if where(w) == where(all_[0])]
+            first = all_[0]
+            all_ = [w for w in all_ if (w["room"], w["person"]) == (first["room"], first["person"])]
             for w in all_:
                 self.store.wait_no_more(eid, w["id"])
             phone = any(w["channel"] == "whatsapp" for w in all_)           # the page shows every answer anyway
-            self._begin(eid, [(w["text"], w["writer"]) for w in all_], "whatsapp" if phone else all_[-1]["channel"], EARLY)
+            early = EARLY * (self.answered.get((eid, first["room"]), 0) > first["created"])            # not when it was busy with somebody else
+            self._begin(eid, [(w["text"], w["writer"]) for w in all_], "whatsapp" if phone else all_[-1]["channel"], first["room"], first["person"], early)
 
-    def talk(self, eid: str, after: int = 0) -> list:
-        """The conversation as it is right now: with what is being written, and at the end what waits."""
+    def talk(self, eid: str, after: int = 0, room: str = "") -> list:
+        """One conversation as it is right now: with what is being written, and at the end what waits."""
         with self.line:
-            now = self.now.get(eid, {})
-            return [{**m, "text": now["text"]} if m["id"] == now.get("id") else m for m in self.store.messages(eid, after)] + [
+            now, room = self.now.get(eid, {}), room or self.store.employee(eid)["account"]
+            return [{**m, "text": now["text"]} if m["id"] == now.get("id") else m for m in self.store.messages(eid, after, room=room)] + [
                 {"id": w["id"], "who": "person", "text": w["text"], "status": "waiting", "did": [], "files": [], "created": w["created"], "channel": w["channel"], "writer": w["writer"]}
-                for w in self.store.waiting(eid)]
+                for w in self.store.waiting(eid) if w["room"] == room]
 
-    def take_back(self, eid: str, n: int) -> None:
+    def take_back(self, eid: str, n: int, room: str = "") -> None:
         with self.line:
-            self.store.wait_no_more(eid, n)
+            if n in [w["id"] for w in self.store.waiting(eid) if w["room"] == (room or self.store.employee(eid)["account"])]:
+                self.store.wait_no_more(eid, n)
 
-    def _answer(self, eid: str, asked: int, mid: int, texts: list, parts: queue.Queue, early: str = "", channel: str = "web") -> None:
+    def _answer(self, eid: str, asked: int, mid: int, texts: list, parts: queue.Queue, early: str, channel: str, room: str, person: str) -> None:
         did, files, status, final = [], [], "failed", "Something went wrong. Please try again."
         try:
             with self.lock(eid):
@@ -371,13 +401,16 @@ class Office:
                 same = lambda f: (f[0].split("/")[-1], *f[1:])            # a folder that is shared now has another place
                 had = {same(f) for f in self.stamps(e)}
                 if self.building.desk(eid).outdated(e):     # the company knows something new since the last message
-                    self.refresh(eid, before=asked)
+                    self.refresh(eid)
                     e = self.store.employee(eid)
-                before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2)
+                before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2, room=room)
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
+                self.where[eid] = room, person
                 self.google.talking(eid, mid, parts)
                 self.google.overheard(eid, channel.startswith("group:"))
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + self.whatsapp.note(eid, channel) + early + k.in_its_language("\n\n".join(k.by(who, x) for x, who in texts), before, "\n".join(x for x, _ in texts))):
+                note = self.pressed(eid, asked, room) + self.reminded(eid, asked, room) + self.told(eid, room) + self.whatsapp.note(eid, channel, person) + early
+                said = k.in_its_language("\n\n".join(k.by(who, x, self.admin(person)) for x, who in texts), before, "\n".join(x for x, _ in texts))
+                for kind, value in self.building.desk(eid).chat(self.session(e, room), note + said, self.ended(eid, room, asked)):
                     if kind == "done":
                         status, final, u = "done", clock.people(value["text"]), value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
@@ -386,7 +419,7 @@ class Office:
                             did.append(value)
                         self.now[eid]["text"] += value if kind == "text" else "\n" * bool(self.now[eid]["text"])
                         parts.put({kind: value})
-                files = [f for f in self.stamps(self.store.employee(eid)) if same(f) not in had][:6]
+                files = [f for f in self.stamps(self.store.employee(eid)) if same(f) not in had and f not in self.brought][:6]
                 self.quietly(eid, made=e["made"])
         except DeskError as e:
             final = str(e)
@@ -399,6 +432,7 @@ class Office:
             try:
                 self.store.finish(mid, final, status, did, files)
             finally:
+                self.answered[eid, room] = time.time()
                 del self.now[eid]                      # whatever happened: or everything they write from now on would wait forever
             self.next(eid)
         parts.put({"done": {"id": mid, "text": final, "status": status, "did": did, "files": files}})
@@ -453,6 +487,7 @@ class Office:
             e, was = self.store.employee(eid), self.store.inbox(eid)
             began, day = time.time(), inbox.today()
             turns = was["turns"] if was["day"] == day else 0
+            self.where.pop(eid, None)                  # email is for the person it works for, in their conversation
             if e["status"] != "working" or "mail" not in works_with_google(e) or turns >= inbox.A_DAY:
                 return
             place, mails = inbox.new(self.google, eid, was["place"], was["seen"] or began)
@@ -480,17 +515,18 @@ class Office:
         shown = ", ".join(f"“{m['subject']}” ({m['from']})" for m in unread)
         self.hand_over(eid, "mail", final, did, work, [["outside", shown]] if unread else [], unread)
 
-    def by_herself(self, eid: str, work: Alone, kind: str, prompt) -> tuple:
-        """The employee works while nobody is in the chat. prompt: gets whether they talk Hebrew here. -> (that, what it wrote, what it used)"""
+    def by_herself(self, eid: str, work: Alone, kind: str, prompt, room: str = "") -> tuple:
+        """The employee works while nobody is in the chat. room: the conversation it is for. prompt: gets whether they talk Hebrew here. -> (that, what it wrote, what it used)"""
         if self.building.desk(eid).outdated(self.store.employee(eid)):
             self.refresh(eid)
         e, final, did = self.store.employee(eid), "", []
         self.building.desk(eid).reopen(e)
-        before = [m["text"] for m in self.store.messages(eid, limit=CARRY) if m["status"] == "done" and re.search(r"[^\W\d_]", m["text"])]
+        self.where[eid] = room, room if self.store.person(room) else ""
+        before = [m["text"] for m in self.store.messages(eid, limit=CARRY, room=room) if m["status"] == "done" and re.search(r"[^\W\d_]", m["text"])]
         hebrew = k.hebrew(before[-1] if before else e["profile"]["job_title"])
         self.google.alone(eid, work)
         try:
-            for part, value in self.building.desk(eid).chat(f"day-{e['session']}", prompt(hebrew)):
+            for part, value in self.building.desk(eid).chat(self.session(e, room), prompt(hebrew), self.ended(eid, room)):
                 if part == "done":
                     final, u = clock.people(value["text"]), value["usage"]
                     self.store.used(eid, kind, u.get("input_tokens") or 0, u.get("output_tokens") or 0)
@@ -500,9 +536,9 @@ class Office:
             self.google.alone(eid)
         return hebrew, final, did
 
-    def hand_over(self, eid: str, channel: str, final: str, did: list, work: Alone, outside: list = (), again=None) -> None:
+    def hand_over(self, eid: str, channel: str, final: str, did: list, work: Alone, outside: list = (), again=None, room: str = "") -> None:
         """Puts it in the chat, with what waits for a yes under it. outside, again: what it was not allowed to read, and what to do after the yes."""
-        mid = self.store.say(eid, "employee", "", "typing", channel)
+        mid = self.store.say(eid, "employee", "", "typing", channel, room=room)
         for what, call in work.prepared:
             self.store.ask(eid, mid, what, call)
         if again:
@@ -525,10 +561,10 @@ class Office:
 
     def remind(self, p: dict, now: float = None) -> None:
         self.clock.take(p, now or time.time())
-        self.whatsapp.tell(p["employee"], self.store.say(p["employee"], "employee", p["text"], channel="reminder"))
+        self.whatsapp.tell(p["employee"], self.store.say(p["employee"], "employee", p["text"], channel="reminder", room=p["room"]))
         self.store.planned_done(p["id"])
         if p["email"]:
-            threading.Thread(target=self.by_email, args=(p["employee"], p["text"], p["text"]), daemon=True).start()
+            threading.Thread(target=self.by_email, args=(p["employee"], p["text"], p["text"], p["room"]), daemon=True).start()
 
     def do_job(self, p: dict, now: float = None, may_read: bool = False) -> None:
         """may_read: again, after the person said yes to reading what Google had asked about."""
@@ -540,7 +576,7 @@ class Office:
                 self.clock.take(p, now or time.time())
             time_ = self.clock.says(now or time.time(), self.clock.zone(eid))
             try:
-                hebrew, final, did = self.by_herself(eid, work, "job", lambda hebrew: clock.task(p["text"], time_, "Hebrew" if hebrew else "the language they write in"))
+                hebrew, final, did = self.by_herself(eid, work, "job", lambda hebrew: clock.task(p["text"], time_, "Hebrew" if hebrew else "the language they write in"), p["room"])
             except Exception as x:
                 print(f"job {eid}: {x!r}"[:400], flush=True)
                 return self.could_not(p)
@@ -549,25 +585,26 @@ class Office:
                 if not (work.prepared or work.unread):
                     return
                 final = "הכנתי את זה, ונשאר רק לאשר:" if hebrew else "I prepared this. It only needs your yes:"
-            self.hand_over(eid, "job", final, did, work, again={f: p[f] for f in ("id", "employee", "text", "email")} if work.unread else None)
+            self.hand_over(eid, "job", final, did, work, again={f: p[f] for f in ("id", "employee", "text", "email", "room")} if work.unread else None, room=p["room"])
         if p["email"]:
-            self.by_email(eid, p["text"], final)
+            self.by_email(eid, p["text"], final, p["room"])
 
     def could_not(self, p: dict) -> None:
         """Said, so that nobody counts on something that did not happen."""
         what = p["text"][:200]
         mid = self.store.say(p["employee"], "employee", f"לא הצלחתי לעשות את מה שתכננתי לעכשיו: {what}\nאפשר לבקש ממני לנסות שוב." if k.hebrew(p["text"])
-                       else f"I couldn't do what I had planned for now: {what}\nYou can ask me to try again.", channel="job")
+                       else f"I couldn't do what I had planned for now: {what}\nYou can ask me to try again.", channel="job", room=p.get("room", ""))
         self.whatsapp.tell(p["employee"], mid, wait=True)
         self.store.planned_done(p["id"])
 
-    def by_email(self, eid: str, about: str, text: str) -> None:
-        """The same words to the person it works for, from its own address: they may not have the page open."""
+    def by_email(self, eid: str, about: str, text: str, room: str = "") -> None:
+        """The same words to the person whose conversation it is, from its own address: they may not have the page open."""
         e = self.store.employee(eid)
-        if not e or "mail" not in works_with_google(e):
+        if not e or "mail" not in works_with_google(e) or room.startswith("group:"):
             return
+        them = self.store.person(room) if room not in ("", e["account"]) else None
         name, first = e["profile"]["name"], " ".join(about.split())
-        mail = {"to": [e["their_email"] if e["their_calendar"] == "on" and e["their_email"] else e["company_email"]],
+        mail = {"to": [them["email"] if them else e["their_email"] if e["their_calendar"] == "on" and e["their_email"] else e["company_email"]],
                 "subject": (f"{name}: " + first)[:90], "body": f"{text.replace('**', '')}\n\n{name}"}
         try:
             got, bad = self.google.do(eid, "send_message", mail)
@@ -576,15 +613,25 @@ class Office:
         if bad:
             print(f"plan email {eid}: {got}"[:300], flush=True)
 
-    def reminded(self, eid: str, asked: int) -> str:
-        """The reminders since the last message: the page wrote them, so the employee has not seen that they went out."""
+    def aside(self, eid: str, text: str) -> bool:
+        """From a group, to the private conversation with whoever is talking to the employee there."""
+        room, person = self.where.get(eid, ("", ""))
+        if not (room.startswith("group:") and person):
+            return False
+        self.whatsapp.tell(eid, self.store.say(eid, "employee", text, channel="aside", room=person))
+        return True
+
+    def reminded(self, eid: str, asked: int, room: str) -> str:
+        """What reached this conversation from elsewhere since the last message: reminders, which the page sent, and what the employee wrote here from a group."""
         new = []
-        for m in reversed(self.store.messages(eid, limit=40)):
+        for m in reversed(self.store.messages(eid, limit=40, room=room)):
             if m["id"] < asked:
                 if m["who"] == "person":
                     break
                 if m["channel"] == "reminder":
                     new.insert(0, f"[From the page: at {self.clock.says(m['created'], self.clock.zone(eid))} your reminder went out: {m['text']}]\n")
+                if m["channel"] == "aside":
+                    new.insert(0, f"[From the page: at {self.clock.says(m['created'], self.clock.zone(eid))}, while you talked in a group, you wrote to them here: {m['text']}]\n")
         return "".join(new) + "\n" * bool(new)
 
     def watch_clock(self, job: bool, every: float = 5) -> None:
@@ -598,7 +645,7 @@ class Office:
     def read_now(self, eid: str, mails) -> None:
         if isinstance(mails, dict) and "group" in mails:           # someone else in a group asked for it, and the person said yes
             try:
-                return self.receive(eid, mails["text"], f"group:{mails['group']}") and None
+                return self.receive(eid, mails["text"], f"group:{mails['group']}", mails.get("person", "")) and None
             except ValueError as x:
                 return print(f"group {eid}: {x}"[:200], flush=True)
         if isinstance(mails, dict):                    # it was a job
@@ -612,6 +659,12 @@ class Office:
                 if k.hebrew(self.store.employee(eid)["profile"]["job_title"]):
                     sorry = "לא הצלחתי לקרוא את המייל. אפשר לבקש ממני לנסות שוב."
                 self.whatsapp.tell(eid, self.store.say(eid, "employee", sorry))
+
+    def may_decide(self, e: dict, n: int, person: str) -> bool:
+        """A question is for whoever it was put to: in their own conversation, or in a group."""
+        asked = self.store.asked(e["id"], n)
+        m = asked and self.store.message(e["id"], asked["message"])
+        return bool(m) and self.admin(person) and (m["room"] == person or m["room"].startswith("group:"))
 
     def decide(self, eid: str, n: int, yes: bool, always: bool = False) -> dict:
         """Someone pressed yes or no: under an answer that waits for it, or on something prepared earlier. always: and from now
@@ -641,10 +694,10 @@ class Office:
                     self.store.went(n, "failed")
         return self.store.asked(eid, n)
 
-    def pressed(self, eid: str, asked: int) -> str:
+    def pressed(self, eid: str, asked: int, room: str) -> str:
         """What the employee has to know before it answers: what became of the things it prepared."""
-        last = [m["created"] for m in self.store.messages(eid, limit=40) if m["who"] == "person" and m["id"] < asked]
-        had = self.store.pressed(eid, last[-1] if last else 0)
+        last = [m["created"] for m in self.store.messages(eid, limit=40, room=room) if m["who"] == "person" and m["id"] < asked]
+        had = self.store.pressed(eid, last[-1] if last else 0, room)
         how = {"yes": "they pressed yes and it was done", "no": "they pressed no, it was not done", "failed": "they pressed yes, but Google refused, it was NOT done"}
         return "".join(f"[From the page: {a['what']['tool']} {json.dumps(dict(a['what']['lines'][:3]), ensure_ascii=False)}: {how.get(a['status'], a['status'])}.]\n" for a in had) + "\n" * bool(had)
 
@@ -675,6 +728,12 @@ class Office:
     def folder(self, account: str):
         return self.folders.company(account)
 
+    def bring(self, folder, at: str, name: str, data: bytes) -> str:
+        """A file that a person adds. It is not something the employee made, so no answer that is being written shows it as such."""
+        path = folder.add(name, data)
+        self.brought |= {(at + path, f["size"], f["changed"]) for f in folder.list() if f["path"] == path}
+        return path
+
     def stamps(self, e: dict) -> list:
         return self.folders.stamps(e) if self.settings.computer else []
 
@@ -687,9 +746,9 @@ class Office:
         for eid in eids:
             threading.Thread(target=later, args=(eid,), daemon=True).start()
 
-    def told(self, eid: str) -> str:
+    def told(self, eid: str, room: str) -> str:
         """What happened to its folders since the last message."""
-        news = self.store.told(eid)
+        news = self.store.told(eid, room)
         return "".join(f"[From the page: {t}]\n" for t in news) + "\n" * bool(news)
 
     # ---- sleeping ----
@@ -713,7 +772,7 @@ class Office:
             if not any(m["who"] == "person" for m in day):
                 return self.store.end_night(nid, "quiet", {"summary": "Nobody talked to me since the last night."})
             earlier = [m["text"] for m in self.store.messages(eid, 0, 400) if m["who"] == "person"
-                       and m["id"] <= e["slept_to"] and m["created"] > time.time() - LOOK_BACK]
+                       and m["channel"] not in ALONE and m["id"] <= e["slept_to"] and m["created"] > time.time() - LOOK_BACK]
             r = night.dream(self.brain, e, day, desk.notebook(), self.today(e).isoformat(), self.building.scan, earlier)
             new, shared, skills, forget = (r.pop(f) for f in ("knowledge", "shared", "skills", "forget"))
             mine = lambda x: (x["knowledge"], x["skills"], x["profile"].get("struck"), x["profile"].get("struck_howtos"))

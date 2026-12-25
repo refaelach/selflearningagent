@@ -18,6 +18,8 @@ FULL = f"There are {MOST} plans already. It was NOT planned. Cancel one first."
 NO_TIME = "Say when: either `at` or `in_minutes`. It was NOT planned."
 NOT_A_TIME = "`at` is a time like 13:00, or a date and time like 2027-01-31T13:00. It was NOT planned."
 NOT_THERE = "There is no such plan. Look at `plans`."
+HERE = "Nothing was sent: there is no other chat to write to from here. Write it in your answer."
+NOTHING = "Nothing like that was said in this conversation."
 WORDS = f"`text` is 1 to {LONGEST} letters. It was NOT planned."
 
 TOOLS = [
@@ -33,7 +35,13 @@ TOOLS = [
       "days": {"type": "array", "items": {"type": "string", "enum": list(DAYS)}, "description": "Only for repeat = week: on which days."},
       "email": {"type": "boolean", "description": "It is also emailed to them, if you have an email address. false only when they don't want that."}},
      ["text", "job"]),
-    ("plans", "Everything you have planned, with the number and the next time of each, and what time it is now.", {}, []),
+    ("plans", "Everything you have planned in this conversation, with the number and the next time of each, and what time it is now.", {}, []),
+    ("earlier", "Finds what was said before in this same conversation, also weeks ago. Use it when they mean something that you can't see any more. It never shows "
+     "your conversations with others.",
+     {"words": {"type": "string", "description": "A few words that were probably used, in the language of the conversation. Best names and things, not whole sentences."}}, ["words"]),
+    ("write_privately", "Only from a WhatsApp group: writes to the private chat you have with the person who is talking to you now, at once. Nobody else in the group sees it. For when they "
+     "ask for something privately, or when it is not for the group's eyes.",
+     {"text": {"type": "string", "description": "The whole message, as they will read it, in their language, with the links and all."}}, ["text"]),
     ("cancel_plan", "Cancels one of your plans. To change one, cancel it and plan it again.",
      {"id": {"type": "integer", "description": "Its number in `plans`."}}, ["id"])]
 
@@ -84,8 +92,10 @@ def people(text: str) -> str:
 
 
 class Clock:
-    def __init__(self, store, busy_alone=lambda eid: False):
-        self.store, self.busy_alone = store, busy_alone
+    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None):
+        """room: the conversation the employee is in now: what is planned there is of no concern to the others. leave: messages of these channels it never gets back.
+        aside(employee, text): writes to somebody in a group privately -> whether that was possible."""
+        self.store, self.busy_alone, self.room, self.leave, self.aside = store, busy_alone, room, leave, aside
 
     def zone(self, eid: str) -> ZoneInfo:
         return ZoneInfo(self.store.employee(eid)["profile"].get("tz") or "UTC")
@@ -97,13 +107,24 @@ class Clock:
         """-> (the answer in text, did it go wrong)"""
         tz = self.zone(eid)
         clock = f"It is now {self.says(now, tz)}."
+        room = self.room(eid) or self.store.employee(eid)["account"]
+        here = [p for p in self.store.plans(eid) if p["room"] == room]
         if name == "plans":
-            return "\n".join([clock, *(self.line(p, tz) for p in self.store.plans(eid))]
-                             + ["Nothing is planned."] * (not self.store.plans(eid))), False
+            return "\n".join([clock, *(self.line(p, tz) for p in here)] + ["Nothing is planned."] * (not here)), False
+        if name == "earlier":
+            words = list(dict.fromkeys(re.findall(r"\w{2,}", str(args.get("words") or ""))))[:12]
+            found = self.store.look_for(eid, room, words, self.leave) if words else []
+            return "\n".join(f"[{self.says(m['created'], tz)}, {'you' if m['who'] == 'employee' else m['writer'] or 'they'}] {' '.join(m['text'].split())[:700]}" for m in found) or NOTHING, False
         if name == "cancel_plan":
-            return ("Cancelled.", False) if self.store.unplan(eid, int(args.get("id") or 0)) else (NOT_THERE, True)
+            n = int(args.get("id") or 0)
+            return ("Cancelled.", False) if n in [p["id"] for p in here] and self.store.unplan(eid, n) else (NOT_THERE, True)
         if self.busy_alone(eid):                       # an email from a stranger must not set anything off, not later either
             return ALONE, True
+        if name == "write_privately":
+            text = people(str(args.get("text") or "").strip())
+            if not text or len(text) > 4000:
+                return "`text` is 1 to 4000 letters. Nothing was sent.", True
+            return ("It is in their private chat now.", False) if self.aside(eid, text) else (HERE, True)
         if args.get("in_minutes") is not None:
             args = {**args, "in_minutes": min(int(args["in_minutes"]), 527_040)}         # a year
         text, repeat = people(str(args.get("text") or "").strip()), args.get("repeat") or "once"
@@ -120,11 +141,11 @@ class Clock:
             due = now + 60 * max(1, int(args["in_minutes"]))        # to the second
         if not due:
             return f"That time has passed. It was NOT planned. {clock}", True
-        same = [p for p in self.store.plans(eid) if (p["text"], p["at"], p["repeat"], p["days"]) == (text, at, repeat, days)]
+        same = [p for p in here if (p["text"], p["at"], p["repeat"], p["days"]) == (text, at, repeat, days)]
         if not same and len(self.store.plans(eid)) >= MOST:
             return FULL, True
         if not same:
-            self.store.plan(eid, text, bool(args.get("job")), at, repeat, days, args.get("email") is not False, due)
+            self.store.plan(eid, text, bool(args.get("job")), at, repeat, days, args.get("email") is not False, due, room)
         return f"Planned for {self.says(due, tz)}{'' if repeat == 'once' else ', and then ' + self.often(repeat, days)}. {clock}", False
 
     @staticmethod

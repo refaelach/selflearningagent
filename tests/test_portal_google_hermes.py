@@ -28,6 +28,7 @@ def reply(body):
     if isinstance(last, list) and any(b["type"] == "tool_result" for b in last):
         return "RESULT " + json.dumps([b["content"] for b in last if b["type"] == "tool_result"], ensure_ascii=False)
     said = last if isinstance(last, str) else "\n".join(b.get("text", "") for b in last if b["type"] == "text")
+    said = said.split("Now they write to you:]\n\n")[-1]
     if said.startswith("CALL "):
         name, _, args = said[5:].partition(" ")
         return [{"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": name, "input": json.JSONDecoder().raw_decode(args)[0]}]
@@ -57,7 +58,7 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
         assert "Prices for January" in call("search_threads", query="medline")["text"]
         chat = next(r for r in reversed(fake.requests) if r.get("tools"))
         assert {t["name"] for t in chat["tools"]} == {
-            "memory", "session_search", "todo_list", "skill_view", "skills_list", "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
+            "memory", "todo_list", "skill_view", "skills_list", "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan", "mcp__clock__earlier", "mcp__clock__write_privately",
             *(f"mcp__google__{n}" for n in asyncio.run(o.google.tools(eid)))}
         system = "\n".join(b["text"] for b in chat["system"])
         assert "# Google" in system and "own Google account, noa@carmel.example: email, the calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts." in system

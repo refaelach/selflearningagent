@@ -79,6 +79,9 @@ def post(url: str, form: dict) -> dict:
     except (OSError, ValueError) as e:
         return {"error": f"offline: {type(e).__name__}"}
 
+LIMITED = ("Not for the person you are talking with now: emails, meetings, Google files and sharing are only for those who manage you. Nothing was done. "
+           "Tell them in one line that a manager has to ask you for it.")
+
 
 class Alone:
     """An employee works while nobody is in the chat: it reads new email, or (asked) does what a person asked for at this time."""
@@ -97,6 +100,7 @@ class Google:
         self.looks = {}                                    # employee -> the answer for which it may read, just this once
         self.heard = set()                                 # employees whose answer now rests on what others wrote in a group
         self.later = {}                                    # employee -> what it prepares while nobody is in the chat
+        self.limited = lambda eid: False                   # is it talking with someone who may not use it to get at emails, meetings and shared files? The office says so
         self.clock = None                                  # its plans (portal/clock.py): the office puts it here
         self.internet = internet.Internet(store, settings)
         self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
@@ -752,7 +756,9 @@ class Google:
             async def called(ctx, params):
                 eid = self._who(ctx)
                 try:
-                    if counter(ctx) == "folders":
+                    if counter(ctx) not in ("clock", "internet") and self.limited(eid):
+                        text, bad = LIMITED, True
+                    elif counter(ctx) == "folders":
                         text, bad = self.folders.use(eid, params.name, params.arguments or {})
                     elif counter(ctx) == "internet":
                         text, bad = await asyncio.to_thread(self.internet.use, eid, params.name, params.arguments or {})

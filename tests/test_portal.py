@@ -49,8 +49,8 @@ class FakeDesk(Desk):
     def start(self, wait=90):
         pass
 
-    def chat(self, session, text, timeout=900):
-        self.said = (self.said or []) + [(session, text)]
+    def chat(self, session, text, before="", timeout=900):
+        self.said, self.before = (self.said or []) + [(session, text)], before
         if text == "break":
             raise DeskError("The model did not answer. Try again in a moment.")
         yield "text", "Got "
@@ -146,7 +146,7 @@ def test_files_carry_the_rules_the_model_cannot_change(tmp_path):
     assert soul.startswith("You are Noa, Office manager at Carmel Dental.") and "You never make up" in soul
     assert "The clinic closes at 18:00." in book and "not connected to any outside tool" in book
     c = json.loads((home / "config.yaml").read_text())
-    assert c["platform_toolsets"]["api_server"] == ["memory", "session_search", "todo", "skills", "clock", "internet"]
+    assert c["platform_toolsets"]["api_server"] == ["memory", "todo", "skills", "clock", "internet"]
     assert c["timezone"] == "Asia/Jerusalem"
     assert o.store.messages(eid)[0]["text"] == story.FILES["first_message"]
 
@@ -310,10 +310,10 @@ def test_a_night_learns_forgets_and_can_be_undone(tmp_path):
     assert n["report"]["test"]["new"] == {"today": 2, "before": 2, "unknown": 1}
     assert notes.read_text() == "Maya answers fastest in the morning."
     book = (tmp_path / "employees" / eid / "work/AGENTS.md").read_text()
-    assert "gloves from Shva Medical" in book and "How the last conversation ended" in book
+    assert "gloves from Shva Medical" in book and "conversation ended" not in book           # others must not read it there
     assert e["session"] == was["session"] + 1
     told = o.store.messages(eid)[-1]                    # said in the chat, and the new conversation knows it
-    assert told["who"] == "employee" and "Shva Medical" in told["text"] and f"You said: {told['text']}" in book
+    assert told["who"] == "employee" and "Shva Medical" in told["text"] and f"You said: {told['text']}" in o.ended(eid, "")
     assert "Morning" == o.brain.asked[-1][0] and "two days" not in o.brain.asked[-1][1]      # only what was kept
 
     o.know(eid, "add", text="Parking is behind the clinic.")            # the person's own edits after the night stay
@@ -473,7 +473,7 @@ def test_what_one_is_told_reaches_everyone_at_the_company(tmp_path):
     talk(o, itai, "When does Omer need the invoices?")                      # picked up with the next message
     now = o.store.employee(itai)
     assert now["session"] == was["session"] + 1 and "- Omer gets all invoices by the 25th" in book(tmp_path, itai)
-    assert [m["text"] for m in now["carry"]][-2:] == ["Good morning", "Got it: Good morning"]     # not the new question
+    assert "They said: Good morning\n- You said: Got it: Good morning\nNow they write" in o.building.desk(itai).before      # not the new question
     talk(o, itai, "Thanks")
     assert o.store.employee(itai)["session"] == now["session"]              # nothing new: the conversation goes on
     talk(o, stranger, "Hello")
@@ -754,7 +754,7 @@ def test_company_lines_over_the_web(web):
     at = "/api/company/knowledge"
     assert one.post(at, json={"action": "add", "kind": "fact", "text": "Parking is behind the clinic."}).status_code == 200
     line = one.get(at).json()[0]
-    assert line["text"] == "Parking is behind the clinic." and line in one.get(f"/api/employees/{eid}").json()["knowledge"]
+    assert line["text"] == "Parking is behind the clinic." and "quote" not in line and line in one.get(f"/api/employees/{eid}").json()["knowledge"]
     assert two.get(at).json() == [] and two.post(at, json={"action": "remove", "item": line["id"]}).status_code == 400
     assert one.get(at).json() == [line] and TestClient(web[3]).get(at).status_code == 401
     assert one.get(f"/api/employees/{eid}").json()["alone"] is True

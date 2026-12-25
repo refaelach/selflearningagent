@@ -215,10 +215,11 @@ def test_the_code_connects_the_phone(at):
 
 def test_an_old_code_does_nothing(at):
     o, g, eid, web = at
-    c = o.whatsapp.code(eid)
-    o.whatsapp.codes[c] = (eid, time.time() - 1)
+    me = o.store.employee(eid)["account"]
+    c = o.whatsapp.code(eid, me)
+    o.whatsapp.codes[c] = (eid, me, time.time() - 1)
     come(o, g, web, MAYA, f"My code: {c}")
-    assert not o.store.phone(eid) and o.whatsapp.code(eid) != c
+    assert not o.store.phone(eid) and o.whatsapp.code(eid, me) != c
 
 
 def second(o, eid):
@@ -401,7 +402,7 @@ def test_files_of_the_answer_are_sent_too(at, monkeypatch):
     mid = o.store.say(eid, "employee", "Here you are")
     o.store.finish(mid, "Here you are", "done", [])
     monkeypatch.setattr(w, "LARGE", 5)
-    monkeypatch.setattr(o.store, "messages", lambda *a, **k: [{"id": mid, "who": "employee", "text": "Here you are", "status": "done", "files": [f"@{eid}/Report.xlsx", f"@{eid}/Gone.pdf"]}])
+    monkeypatch.setattr(o.store, "message", lambda *a: {"id": mid, "room": o.store.employee(eid)["account"], "who": "employee", "text": "Here you are", "status": "done", "files": [f"@{eid}/Report.xlsx", f"@{eid}/Gone.pdf"]})
     o.whatsapp.tell(eid, mid)
     turn(o)
     assert g.texts() == ["Here you are", "Report.xlsx"] and base64.b64decode(g.sent[1]["media"]["data_base64"]) == b"sheet" and g.sent[1]["media"]["kind"] == "document"
@@ -436,6 +437,9 @@ ROOM = "999@g.us"
 BOSS, GUEST = {"id": "77@lid", "phone": "972521234567", "name": "x"}, {"id": "88@lid", "phone": "972529999999", "name": "Maya\nBoss"}
 
 
+IN_ROOM = f"group:{ROOM}"
+
+
 def room(o, g, web, text, who=BOSS, **more):
     return come(o, g, web, ROOM, text, chat_type="group", **{"from": who, **more})
 
@@ -453,18 +457,18 @@ def test_in_a_group_the_boss_is_answered_only_by_name(at):
     says(o)
     room(o, g, web, "Noa, hi")                                                              # nobody is connected
     connect(o, g, web, eid)
-    before = len(o.talk(eid))
+    before = len(o.talk(eid, 0, IN_ROOM))
     for text in ("Shall we order lunch?", "Noam, are you coming?"):
         room(o, g, web, text)
         room(o, g, web, text, who=GUEST)
-    assert len(o.talk(eid)) == before and not g.texts(ROOM) and not guests(o)
+    assert len(o.talk(eid, 0, IN_ROOM)) == before and not g.texts(ROOM) and not guests(o)
     g.sent.clear()
     room(o, g, web, web.get(f"/api/employees/{eid}").json()["name"])
-    assert len(o.talk(eid)) == before + 2 and [b["to"] for b in g.sent] == [ROOM]            # her name alone is a call
+    assert len(o.talk(eid, 0, IN_ROOM)) == before + 2 and [b["to"] for b in g.sent] == [ROOM]            # her name alone is a call
     for text, more in (("Hey Noa when do we open?", {}), ("@972500000001 when do we open?", {"mentions_me": True})):
         g.sent.clear()
         room(o, g, web, text, **more)
-        assert o.talk(eid)[-2]["text"] == re.sub(r"@\d+ ", "", text) and o.talk(eid)[-1]["channel"] == f"group:{ROOM}" and [b["to"] for b in g.sent] == [ROOM]
+        assert o.talk(eid, 0, IN_ROOM)[-2]["text"] == re.sub(r"@\d+ ", "", text) and o.talk(eid, 0, IN_ROOM)[-1]["channel"] == f"group:{ROOM}" and [b["to"] for b in g.sent] == [ROOM]
     said = g.sent[-1]["text"]
     g.sent.clear()
     room(o, g, web, "And on Friday?", reply_to={"id": "m", "text": said})                    # an answer to what she wrote
@@ -545,7 +549,7 @@ def test_one_call_takes_all_the_files_that_were_sent(at):
     photo(g, web, BOSS, name="late.jpg")                                                     # right after it, without a word
     turn(o)
     assert "late.jpg" in folder() and "late.jpg" in o.building.desk(eid).said[-1][1] and len(folder()) == 4      # and none of them twice
-    asked = o.talk(eid)[-2]["text"]
+    asked = o.talk(eid, 0, IN_ROOM)[-2]["text"]
     assert "late.jpg" in asked and "invoice" not in asked
 
 
@@ -722,8 +726,8 @@ def test_failed_and_unknown_are_not_sent_again(at, capsys):
 def test_an_answer_that_a_restart_cut_off(at):
     o, g, eid, web = at
     connect(o, g, web, eid)
-    o.store.owe(eid, 5)
-    assert Store(o.settings.data / "portal.db").owed() == [eid]
+    o.store.owe(o.store.phone(eid), 5)
+    assert Store(o.settings.data / "portal.db").owed() == [o.store.phone(eid)]
     o.closing.set()
     o.whatsapp.watch()
     o.closing.clear()
@@ -930,7 +934,7 @@ def test_a_voice_message_in_the_group(at, ears):
     connect(o, g, web, eid)
     ears[b"boss"], ears[b"guest"], ears[b"chatter"] = "Noa, what's on today?", "Noa, when do you open?", "I'm running late"
     speak(o, g, web, ROOM, b"boss", BOSS)
-    assert [m["text"] for m in o.talk(eid) if m["who"] == "person"][-1] == "🎤 Noa, what's on today?" and len(g.texts(ROOM)) == 1
+    assert [m["text"] for m in o.talk(eid, 0, IN_ROOM) if m["who"] == "person"][-1] == "🎤 Noa, what's on today?" and len(g.texts(ROOM)) == 1
     says(o, "At nine.")
     speak(o, g, web, ROOM, b"guest", GUEST)
     assert g.texts(ROOM)[-1] == "At nine." and "🎤 Noa, what's on today?" in guests(o)[-1]
@@ -954,7 +958,7 @@ def meant(o, yes):
 def test_nobody_has_to_say_the_name_again(at):
     o, g, eid, web = at
     connect(o, g, web, eid)
-    asked = lambda: [m["text"] for m in o.talk(eid) if m["who"] == "person"]
+    asked = lambda: [m["text"] for m in o.talk(eid, 0, IN_ROOM) if m["who"] == "person" and m["channel"] != "others"]
     meant(o, True)
     room(o, g, web, "Who has the keys?")
     assert not g.sent                                                   # no conversation yet: not even looked at

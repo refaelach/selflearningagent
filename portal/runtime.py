@@ -201,15 +201,16 @@ class Desk:
 
     # ---- one message ----
 
-    def chat(self, session: str, text: str, timeout: float = 900):
+    def chat(self, session: str, text: str, before: str = "", timeout: float = 900):
         """Yields ("text", part), ("doing", tool) and at the end ("done", {text, usage}). Hermes says
-        when it is alive every few seconds, so `timeout` is silence, not length."""
+        when it is alive every few seconds, so `timeout` is silence, not length. before: what goes in front of the
+        first message of a new session."""
         self.start()
         self.used = time.time()
         status, answer = self.call("POST", "/api/sessions", {"id": session})
         if status not in (201, 409):              # 409: today's session is already there
             raise DeskError("The employee could not open the conversation.")
-        c, r = self._open("POST", f"/api/sessions/{session}/chat/stream", {"message": text}, timeout)
+        c, r = self._open("POST", f"/api/sessions/{session}/chat/stream", {"message": before * (status == 201) + text}, timeout)
         try:
             if r.status != 200:
                 raise DeskError("The employee is busy. Try again in a moment.")

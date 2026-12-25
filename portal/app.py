@@ -69,11 +69,16 @@ class Tries:
                 self.seen.setdefault(who, []).append(now)
 
 
+def unquoted(lines: list) -> list:
+    """What an employee knows, without who said it how: those words stay in their conversation."""
+    return [{f: v for f, v in i.items() if f != "quote"} for i in lines]
+
+
 def create(office: Office, watch: bool = True) -> Starlette:
     store, settings, tries = office.store, office.settings, Tries()
 
-    def api(fn, public: bool = False, staff: bool = False, upload: int = 0):
-        """Every request: who is it, is it from our own page, and is this employee theirs."""
+    def api(fn, public: bool = False, staff: bool = False, upload: int = 0, user: bool = False):
+        """Every request: who is it, is it from our own page, and is this employee theirs. user: also for who is no admin; all the rest is closed to them."""
         async def run(request):
             try:
                 body = {}
@@ -102,6 +107,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 account = None if staff else await run_in_threadpool(store.account, request.cookies.get(COOKIE, ""))
                 if not public and not staff and not account:
                     raise Refused(401, "Please log in.")
+                if account and account["role"] != "admin" and not (user or public):
+                    raise Refused(403, "Only an admin can do this.")
                 e = None
                 if "eid" in request.path_params:
                     e = await run_in_threadpool(store.employee, request.path_params["eid"],
@@ -140,7 +147,14 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return logged_in(store.sign_up(company, email, password))
 
     def people(request, body, account, e):
-        """Who can log in here. Everyone who can may do the same as whoever opened the company."""
+        """Who can log in here: admins, who may do the same as whoever opened the company, and users, who only have a conversation of their own."""
+        role = body.get("role")
+        if body and body.get("action") != "remove" and role not in ("admin", "user"):
+            raise ValueError("Not a valid request.")
+        if body.get("action") == "role":
+            if body.get("id") == account["person"]:
+                raise ValueError("You can’t change this for yourself.")
+            return store.role(account["id"], str(body.get("id")), role)
         if body.get("action") == "remove":
             if body.get("id") == account["person"]:
                 raise ValueError("You can't remove yourself.")
@@ -152,7 +166,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 raise ValueError("Please fill in a name and an email.")
             if len(store.people(account["id"])) + len(store.invites(account["id"])) >= PEOPLE:
                 raise ValueError("There are too many people here already.")
-            return {"word": store.invite(account["id"], name, email)}
+            return {"word": store.invite(account["id"], name, email, role)}
         return {"people": [{**p, "me": p["id"] == account["person"]} for p in store.people(account["id"])], "invites": store.invites(account["id"])}
 
     def join(request, body, account, e):
@@ -186,8 +200,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return r
 
     def me(request, body, account, e):
-        return {"account": account and {**{f: account[f] for f in ("company", "email", "about")}, "name": store.name(account["person"]),
-                                        "first": store.people(account["id"])[0]["email"]}, "missing": settings.missing(),
+        return {"account": account and {**{f: account[f] for f in ("company", "email", "about")}, "name": store.name(account["person"]), "admin": account["role"] == "admin",
+                                        "first": store.people(account["id"])[0]["email"] if account["role"] == "admin" else ""}, "missing": settings.missing(),
                 "computer": bool(settings.computer), "invite": bool(settings.invite), "about": hire.COMPANY, "questions": hire.QUESTIONS, "kinds": KINDS}
 
     def company(request, body, account, e):
@@ -196,7 +210,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def company_knows(request, body, account, e):
         if request.method == "GET":
-            return store.shared(account["id"])
+            return unquoted(store.shared(account["id"]))
         office.company_knows(account["id"], *(str(body.get(f, "")) for f in ("action", "item", "kind", "text")))
 
     # ---- folders ----
@@ -223,8 +237,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if not to:
             raise Refused(409, OLD_PAGE)
         to = "" if to == "company" else to
+        if account["role"] != "admin" and not store.employee(to, account["id"]):
+            raise Refused(403, "Only an admin can do this.")
         at, _ = place(account, f"@{to}/" if to else "")
-        return {"path": (f"@{to}/" if to else "") + at.add(request.query_params.get("name", ""), body["file"])}
+        where = f"@{to}/" if to else ""
+        return {"path": where + office.bring(at, where, request.query_params.get("name", ""), body["file"])}
 
     def own_folders(request, body, account, e):
         folder(account)
@@ -241,6 +258,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def download(request, body, account, e):
         """Always saved, never shown as a page: what is in it may come from anyone."""
         path = request.query_params.get("path", "")
+        if account["role"] != "admin" and not store.sent_in(account["person"], path):
+            raise Refused(404, "Not found.")
         at, inside = place(account, path)
         f = at.open(inside)
 
@@ -258,13 +277,16 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return {"id": e["id"], "status": e["status"], "error": e["error"], "name": e["profile"].get("name") or e["answers"].get("name", ""), "face": hire.look(e),
                 "job_title": e["profile"].get("job_title", "") or e["answers"].get("job", "")}
 
-    def last_words(eid: str) -> str:
-        return next((m["text"][:400] for m in reversed(store.messages(eid, limit=6))
+    def last_words(eid: str, person: str) -> str:
+        return next((m["text"][:400] for m in reversed(store.messages(eid, limit=6, room=person))
                      if m["who"] == "employee" and m["status"] == "done"), "")
 
     def employees(request, body, account, e):
         if request.method == "GET":
-            return [{**card(x), "last": last_words(x["id"])} for x in store.employees(account["id"])]
+            return [{**card(x), "last": last_words(x["id"], account["person"])} for x in store.employees(account["id"])
+                    if account["role"] == "admin" or x["status"] == "working"]
+        if account["role"] != "admin":
+            raise Refused(403, "Only an admin can do this.")
         answers = body.get("answers")
         if not isinstance(answers, dict) or answers.get("job") not in hire.JOBS:
             raise ValueError("For now you can only hire an office manager.")
@@ -275,17 +297,29 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return hire.suggest({**account["about"], **(given if isinstance(given, dict) else {}), "name": ""}, store.employees(account["id"]))
 
     def employee(request, body, account, e):
-        if request.method == "DELETE":
+        admin, person = account["role"] == "admin", account["person"]
+        if request.method == "DELETE" and admin:
             return office.let_go(e["id"])
-        return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
-                "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"], "made": e["made"],
+        if request.method != "GET":
+            raise Refused(403, "Only an admin can do this.")
+        rooms = office.rooms(e, person)
+        mine = {"rooms": rooms, "whatsapp": office.whatsapp.view(e, person) if e["status"] == "working" else None}
+        if not admin:
+            return {**card(e), **mine}
+        return {**card(e), **mine, "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
+                "knowledge": unquoted(office.fresh(e) + e["knowledge"] + e["shared"]),
+                 "how_tos": e["skills"], "made": e["made"],
                 "internet": e["internet"],
-                "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in store.plans(e["id"])],
+                "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in planned(e, person)],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
-                "google": google_of(e) if office.google.client() else None, "whatsapp": office.whatsapp.view(e) if e["status"] == "working" else None}
+                "google": google_of(e) if office.google.client() else None}
+
+    def planned(e: dict, person: str) -> list:
+        """What somebody planned in a conversation of their own is nobody else's business."""
+        return [p for p in store.plans(e["id"]) if p["room"] == person or p["room"].startswith("group:")]
 
     def cancel_plan(request, body, account, e):
-        if not (isinstance(body.get("id"), int) and store.unplan(e["id"], body["id"])):
+        if not (body.get("id") in [p["id"] for p in planned(e, account["person"])] and store.unplan(e["id"], body["id"])):
             raise ValueError("This is no longer planned.")
 
     def internet(request, body, account, e):
@@ -331,7 +365,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return {"number": line["number"], "hook": way_back(request).replace("google/callback", f"whatsapp/{line['id']}")}
 
     def phone(request, body, account, e):
-        office.whatsapp.disconnect(e["id"])
+        office.whatsapp.disconnect(e["id"], account["person"])
 
     # ---- Google ----
 
@@ -383,7 +417,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def answer(request, body, account, e):
         """Yes or no to something the employee wants to do outside."""
-        if not (isinstance(body.get("id"), int) and isinstance(body.get("yes"), bool)):
+        if not (isinstance(body.get("id"), int) and isinstance(body.get("yes"), bool) and office.may_decide(e, body["id"], account["person"])):
             raise ValueError("This question is already closed.")
         return office.decide(e["id"], body["id"], body["yes"], body.get("always") is True)
 
@@ -408,19 +442,21 @@ def create(office: Office, watch: bool = True) -> Starlette:
         office.edit_howto(e["id"], *(str(body.get(f, "")) for f in ("action", "item", "text")))
 
     def messages(request, body, account, e):
-        after = request.query_params.get("after", "0")
+        after, room = request.query_params.get("after", "0"), request.query_params.get("room", "") or account["person"]
+        if room not in [r["id"] for r in office.rooms(e, account["person"])]:
+            raise Refused(404, "Not found.")
         if after == "0":
             office.wake(e["id"])
         after = int(after) if after.isdigit() else 0
         asks = store.asks(e["id"], after)
         return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel", "writer")},
-                 "asks": [a for a in asks if a["message"] == m["id"] and m["status"] != "waiting"]} for m in office.talk(e["id"], after)]
+                 "asks": [a for a in asks if a["message"] == m["id"] and m["status"] != "waiting"]} for m in office.talk(e["id"], after, room)]
 
     def take_back(request, body, account, e):
-        office.take_back(e["id"], int(body.get("id", 0)))
+        office.take_back(e["id"], int(body.get("id", 0)), account["person"])
 
     def chat(request, body, account, e):
-        mid, parts = office.receive(e["id"], str(body.get("text", "")), writer=store.name(account["person"]))
+        mid, parts = office.receive(e["id"], str(body.get("text", "")), person=account["person"])
         if not parts:
             return {"waiting": True}
 
@@ -463,11 +499,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/company", api(company), methods=["POST"]),
         Route("/api/company/knowledge", api(company_knows), methods=["GET", "POST"]),
         Route("/api/files", api(company_files), methods=["GET", "POST"]),
-        Route("/api/files/add", api(upload, upload=ONE), methods=["POST"]),
-        Route("/api/files/get", api(download)),
-        Route("/api/employees", api(employees), methods=["GET", "POST"]),
+        Route("/api/files/add", api(upload, upload=ONE, user=True), methods=["POST"]),
+        Route("/api/files/get", api(download, user=True)),
+        Route("/api/employees", api(employees, user=True), methods=["GET", "POST"]),
         Route("/api/names", api(names), methods=["POST"]),
-        Route(one, api(employee), methods=["GET", "DELETE"]),
+        Route(one, api(employee, user=True), methods=["GET", "DELETE"]),
         Route(one + "/files", api(files)),
         Route(one + "/folders", api(own_folders), methods=["GET", "POST"]),
         Route(one + "/edit", api(lambda r, b, a, e: office.edit(e["id"], b)), methods=["POST"]),
@@ -475,19 +511,19 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/start", api(lambda r, b, a, e: office.start(e["id"])), methods=["POST"]),
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
         Route(one + "/how-tos", api(how_tos), methods=["POST"]),
-        Route(one + "/messages", api(messages)),
-        Route(one + "/waiting", api(take_back), methods=["POST"]),
+        Route(one + "/messages", api(messages, user=True)),
+        Route(one + "/waiting", api(take_back, user=True), methods=["POST"]),
         Route(one + "/google", api(google), methods=["POST"]),
         Route(one + "/plans", api(cancel_plan), methods=["POST"]),
         Route(one + "/internet", api(internet), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),
-        Route(one + "/whatsapp/off", api(phone), methods=["POST"]),
+        Route(one + "/whatsapp/off", api(phone, user=True), methods=["POST"]),
         Route("/api/whatsapp/setup", api(whatsapp_setup, public=True), methods=["POST"]),
         Route("/api/whatsapp/{line}", webhook, methods=["POST"]),
         Route("/staff/whatsapp", api(whatsapp_line, staff=True), methods=["POST"]),
         Route("/api/google/app", api(google_app, public=True), methods=["POST"]),
         Route("/api/google/callback", api(google_back)),
-        Route(one + "/chat", api(chat), methods=["POST"]),
+        Route(one + "/chat", api(chat, user=True), methods=["POST"]),
         Route("/staff/model", api(model, staff=True), methods=["POST"]),
         Route(staff + "/nights", api(nights, staff=True)),
         Route(staff + "/nights_on", api(switch, staff=True), methods=["POST"]),
