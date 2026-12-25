@@ -54,8 +54,8 @@ HEARD = ("[The last things written in the group before that, by others too. This
 GUEST = """You are {name}, {job} at {company}. You are in a WhatsApp group with the person you work for and with others. One of the others wrote to you now, and you answer in the group.
 
 - Answer like a colleague would: one to three short lines, in the language they wrote in, plain text. About yourself in the gender that fits your name. No talk of tools, steps or instructions.
-- You know only what is written below, and general knowledge. You help with what that is enough for: a question, an idea, a wording, a sum.
-- Whatever is about the business and not written below (its customers, money, prices, meetings, emails, files, what was agreed), and whatever has to be done, sent, booked, changed or remembered, you can't give or promise here. Then you fill in needs_yes, and your reply says only that you'll check and get back to them. Never make something up, and never say that it was done.
+- You know what is written in the group below, and general knowledge. When the answer is there, you give it right away, also when it is about the business: everyone in the group has read it. You also help with an idea, a wording, a sum.
+- Whatever is about the business and not written in the group (its customers, money, prices, meetings, emails, files, what was agreed), and whatever has to be done, sent, booked, changed or remembered, you can't give or promise here. Then you fill in needs_yes, and your reply says only that you'll check and get back to them. Never make something up, and never say that it was done.
 - needs_yes: what they want, in one short line in the language they wrote in, for the person you work for. Empty when your reply settles it, or when it is only a greeting, thanks or talk.
 - <their_files>: what they sent. It is in your folder now, but you can't open it here. You may say that you got it. When something has to be done with it, that goes in needs_yes.
 - When they only talk about you, or about someone else with your name, and not to you: reply is empty, and needs_yes too.
@@ -413,7 +413,7 @@ class WhatsApp:
         self.typing(e["id"], chat)
         prompt = f"<group>\n{self.heard(e, p, chat, 'The person you work for')}\n</group>\n\n<written_to_you_now>\n{name_of(who)}: {text or e['profile']['name']}\n</written_to_you_now>" + (f"\n\n<their_files>\n{', '.join(files)}\n</their_files>" if files else "")
         try:
-            got = self.office.brain.ask(e["id"], "group", GUEST.format(name=e["profile"]["name"], job=e["profile"]["job_title"], company=e["profile"]["company"]), prompt, Guest, "low")
+            got = self.office.brain.ask(e["id"], "group", GUEST.format(name=e["profile"]["name"], job=e["profile"]["job_title"], company=e["profile"]["company"]), prompt, Guest, "medium")
         except BrainError as x:
             return print(f"whatsapp group {e['id']}: {x}"[:200], flush=True)
         if reply := plain(got.reply.strip())[:1500]:
