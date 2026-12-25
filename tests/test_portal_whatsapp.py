@@ -72,7 +72,7 @@ class Gateway:
 
     def message(self, chat, text=None, **more):
         self.seq += 1
-        m = {"seq": self.seq, "id": f"m{self.seq}", "chat_id": chat, "chat_type": "direct", "from": {"id": chat, "phone": "972521234567", "name": "Maya"},
+        m = {"seq": self.seq, "id": f"m{self.seq}", "chat_id": chat, "chat_type": "direct", "from": {"id": chat, "phone": "972521234567" if chat == MAYA else "9725" + re.sub(r"\D", "", chat).zfill(8), "name": "Maya"},
              "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "type": "text", "text": text, "media": None, "reply_to": None, "mentions_me": False, **more}
         self.stored.append(m)
         return m

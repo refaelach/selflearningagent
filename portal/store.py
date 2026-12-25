@@ -18,9 +18,9 @@ create table if not exists accounts(
 create table if not exists ours(name text primary key, value text not null);
 create table if not exists logins(token text primary key, account text not null references accounts(id), expires real, person text not null default '');
 create table if not exists people(
-  id text primary key, account text not null references accounts(id), name text not null default '', email text not null unique, password text not null, created real, role text not null default 'admin');
+  id text primary key, account text not null references accounts(id), name text not null default '', email text not null unique, password text not null, created real, role text not null default 'admin', phone text not null default '');
 create table if not exists invites(
-  id text primary key, account text not null references accounts(id), name text not null, email text not null, word text not null, expires real, created real, role text not null default 'admin', unique(account, email));
+  id text primary key, account text not null references accounts(id), name text not null, email text not null, word text not null, expires real, created real, role text not null default 'admin', phone text not null default '', unique(account, email));
 create table if not exists employees(
   id text primary key, account text not null references accounts(id), status text not null, answers text not null,
   profile text not null default '{}', knowledge text not null default '[]', skills text not null default '[]',
@@ -112,7 +112,7 @@ class Store:
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
                                          ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("people", "role", "admin"),
-                                         ("invites", "role", "admin"), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
+                                         ("invites", "role", "admin"), ("people", "phone", ""), ("invites", "phone", ""), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
             # Whoever opened a company is its first person, under the company's own id. So were all those from before there were more.
@@ -125,6 +125,7 @@ class Store:
             self._db.execute(f"update planned set room=coalesce({whose},'') where room=''")
             if not seen:                               # nothing from before this was kept is new
                 self._db.execute("insert into seen select p.id,m.employee,m.room,max(m.id) from messages m join employees e on e.id=m.employee join people p on p.account=e.account group by p.id,m.employee,m.room")
+            self._db.execute("update people set phone=(select p.phone from phones p where p.person=people.id and p.phone!='' limit 1) where phone='' and exists(select 1 from phones p where p.person=people.id and p.phone!='')")
             if self._db.execute("select 1 from sqlite_master where name='one_phone'").fetchone():
                 self._db.execute(f"insert into phones select employee,{whose},line,chat,phone,asking,asked,owes,trouble,created from one_phone")
                 self._db.execute("drop table one_phone")
@@ -159,6 +160,7 @@ class Store:
 
     def check_password(self, email: str, password: str):
         a = self._one("select * from people where email=?", email.lower())
+        a = a if a and a["password"] else None              # added with a phone, and never opened the invitation
         good = a["password"] if a else _hash("x")          # as slow for an unknown email
         same = secrets.compare_digest(_hash(password, bytes.fromhex(good.split(":")[0])), good)
         return a["id"] if a and same else None
@@ -173,10 +175,10 @@ class Store:
     # ---- the people of a company who can log in: whoever opened it, and those they invited. An admin may do everything, a user has only a conversation of their own. ----
 
     def people(self, account: str) -> list:
-        return self._all("select id, name, email, role, id=account as first, created from people where account=? order by first desc, created", account)
+        return self._all("select id, name, email, role, phone, password!='' as joined, id=account as first, created from people where account=? order by first desc, created", account)
 
     def person(self, pid: str):
-        return self._one("select id, account, name, email, role from people where id=?", pid)
+        return self._one("select id, account, name, email, role, phone from people where id=?", pid)
 
     def name(self, person: str) -> str:
         """"" for whoever opened the company: that is who its employees work for."""
@@ -184,12 +186,20 @@ class Store:
         return p["name"] if p else ""
 
     def invites(self, account: str) -> list:
-        return self._all("select id, name, email, role, expires from invites where account=? and expires>? order by created", account, time.time())
+        return self._all("select id, name, email, role, expires from invites where account=? and expires>? and email not in (select email from people) order by created", account, time.time())
 
-    def invite(self, account: str, name: str, email: str, role: str = "admin", days: int = 7) -> str:
-        """-> the word that opens the invitation, once. Inviting the same address again ends the link before."""
-        if self._one("select id from people where email=?", email.lower()):
+    def invite(self, account: str, name: str, email: str, role: str = "admin", days: int = 7, phone: str = "") -> str:
+        """-> the word that opens the invitation, once. Inviting the same address again ends the link before.
+        phone: with one, they are somebody here from now on, on WhatsApp, also when they never open the link."""
+        there = self._one("select id, account, password from people where email=?", email.lower())
+        if there and (there["password"] or there["account"] != account):
             raise ValueError("There is already an account with this email.")
+        if phone:
+            self.free_phone(account, phone, there["id"] if there else "")
+        if there:
+            self._do("update people set name=?, role=?" + (", phone=?" if phone else "") + " where id=?", name, role, *([phone] if phone else []), there["id"])
+        elif phone:
+            self._do("insert into people(id,account,name,email,password,created,role,phone) values(?,?,?,?,'',?,?,?)", secrets.token_hex(8), account, name, email.lower(), time.time(), role, phone)
         word = secrets.token_urlsafe(32)
         with self._lock, self._db:
             self._db.execute("delete from invites where account=? and email=? or expires<?", (account, email.lower(), time.time()))
@@ -208,6 +218,10 @@ class Store:
             i = self.invited(word)
             if not i:
                 return ""
+            if there := self._one("select id from people where email=? and account=? and password=''", i["email"], i["account"]):
+                self._db.execute("update people set password=? where id=?", (secret, there["id"]))
+                self._db.execute("delete from invites where email=?", (i["email"],))
+                return there["id"]
             pid = secrets.token_hex(8)
             try:
                 self._db.execute("insert into people(id,account,name,email,password,created,role) values(?,?,?,?,?,?,?)", (pid, i["account"], i["name"], i["email"], secret, time.time(), i["role"]))
@@ -216,12 +230,41 @@ class Store:
             self._db.execute("delete from invites where email=?", (i["email"],))
         return pid
 
+    def free_phone(self, account: str, phone: str, pid: str = "") -> None:
+        if self._one("select id from people where account=? and phone=? and id!=?", account, phone, pid):
+            raise ValueError("Someone here already has this phone.")
+
+    def by_phone(self, account: str, phone: str):
+        """Who this is, as it stands on the Users page."""
+        return self._one("select id, account, name, role from people where account=? and phone=? and phone!=''", account, phone)
+
+    def expect(self, account: str, iid: str, phone: str) -> bool:
+        """The phone of somebody who was invited and did not open the link yet: from now on they are somebody here, and the link still works. -> is there such an invitation"""
+        i = self._one("select * from invites where account=? and id=?", account, iid)
+        if i and phone:
+            self.free_phone(account, phone)
+            self._do("insert into people(id,account,name,email,password,created,role,phone) values(?,?,?,?,'',?,?,?)", secrets.token_hex(8), account, i["name"], i["email"], time.time(), i["role"], phone)
+        return bool(i)
+
+    def their_phone(self, account: str, pid: str, phone: str) -> None:
+        """The phone somebody writes from; "" for none. Any other phone of theirs is no longer them."""
+        if phone:
+            self.free_phone(account, phone, pid)
+        self._do("update people set phone=? where account=? and id=?", phone, account, pid)
+        for p in self._all("select employee from phones where person=? and phone!=?", pid, phone):
+            self.drop_phone(p["employee"], pid)
+
+    def spoke(self, pid: str) -> bool:
+        """Has this person written to an employee in private?"""
+        return bool(self._one("select 1 as x from messages where room=? and who='person'", pid))
+
     def role(self, account: str, pid: str, role: str) -> None:
         self._do("update people set role=? where account=? and id=? and id!=account", role, account, pid)
 
     def part(self, account: str, pid: str) -> None:
         """Someone no longer has access, from this moment; or an invitation ends. Whoever opened the company stays."""
         with self._lock, self._db:
+            self._db.execute("delete from invites where account=? and email=(select email from people where account=? and id=? and id!=account)", (account, account, pid))
             if self._db.execute("delete from people where account=? and id=? and id!=account", (account, pid)).rowcount:
                 self._db.execute("delete from logins where person=?", (pid,))
                 self._db.execute("delete from going where exists(select 1 from phones p where p.person=? and p.line=going.line and p.chat=going.chat)", (pid,))

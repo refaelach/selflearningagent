@@ -126,7 +126,11 @@ number of their own, for every customer. One number = one copy of the gateway se
 WhatsApp can ban it, and it sends up to 200 messages a day).
 - A new number: `POST /staff/whatsapp {"url", "number"}` with the staff key gives a word. `/#/whatsapp-setup/<word>` takes its two secrets, once, and
   shows the address to set as the gateway's `WEBHOOK_URL`. From then on the number is in stock, and the first employee someone connects gets it.
-- A customer presses Connect and sends the code that is already written: only that phone gets answers. Anyone else is ignored.
+- A customer presses Connect and sends the code that is already written: that connects the phone. After that, whoever stands on the Users page with a phone is known by it, with their role, without a code.
+- **Anyone else who writes** (`portal/outside.py`) gets help with everyday things, from the model alone, without tools. Each line the employee knows is judged once: only what a
+  business tells every customer is given to it, so what managers said and personal matters are not there to be talked out of it. What needs more goes to a manager
+  as a yes/no question, and the answer comes back to the same person, a no as well. At most 20 answers an hour and 40 a day for one person, 100 a day for all. Admins
+  see these chats in the list; to answer, they tell the employee in their own chat (`write_outside`). Nothing is learned from them. A switch on the Channels page turns it off.
 - Between 22:00 and 8:00 only answers and reminders go out; the rest waits for the morning.
 - In a group that the boss's phone is in too, whoever writes the employee's name or tags it gets an answer, and the photos and files
   just sent there go into its folder with that one call. The boss gets the employee itself; the others get
@@ -140,7 +144,8 @@ WhatsApp can ban it, and it sends up to 200 messages a day).
 
 **Users** (Settings → Users): an admin invites others with a link that works once, for a week, and they choose a password. An **admin** does
 everything, and can read the groups and the users' chats, but not another admin's private chat. A **user** only has a chat of their own with each
-employee. The one who opened the company can't be removed and stays an admin.
+employee. The one who opened the company can't be removed and stays an admin. The phone on this page decides who somebody is on WhatsApp, also before they opened
+their invitation. An admin who already has a private chat can only have it changed by themselves: the phone opens that chat.
 
 **The list of chats** (admins see several): beside the conversation on a computer, before it on a phone, with the last thing said, when, and a dot on
 what is new. Your own chat stays first. Every chat has an address of its own (`#/e/<employee>/chat/<room>`), so refresh and "back" work.
@@ -155,7 +160,7 @@ to be written in a group. She is one person behind them all: what she learns abo
 is used with everyone. What is obviously private (pay, health, someone leaving, a sale that wasn't announced, "between us") is written down nowhere and stays in
 the conversation it was said in, where only she can look it up. The model judges what is private; code drops a line only when the same sentence asks to keep it quiet. The employee's
 folder is one too: every admin can open it.
-Not there yet: a user's own phone on WhatsApp (one phone per employee), reminders by email to anyone but the first, a forgotten password.
+Not there yet: reminders by email to anyone but the first, a forgotten password.
 
 **Internet** (`portal/internet.py`): an employee searches the web and reads pages by itself, and gives a link to the source. The search is
 Amazon's (AgentCore Web Search, $7 per 1,000; at most 150 a day each); its index is weak in Hebrew, so it searches in English with the

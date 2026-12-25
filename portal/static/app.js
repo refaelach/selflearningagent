@@ -167,27 +167,33 @@ const ROLES = { admin: ['Admin', 'Hires, changes settings, and sees the groups a
 async function users() {
   const list = h('div'), made = h('div'), name = h('input', { id: 'who', dir: 'auto', required: true, maxLength: 60, placeholder: t('Name'), ariaLabel: t('Name') }),
     role = Object.entries(ROLES).map(([k, [name, about]]) => h('label.as', {}, h('input', { type: 'radio', name: 'role', value: k, checked: k === 'user' }), h('span', {}, t(name), h('small', {}, t(about))))),
-    email = h('input', { id: 'mail', type: 'email', dir: 'auto', required: true, maxLength: 200, placeholder: t('Email'), ariaLabel: t('Email') });
-  const invite = async (n, m, as) => {
-    const link = `${location.origin}/#/join/${(await api('people', { action: 'invite', name: n, email: m, role: as })).word}`;
+    email = h('input', { id: 'mail', type: 'email', dir: 'auto', required: true, maxLength: 200, placeholder: t('Email'), ariaLabel: t('Email') }),
+    tel = h('input', { id: 'tel', type: 'tel', dir: 'auto', maxLength: 30, placeholder: t('Phone, for WhatsApp'), ariaLabel: t('Phone, for WhatsApp') });
+  const invite = async (n, m, as, phone) => {
+    const link = `${location.origin}/#/join/${(await api('people', { action: 'invite', name: n, email: m, role: as, phone })).word}`;
     const words = t('Hi {name}, this is your link to {company}’s AI team. It works once, for a week:', { name: n, company: me.account.company }) + '\n' + link;
     made.replaceChildren(h('.made', {}, h('h2', {}, t('A link for {name}', { name: n })), h('p', {}, t('Send it only to them. Whoever opens it first gets in.')), h('p', { dir: 'ltr' }, h('bdi', {}, link)),
       h('.row', {}, h('a.go', { href: 'https://wa.me/?text=' + encodeURIComponent(words), target: '_blank', rel: 'noopener' }, t('Send on WhatsApp')), copy(() => link))));
     await draw(); made.scrollIntoView({ block: 'nearest' });
   };
   const remove = (x, ask) => act(async () => { if (await sure(ask, t('Remove'))) { await api('people', { action: 'remove', id: x.id }); made.replaceChildren(); await draw(); } });
+  const phone = (p, row) => {                     // the row turns into one box
+    const box = h('input', { type: 'tel', dir: 'ltr', maxLength: 30, value: p.phone ? '+' + p.phone : '', placeholder: '050-0000000', ariaLabel: t('Phone, for WhatsApp') });
+    row.replaceWith(h('form.learned.tel', { onsubmit: act(async () => { await api('people', { action: 'phone', id: p.id, phone: box.value }); await draw(); }) }, box, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); box.focus();
+  };
   const draw = async () => {
     const all = await api('people');
-    list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.name && h('bdi', {}, p.email), p.name && ' ', p.me ? t('This is you') : p.first ? t('Opened the company') : t(ROLES[p.role][0]))),
+    list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.name && h('bdi', {}, p.email), p.name && ' ', p.me ? t('This is you') : p.first ? t('Opened the company') : t(ROLES[p.role][0]), !p.joined && ' · ' + t('Invitation open'), p.phone && [' · ', h('bdi', { dir: 'ltr' }, '+' + p.phone)])),
+      h('button.link', { onclick: ev => phone(p, ev.currentTarget.closest('.learned')) }, t(p.phone ? 'Change phone' : 'Add phone')), !p.joined && h('button.link', { onclick: act(() => invite(p.name, p.email, p.role)) }, t('New link')),
       !p.me && !p.first && h('button.link', { onclick: act(async () => { const to = p.role === 'admin' ? 'user' : 'admin'; if (await sure(t(to === 'admin' ? 'Make {name} an admin? They will be able to do everything here.' : 'Make {name} a user? They will only have a chat of their own.', { name: p.name }), t('Change'))) { await api('people', { action: 'role', id: p.id, role: to }); await draw(); } }) }, t(p.role === 'admin' ? 'Make user' : 'Make admin')),
       !p.me && !p.first && h('button.link', { onclick: remove(p, t('Remove {name}? They will be logged out right away.', { name: p.name })) }, t('Remove')))),
       ...all.invites.map(i => h('.learned', {}, h('.line', {}, auto(i.name), h('small', {}, h('bdi', {}, i.email), ' ', t(ROLES[i.role][0]), ' · ', t('Invitation open'))),
-        h('button.link', { onclick: act(() => invite(i.name, i.email, i.role)) }, t('New link')), h('button.link', { onclick: remove(i, t('Remove the invitation for {name}?', { name: i.name })) }, t('Remove')))));
+        h('button.link', { onclick: ev => phone(i, ev.currentTarget.closest('.learned')) }, t('Add phone')), h('button.link', { onclick: act(() => invite(i.name, i.email, i.role)) }, t('New link')), h('button.link', { onclick: remove(i, t('Remove the invitation for {name}?', { name: i.name })) }, t('Remove')))));
   };
   await draw();
   show(h('.half', {}, h('.words', {}, h('.top', {}, home(), h('span.end'), other(), out()), settings('people'),
-    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a private chat with each employee. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), list,
-      h('form.invite', { onsubmit: act(async () => { await invite(name.value.trim(), email.value.trim(), document.querySelector('[name=role]:checked').value); name.value = email.value = ''; }) }, h('h2', {}, t('Invite someone')), name, email, ...role, h('.row', {}, h('button.go', {}, t('Create a link')))), made)), wall()));
+    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a private chat with each employee. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), h('p', {}, t('On WhatsApp, employees know people by the phone that stands here. Anyone else gets help with everyday things only.')), list,
+      h('form.invite', { onsubmit: act(async () => { await invite(name.value.trim(), email.value.trim(), document.querySelector('[name=role]:checked').value, tel.value); name.value = email.value = tel.value = ''; }) }, h('h2', {}, t('Invite someone')), name, email, tel, ...role, h('.row', {}, h('button.go', {}, t('Create a link')))), made)), wall()));
 }
 async function joinIn(word) {                    // the page an invitation opens
   const i = await api('join', { word }), box = h('input', { id: 'password', type: 'password', required: true, minLength: 8, dir: 'auto', autocomplete: 'new-password' });

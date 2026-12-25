@@ -54,6 +54,7 @@ def test_anyone_who_writes_gets_an_answer_and_admins_see_it(open_):
     seen = web.get(f"/api/employees/{eid}/messages?room={THERE}").json()
     assert [(m["who"], m["writer"]) for m in seen] == [("person", "Dana Levi"), ("employee", "")]
     writes(o, g, web, "Thanks! And on Friday?")
+    assert f"<now>\n{o.clock.says(time.time(), o.whatsapp.zone(o.store.employee(eid)))[:6]}" in prompts(o)[-1]
     assert "- Dana Levi: Hi, until when are you open?\n- You: Hi, it's Noa. Until five." in prompts(o)[-1] and "Dana Levi: Thanks! And on Friday?" in prompts(o)[-1]
     assert not o.store.circles(eid) and not o.whatsapp.groups(eid)                                # it is not a group
 
@@ -233,3 +234,86 @@ def test_when_nobody_is_connected_any_more_they_get_no_answer(open_):
     g.sent.clear()
     writes(o, g, web, "Still there?")
     assert not g.sent and THERE in json.dumps(web.get(f"/api/employees/{eid}").json()["rooms"])
+
+
+# ---- who is who: the Users page says it ----
+
+def add_person(web, name="Yoni", email="yoni@x.example", role="admin", phone="054-111-1111"):
+    return web.post("/api/people", json={"action": "invite", "name": name, "email": email, "role": role, "phone": phone})
+
+
+def test_an_admin_on_the_users_page_is_known_by_the_phone(open_):
+    o, g, eid, web = open_
+    word = add_person(web).json()["word"]
+    p = web.get("/api/people").json()
+    assert not p["invites"] and [(x["name"], x["phone"], x["joined"]) for x in p["people"]][1] == ("Yoni", "972541111111", 0)
+    spoken = len(o.building.desk(eid).said or [])
+    writes(o, g, web, "Hi, what's on today?")                                                    # no code, nothing pressed
+    said = o.building.desk(eid).said
+    assert len(said) == spoken + 1 and "[From Yoni, who also manages you" in said[-1][1] and not prompts(o) and len(g.texts(OMER)) == 1
+    yoni = p["people"][1]["id"]
+    assert o.talk(eid, 0, yoni)[-1]["who"] == "employee" and not o.store.guests(eid)
+    assert web.post("/api/login", json={"email": "yoni@x.example", "password": ""}).status_code == 403
+    assert web.post("/api/join", json={"word": word, "password": "long enough"}).status_code == 200    # and later they open the site: the same person
+    assert o.store.check_password("yoni@x.example", "long enough") == yoni
+
+
+def test_a_user_on_the_page_gets_what_a_user_gets(open_):
+    o, g, eid, web = open_
+    add_person(web, role="user")
+    writes(o, g, web, "Hi")
+    assert "does not manage you" in o.building.desk(eid).said[-1][1]
+
+
+def test_an_admin_in_a_group_needs_no_code_either(open_):
+    o, g, eid, web = open_
+    add_person(web)
+    says(o)
+    room(o, g, web, "Noa, what's open?", who={"id": "55@lid", "phone": "972541111111", "name": "whoever"})
+    assert not guests(o) and "Yoni, who also manages you" in o.building.desk(eid).said[-1][1]
+
+
+def test_a_name_is_not_enough_and_a_removed_person_is_a_stranger(open_):
+    o, g, eid, web = open_
+    add_person(web, phone="0529999999")
+    writes(o, g, web, "Hi, it's Yoni", chat_name="Yoni")
+    assert len(prompts(o)) == 1
+    yoni = web.get("/api/people").json()["people"][1]["id"]
+    assert web.post("/api/people", json={"action": "phone", "id": yoni, "phone": "+972 54 111 1111"}).status_code == 200
+    writes(o, g, web, "And now?")
+    assert len(prompts(o)) == 1
+    web.post("/api/people", json={"action": "remove", "id": yoni})
+    writes(o, g, web, "Still me")
+    assert len(prompts(o)) == 2 and not web.get("/api/people").json()["people"][1:]
+
+
+def test_nobody_can_point_another_admins_private_chat_at_their_own_phone(open_):
+    o, g, eid, web = open_
+    add_person(web)
+    yoni = web.get("/api/people").json()["people"][1]["id"]
+    writes(o, g, web, "Between us, I'm leaving")
+    r = web.post("/api/people", json={"action": "phone", "id": yoni, "phone": "0500000009"})
+    assert r.status_code == 400 and "only they" in r.json()["error"] and o.store.person(yoni)["phone"] == "972541111111"
+    assert web.post("/api/people", json={"action": "phone", "id": "nope", "phone": "0500000009"}).status_code == 404
+
+
+def test_phones_are_checked_and_belong_to_one(open_):
+    o, g, eid, web = open_
+    assert add_person(web, phone="12").status_code == 400 and add_person(web, phone="+972521234567").json()["error"] == "Someone here already has this phone."
+    assert web.get("/api/people").json()["people"][0]["phone"] == "972521234567"                    # the one that was connected with a code
+    web.post(f"/api/employees/{eid}/whatsapp/off", json={})
+    assert web.get("/api/people").json()["people"][0]["phone"] == "" and not web.get(f"/api/employees/{eid}").json()["whatsapp"]["on"]
+    come(o, g, web, MAYA, "Hi")
+    assert not o.store.phone(eid)                                                                    # off stays off
+
+
+def test_a_phone_for_someone_who_did_not_open_the_invitation_yet(open_):
+    o, g, eid, web = open_
+    word = add_person(web, phone="").json()["word"]
+    i = web.get("/api/people").json()["invites"][0]["id"]
+    assert web.post("/api/people", json={"action": "phone", "id": i, "phone": "054-1111111"}).status_code == 200
+    writes(o, g, web, "Hi")
+    p = web.get("/api/people").json()
+    assert "Yoni, who also manages you" in o.building.desk(eid).said[-1][1] and not p["invites"] and p["people"][1]["phone"] == "972541111111"
+    assert web.post("/api/join", json={"word": word, "password": "long enough"}).status_code == 200       # the link that was sent still works
+    assert o.store.check_password("yoni@x.example", "long enough") == p["people"][1]["id"]

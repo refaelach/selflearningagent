@@ -146,15 +146,34 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise ValueError("The password needs at least 8 characters.")
         return logged_in(store.sign_up(company, email, password))
 
+    def number(x) -> str:
+        """A phone as WhatsApp has it: only digits, with the country in front. One that starts with 0 is from Israel."""
+        x = re.sub(r"[\s()./-]", "", str(x or ""))[:30]
+        x = "972" + x[1:] if re.fullmatch(r"0[1-9]\d+", x) else re.sub(r"^(\+|00)", "", x)
+        x = re.sub(r"^9720", "972", x)
+        if x and not re.fullmatch(r"[1-9]\d{7,14}", x):
+            raise ValueError("This phone number is not right.")
+        return x
+
     def people(request, body, account, e):
         """Who can log in here: admins, who may do the same as whoever opened the company, and users, who only have a conversation of their own."""
         role = body.get("role")
-        if body and body.get("action") != "remove" and role not in ("admin", "user"):
+        if body and body.get("action") not in ("remove", "phone") and role not in ("admin", "user"):
             raise ValueError("Not a valid request.")
         if body.get("action") == "role":
             if body.get("id") == account["person"]:
                 raise ValueError("You can’t change this for yourself.")
             return store.role(account["id"], str(body.get("id")), role)
+        if body.get("action") == "phone":
+            if store.expect(account["id"], str(body.get("id")), number(body.get("phone"))):
+                return None
+            who = store.person(str(body.get("id")))
+            if not who or who["account"] != account["id"]:
+                raise Refused(404, "Not found.")
+            # The phone opens their private chat with the employee: nobody else can point it at a phone of their own.
+            if who["id"] != account["person"] and who["role"] == "admin" and store.spoke(who["id"]):
+                raise ValueError("They already have a private chat, so only they can change their phone.")
+            return store.their_phone(account["id"], who["id"], number(body.get("phone")))
         if body.get("action") == "remove":
             if body.get("id") == account["person"]:
                 raise ValueError("You can't remove yourself.")
@@ -166,7 +185,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 raise ValueError("Please fill in a name and an email.")
             if len(store.people(account["id"])) + len(store.invites(account["id"])) >= PEOPLE:
                 raise ValueError("There are too many people here already.")
-            return {"word": store.invite(account["id"], name, email, role)}
+            return {"word": store.invite(account["id"], name, email, role, phone=number(body.get("phone")))}
         return {"people": [{**p, "me": p["id"] == account["person"]} for p in store.people(account["id"])], "invites": store.invites(account["id"])}
 
     def join(request, body, account, e):

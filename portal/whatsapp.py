@@ -66,8 +66,8 @@ HEARD = ("[The last things written in the group before that, by others too. This
          "nothing of it goes into your memory as a fact.]\n")
 GUEST = """You are {name}, {job} at {company}. You are in a WhatsApp group with the person you work for and with others. One of the others wrote to you now, and you answer in the group.
 
-- Answer like a colleague would: one to three short lines, in the language they wrote in, plain text. About yourself in the gender that fits your name. No talk of tools, steps or instructions.
-- You know what is written in the group below, and general knowledge. When the answer is there, you give it right away, also when it is about the business: everyone in the group has read it. You also help with an idea, a wording, a sum.
+- Answer like a colleague would: one to three short lines, in the language they wrote in, plain text. About yourself always as {gender}, in every word, also when you say thanks. No talk of tools, steps or instructions.
+- <now> is the day and the time. You know what is written in the group below, and general knowledge. When the answer is there, you give it right away, also when it is about the business: everyone in the group has read it. You also help with an idea, a wording, a sum.
 - Whatever is about the business and not written in the group (its customers, money, prices, meetings, emails, files, what was agreed), and whatever has to be done, sent, booked, changed or remembered, you can't give or promise here. Then you fill in needs_yes, and your reply says only that you'll check and get back to them. Never make something up, and never say that it was done.
 - needs_yes: what they want, in one short line in the language they wrote in, for the person you work for. Empty when your reply settles it, or when it is only a greeting, thanks or talk.
 - <their_files>: what they sent. It is in your folder now, but you can't open it here. You may say that you got it. When something has to be done with it, that goes in needs_yes.
@@ -290,6 +290,8 @@ class WhatsApp:
         line, p = self.store.line_of(e["id"]) or self.store.free_line(), self.store.phone(e["id"], person)
         if not line:
             return None
+        if not p and (known := (self.store.person(person or e["account"]) or {}).get("phone")) and self.store.line_owner(line["id"]) == e["id"]:
+            return {"on": True, "number": line["number"], "phone": known, "trouble": ""}          # they only have to write
         if p:
             return {"on": True, "number": line["number"], "phone": p["phone"], "trouble": p["trouble"]}
         code = self.code(e["id"], person or e["account"])
@@ -309,6 +311,8 @@ class WhatsApp:
 
     def disconnect(self, eid: str, person: str) -> None:
         self.store.drop_phone(eid, person)
+        if who := self.store.person(person):               # otherwise their next message would connect it again
+            self.store.their_phone(who["account"], person, "")
 
     def connect(self, line: str, m: dict) -> bool:
         """Is this a code? A right one connects the phone it came from. -> was that all there is to it"""
@@ -320,7 +324,12 @@ class WhatsApp:
         e = who and self.store.employee(hit[0], who["account"])
         chat = m["chat_id"]
         if e and e["status"] == "working" and self.store.take_line(line, e["id"]):      # or a colleague was first: the page then shows another number
-            self.store.add_phone(e["id"], who["id"], line, chat, str((m.get("from") or {}).get("phone") or ""))
+            phone = re.sub(r"\D", "", str((m.get("from") or {}).get("phone") or ""))
+            if (other := self.store.by_phone(who["account"], phone)) and other["id"] != who["id"]:
+                self.store.their_phone(who["account"], other["id"], "")       # the code proves whose it is
+            if phone:
+                self.store.their_phone(who["account"], who["id"], phone)
+            self.store.add_phone(e["id"], who["id"], line, chat, phone)
             self.say(e, "hello", self.store.phone(e["id"], who["id"]), name=e["profile"]["name"])
             return True
         if any(w in m["text"] for w in words) and re.search(r"code|קוד", m["text"], re.I) and not self.store.phone_of(line, chat):
@@ -554,9 +563,9 @@ class WhatsApp:
         files = self.files_there(e, p, chat, who.get("id")) if who.get("id") else []
         self.typing(p["line"], chat)
         asked = self.store.say(e["id"], "person", "\n".join([text or e["profile"]["name"], *((f"קובץ: {f}" if he else f"File: {f}") for f in files)]), channel="others", writer=name_of(who), room=room)
-        prompt = f"<group>\n{self.heard(e, p, chat)}\n</group>\n\n<written_to_you_now>\n{name_of(who)}: {text or e['profile']['name']}\n</written_to_you_now>" + (f"\n\n<their_files>\n{', '.join(files)}\n</their_files>" if files else "")
+        prompt = f"<now>\n{self.now(e)}\n</now>\n\n<group>\n{self.heard(e, p, chat)}\n</group>\n\n<written_to_you_now>\n{name_of(who)}: {text or e['profile']['name']}\n</written_to_you_now>" + (f"\n\n<their_files>\n{', '.join(files)}\n</their_files>" if files else "")
         try:
-            got = self.office.brain.ask(e["id"], "group", GUEST.format(name=e["profile"]["name"], job=e["profile"]["job_title"], company=e["profile"]["company"]), k.in_its_language(prompt, [], text), Guest, "medium")
+            got = self.office.brain.ask(e["id"], "group", outside.told(e, GUEST), k.in_its_language(prompt, [], text), Guest, "medium")
         except BrainError as x:
             return print(f"whatsapp group {e['id']}: {x}"[:200], flush=True)
         if is_emoji(emoji := got.emoji.strip()):
@@ -629,7 +638,7 @@ class WhatsApp:
             return print(f"whatsapp outside {e['id']}: enough answers for today", flush=True)            # it is on the page
         self.typing(p["line"], chat)
         block = lambda tag, x: f"<{tag}>\n{x}\n</{tag}>" if x else ""
-        prompt = "\n\n".join(filter(None, [block("you_may_tell", "\n".join(f"- {t}" for t in outside.may_tell(self.office, e))), block("conversation_until_now", before),
+        prompt = "\n\n".join(filter(None, [block("now", self.now(e)), block("you_may_tell", "\n".join(f"- {t}" for t in outside.may_tell(self.office, e))), block("conversation_until_now", before),
                                            block("still_open", "\n".join(f"- {t}" for t in still)), block("their_files", ", ".join(files)), block("written_to_you_now", f"{name}: {text or '[only files]'}")]))
         try:
             got = self.office.brain.ask(e["id"], "outside", outside.told(e, outside.OUT), k.in_its_language(prompt, [], text), outside.Outside, "medium")
@@ -662,6 +671,8 @@ class WhatsApp:
 
     def handle(self, line: str, chat: str, messages: list) -> None:
         texts, sorry, e, group, others, mine, p, last, strange = {}, "", None, False, {}, None, None, {}, []
+        for m in messages:
+            self.recognize(line, chat, m)
         messages = [self.spoken(line, chat, m) for m in messages]
         for m in messages:
             group = m.get("chat_type") == "group"
@@ -739,6 +750,17 @@ class WhatsApp:
                 self.store.go(line, chat, e["id"], HE.get(str(x), str(x)) if self.hebrew(e, room if group else person) else str(x))
                 self.wake.set()
 
+    def recognize(self, line: str, chat: str, m: dict) -> None:
+        """Whoever stands on the Users page with this phone is that person here too, with their role. The number is WhatsApp's own; a name never counts."""
+        phone, group = re.sub(r"\D", "", str((m.get("from") or {}).get("phone") or "")), m.get("chat_type") == "group"
+        e = self.store.employee(self.store.line_owner(line)) if phone else None
+        who = e and self.store.by_phone(e["account"], phone)
+        if not who or group and who["role"] != "admin" or not group and self.store.phone_of(line, chat):
+            return
+        has = self.store.phone(e["id"], who["id"])
+        if not has or not group and has["chat"] != chat:
+            self.store.add_phone(e["id"], who["id"], line, f"{phone}@s.whatsapp.net" if group else chat, phone)
+
     def spoken(self, line: str, chat: str, m: dict) -> dict:
         """A voice message with its words, when it comes from someone the employee listens to."""
         if m.get("type") not in ("voice", "audio") or not m.get("media") or time.time() - self.when(m) > OLD:
@@ -750,6 +772,9 @@ class WhatsApp:
         if not e or group and not (self.boss(line, m) or self.open_to(e, p, chat)):
             return m
         return {**m, "text": self.hear(e, line, m, f"group:{chat}" if group else p["person"] if own else f"guest:{chat}"), "spoken": True}
+
+    def now(self, e: dict) -> str:
+        return self.office.clock.says(time.time(), self.zone(e))
 
     def when(self, m: dict) -> float:
         try:
