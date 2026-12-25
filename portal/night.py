@@ -48,16 +48,20 @@ class New(Shape):
     quote: str
 
 
-class Answered(Shape):
-    id: str
+class Part(Shape):
+    asks: str
+    known_from: str
     quote: str
-    line: str
-    still_open: str
+
+
+class Asked(Shape):
+    id: str
+    parts: list[Part]
 
 
 class Notes(Shape):
     new: list[New]
-    answered: list[Answered]
+    open_questions: list[Asked]
 
 
 class Question(Shape):
@@ -127,14 +131,16 @@ people, how things must be done, how people like things, and which file, list or
 only, and what you did or said yourself unless it is now how things are done here. When something contradicts a handbook line, leave it out: you go over that later.
 - One short sentence per line, understandable by itself, with names instead of "she" or "they". Full numbers, dates and addresses, exactly as given. Never guess one.
 - quote for new: the exact words a person (not you) wrote, copied letter for letter, in the original language.
-- answered: go over every handbook line of kind "open", one by one. Is it settled, or a part of it: by what someone said, by what was done together in \
-this conversation, or by another line of the handbook that you know by now? Then it goes here. id is the line's id. quote is the exact words of the conversation \
-that settle it, from either side, or "" when it was a handbook line; line is that line's id, or "". What the answer is goes into new as well, when it is not known yet.
-- still_open: many of these lines ask two things. When only one is settled, write here the question that is left, alone, in the line's own language, with \
-nothing added to it. "" when nothing is left to ask.
+- open_questions: every handbook line of kind "open", all of them, each time. id is the line's id. parts: the separate things it asks, one by one, usually one or \
+two. For each part:
+  - asks: that part alone, as a full question that is understandable by itself, in the line's own language and words, with nothing added.
+  - known_from: the id of the handbook line, or the name of the file in files, that answers it by now, whenever you learned it. A list or file that is kept for \
+something answers how or where that is written down. "" when none does.
+  - quote: when this conversation answers it, by what someone said or by what was done together: the exact words, from either side. Otherwise "".
+  Both are "" when the part is still open. Somewhat related is not an answer. What someone answered now goes into new as well, when it is not known yet.
 - struck_out: the person corrected or deleted these. Never write them down again, in any wording.
 - Never write down passwords, card numbers or anything about someone's health.
-Few good lines are better than many. Often there is nothing: then both lists are empty. Write in the language of the conversation."""
+Few good lines are better than many. Often there is nothing new: then that list is empty. Write in the language of the conversation."""
 
 QUIZ = """You write a short test for an office employee, to see whether they remember what they should. You \
 get the handbook as it was this morning and today's conversation.
@@ -326,21 +332,25 @@ def note(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda 
     p, items = e["profile"], e["knowledge"]
     everything = items + e.get("shared", [])
     day, said = day_text(messages, p["name"]), [m["text"] for m in messages if m["who"] == "person"]
-    struck = p.get("struck", [])
+    struck, files = p.get("struck", []), [f["name"] for f in e.get("made", [])]
     review = brain.ask(e["id"], "note", NOTE.format(name=p["name"], job=f"{p['job_title']} at {p['company']}"),
                        f"<handbook>\n{listed(everything)}\n</handbook>\n\n<notebook>\n" + ("\n".join(f"- {t}" for t in notebook) or "(empty)")
                        + "\n</notebook>\n\n<struck_out>\n" + ("\n".join(f"- {t}" for t in struck) or "(none)")
-                       + f"\n</struck_out>\n\n<conversation>\n{day}\n</conversation>" + k.write_in(" ".join(said)), Notes, "medium")
+                       + "\n</struck_out>\n\n<files>\n" + ("\n".join(f"- {t}" for t in files) or "(none)")
+                       + f"\n</files>\n\n<conversation>\n{day}\n</conversation>" + k.write_in(" ".join(said)), Notes, "medium")
     waiting = {i["id"]: i for i in items if i["kind"] == "open"}
-    known_lines = {i["id"] for i in everything if i["kind"] != "open"}
-    done = {c.id: " ".join(c.still_open.split()) for c in review.answered
-            if c.id in waiting and (c.line in known_lines or k.said(c.quote, [m["text"] for m in messages]))}
-    bad = scan(list(done.values()))
+    known_from = {i["id"] for i in everything if i["kind"] != "open"} | set(files)
+    left = {}                                   # what is still asked of each open line that got an answer, whole or in part
+    for q in review.open_questions:
+        rest = [" ".join(p.asks.split()) for p in q.parts if p.known_from not in known_from and not k.said(p.quote, [m["text"] for m in messages])]
+        if q.id in waiting and len(rest) < len(q.parts):
+            left[q.id] = " ".join(rest)
+    bad = scan(list(left.values()))
     # What is left of a question is a part of it: anything longer is another question, and then the line stays as it was.
-    left = {n: waiting[n]["text"] if i in bad or k.secret(text) or len(text) > len(waiting[n]["text"]) + 20 else text
-            for i, (n, text) in enumerate(done.items()) if text}
+    left = {n: waiting[n]["text"] if i in bad or k.secret(text) or len(text) > len(waiting[n]["text"]) + 30 else text
+            for i, (n, text) in enumerate(left.items())}
     new = Review(changes=[Change(action="add", target="", kind=c.kind, text=c.text, quote=c.quote, everyone=False) for c in review.new], notes=[], summary="")
     known = {k.flat(t) for t in notebook}
     new.changes = [c for c in new.changes if k.flat(c.text) not in known]
     out, _, _ = apply(everything, new, said, f"night {date}", scan, struck, e["id"])
-    return [{**i, "text": left[i["id"]]} if i["id"] in left else i for i in out if not k.is_for_all(i) and (i["id"] in left or i["id"] not in done)]
+    return [{**i, "text": left.get(i["id"], i["text"])} for i in out if not k.is_for_all(i) and left.get(i["id"], "open")]
