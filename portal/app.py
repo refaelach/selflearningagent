@@ -302,8 +302,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return office.let_go(e["id"])
         if request.method != "GET":
             raise Refused(403, "Only an admin can do this.")
-        rooms = office.rooms(e, person)
-        mine = {"rooms": rooms, "whatsapp": office.whatsapp.view(e, person) if e["status"] == "working" else None}
+        mine = {"rooms": office.chats(e, person), "whatsapp": office.whatsapp.view(e, person) if e["status"] == "working" else None}
         if not admin:
             return {**card(e), **mine}
         return {**card(e), **mine, "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
@@ -447,6 +446,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise Refused(404, "Not found.")
         if after == "0":
             office.wake(e["id"])
+        if request.query_params.get("seen"):           # it is on their screen
+            store.saw(account["person"], e["id"], room)
         after = int(after) if after.isdigit() else 0
         asks = store.asks(e["id"], after)
         return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel", "writer")},
@@ -512,6 +513,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
         Route(one + "/how-tos", api(how_tos), methods=["POST"]),
         Route(one + "/messages", api(messages, user=True)),
+        Route(one + "/rooms", api(lambda r, b, a, e: office.chats(e, a["person"]), user=True)),
         Route(one + "/waiting", api(take_back, user=True), methods=["POST"]),
         Route(one + "/google", api(google), methods=["POST"]),
         Route(one + "/plans", api(cancel_plan), methods=["POST"]),

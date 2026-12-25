@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from portal import knowledge as k, voice
+from portal import hire, knowledge as k, voice
 from portal.brain import BrainError, Shape
 
 TOGETHER, LONGEST = 3, 12           # seconds: people send one thought in several messages; how long it waits for more
@@ -378,8 +378,8 @@ class WhatsApp:
         return bool(m.get("media")) and m.get("type") not in ("voice", "audio", "sticker") and 0 <= self.when(m) - self.calls.get(by, 0) < MORE
 
     def by_name(self, e: dict, m: dict) -> bool:
-        text, name = m.get("text") or "", re.escape(e["profile"].get("name", ""))
-        if m.get("mentions_me") or name and re.search(rf"(?<!\w){name}(?!\w)", text, re.I):
+        text, name = m.get("text") or "", "|".join(map(re.escape, filter(None, hire.spellings(e["profile"].get("name", "")))))
+        if m.get("mentions_me") or name and re.search(rf"(?<!\w)(?:{name})(?!\w)", text, re.I):
             return True
         quoted = " ".join(str((m.get("reply_to") or {}).get("text") or "").split())[:60]                      # an answer to something the employee wrote
         return len(quoted) > 5 and any(" ".join(plain(x["text"]).split()).startswith(quoted)

@@ -62,6 +62,7 @@ create table if not exists phones(
 create table if not exists lines(
   id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
   employee text not null default '', created real);
+create table if not exists seen(person text not null, employee text not null, room text not null, last integer not null, primary key(person, employee, room));
 create table if not exists circles(line text not null, chat text not null, employee text not null, created real, person text not null default '', name text not null default '', primary key(line, chat));
 create table if not exists kept(line text not null, seq integer not null, employee text not null, name text not null, primary key(line, seq));
 create table if not exists came(line text not null, seq integer not null, chat text not null, message text not null, at real not null, done integer not null default 0,
@@ -95,6 +96,7 @@ class Store:
             self._db.execute("pragma journal_mode=wal")
             if (old := [c["name"] for c in self._db.execute("pragma table_info(phones)")]) and "person" not in old:        # from when an employee had one phone
                 self._db.execute("alter table phones rename to one_phone")
+            seen = self._db.execute("select 1 from sqlite_master where name='seen'").fetchone()
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
@@ -112,6 +114,8 @@ class Store:
             for table in ("messages", "waiting"):
                 self._db.execute(f"update {table} set room=case when channel like 'group:%' then channel else coalesce({whose},'') end where room=''")
             self._db.execute(f"update planned set room=coalesce({whose},'') where room=''")
+            if not seen:                               # nothing from before this was kept is new
+                self._db.execute("insert into seen select p.id,m.employee,m.room,max(m.id) from messages m join employees e on e.id=m.employee join people p on p.account=e.account group by p.id,m.employee,m.room")
             if self._db.execute("select 1 from sqlite_master where name='one_phone'").fetchone():
                 self._db.execute(f"insert into phones select employee,{whose},line,chat,phone,asking,asked,owes,trouble,created from one_phone")
                 self._db.execute("drop table one_phone")
@@ -213,6 +217,7 @@ class Store:
                 self._db.execute("delete from logins where person=?", (pid,))
                 self._db.execute("delete from going where exists(select 1 from phones p where p.person=? and p.line=going.line and p.chat=going.chat)", (pid,))
                 self._db.execute("delete from phones where person=?", (pid,))
+                self._db.execute("delete from seen where person=?", (pid,))
                 self._db.execute("delete from planned where room=?", (pid,))
                 self._db.execute("delete from waiting where person=? or room=?", (pid, pid))
                 self._db.execute("update circles set person='' where person=?", (pid,))
@@ -291,7 +296,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
@@ -608,6 +613,24 @@ class Store:
         if room is None:
             return self._all("select * from (select * from messages where employee=? and id>? order by id desc limit ?) order by id", eid, after, limit)
         return self._all("select * from (select * from messages where employee=? and id>? and room=" + self.WHOSE + " order by id desc limit ?) order by id", eid, after, room, eid, limit)
+
+    def saw(self, person: str, eid: str, room: str) -> None:
+        """This person has this conversation in front of them. What is still being written they have not read."""
+        here = "from messages where employee=? and room=?"
+        last = self._one(f"select coalesce((select min(id)-1 {here} and status='typing'), (select max(id) {here}), 0) as n", eid, room, eid, room)["n"]
+        self._do("insert into seen(person,employee,room,last) values(?,?,?,?) on conflict(person,employee,room) do update set last=excluded.last where excluded.last>last", person, eid, room, last)
+
+    def lasts(self, eid: str) -> dict:
+        """The last thing said in every conversation."""
+        return {m["room"]: m for m in self._all("select room,id,who,writer,created,substr(text,1,400) as text from messages where id in "
+                                                "(select max(id) from messages where employee=? and status='done' and text!='' group by room)", eid)}
+
+    def unseen(self, eid: str, person: str, name: str) -> set:
+        """The conversations with something new for this person: in their own what the employee wrote, unless it was on WhatsApp, where they read it;
+        in another one what somebody else asked."""
+        return {r["room"] for r in self._all("select distinct m.room from messages m left join seen s on s.person=? and s.employee=m.employee and s.room=m.room "
+                                             "where m.employee=? and m.status='done' and m.id>coalesce(s.last,0) and case when m.room=? then m.who='employee' and m.channel!='whatsapp' "
+                                             "else m.who='person' and m.writer!=? end", person, eid, person, name)}
 
     def message(self, eid: str, mid: int):
         return self._one("select * from messages where employee=? and id=?", eid, mid)

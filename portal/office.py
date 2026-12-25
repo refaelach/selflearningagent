@@ -322,6 +322,13 @@ class Office:
             out += [{"id": p["id"], "kind": "user", "with": [p["name"]]} for p in self.store.people(e["account"]) if p["role"] != "admin"]
         return out
 
+    def chats(self, e: dict, person: str) -> list:
+        """The same as a list to choose from: with the last thing said in each and whether it is new. Their own first, then by what happened last."""
+        person = person or e["account"]
+        last, new = self.store.lasts(e["id"]), self.store.unseen(e["id"], person, (self.store.person(person) or {}).get("name", ""))
+        own, *others = [{**r, "last": last.get(r["id"]), "new": r["id"] in new} for r in self.rooms(e, person)]
+        return [own, *sorted((r for r in others if r["last"]), key=lambda r: -r["last"]["id"])]
+
     # ---- talking ----
 
     def wake(self, eid: str) -> None:

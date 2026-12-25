@@ -142,6 +142,9 @@ WhatsApp can ban it, and it sends up to 200 messages a day).
 everything, and can read the groups and the users' chats, but not another admin's private chat. A **user** only has a chat of their own with each
 employee. The one who opened the company can't be removed and stays an admin.
 
+**The list of chats** (admins see several): beside the conversation on a computer, before it on a phone, with the last thing said, when, and a dot on
+what is new. Your own chat stays first. Every chat has an address of its own (`#/e/<employee>/chat/<room>`), so refresh and "back" work.
+
 **Separate chats**: every person has a private chat with an employee, the same one on the site and on their WhatsApp, and every WhatsApp group is a chat
 of its own (read-only on the site). Each is a separate Hermes session. Answers, reminders and approvals come where they were asked for; an employee writes
 privately to someone from a group only when asked to, or when it isn't for the group. She is one person behind them all: what she learns about the work

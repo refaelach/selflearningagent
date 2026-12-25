@@ -237,7 +237,7 @@ const home = () => h('button.back', { onclick: () => go('/'), ariaLabel: t('Team
 
 // ---- one employee ----
 const TABS = { chat: 'Chat', know: 'What {name} knows', tools: 'Tools', channels: 'Channels' };
-async function employee(id, tab) {
+async function employee(id, tab, room) {
   const e = await api('employees/' + id);
   near = id;
   if (e.status === 'writing') {
@@ -257,7 +257,7 @@ async function employee(id, tab) {
   show(h(`.desk.c${e.face}`, {}, h('.side.moving', {}, home(), h('div', {}, h('.name', {}, auto(e.name)), h('.role', {}, auto(e.job_title))),
     ready && h('nav', {}, tabs.map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e)))),
     face(e.face)), paper));
-  await (ready ? { chat, know, tools, channels }[tab] : review)(e, paper);
+  await (ready ? { chat, know, tools, channels }[tab] : review)(e, paper, room);
 }
 // Someone new gets a computer, opens the company's folder and reads about the company. A line is ticked when it has happened.
 function mac(e, company) {                       // a new laptop: it opens, signs them in, opens the folder, takes notes
@@ -594,11 +594,37 @@ function askCard(e, a, then) {
     open && (a.what.power ? [h('p.note', {}, t('“Always” means:'), ' ', t(POWERS[a.what.power])), h('.row', {}, h('button.go', { onclick: say(true, true) }, t('Yes, always')), h('button.link', { onclick: say(true) }, t('Just this once')), h('button.link', { onclick: say(false) }, t('No')))]
       : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
 }
-const rooms = {};                               // which conversation is open, for each employee: their own, until they pick another
-const called = r => r.kind === 'own' ? t('Private chat') : r.kind === 'group' ? r.name || [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0];       // until the gateway tells what a group is called: who is in it
-async function chat(e, paper) {
-  const room = e.rooms.find(r => r.id === rooms[e.id]) || e.rooms[0], own = room.kind === 'own', at = after => `employees/${e.id}/messages?after=${after}&room=${encodeURIComponent(room.id)}`;
-  if (e.rooms.length > 1) paper.append(h('nav.rooms', { ariaLabel: t('Chats') }, e.rooms.map(r => h('button' + (r === room ? '.on' : ''), { dir: 'auto', ariaCurrent: r === room ? 'true' : null, onclick: () => { rooms[e.id] = r.id; route(); } }, called(r)))));
+const called = r => r.kind === 'own' ? t('My chat') : r.kind === 'group' ? r.name || [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0];       // until the gateway tells what a group is called: who is in it
+const roomOf = (e, r) => `#/e/${e.id}/chat/${r.kind === 'own' ? 'me' : encodeURIComponent(r.id)}`;
+const lately = s => {                            // as short as it can be said: the hour today, the day this week, the date before that
+  const d = new Date(s * 1000), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  return days < 1 ? d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit', hour12: false }) : days === 1 ? t('Yesterday') : d.toLocaleDateString(lang, days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'numeric' });
+};
+let listAt = 0;                                  // how far down the list of conversations was
+function chatList(e, open, shown) {              // open: the one beside it; shown(): is it really on the screen?
+  const list = h('nav.chats', { ariaLabel: t('Chats'), onscroll: () => { listAt = list.scrollTop; } }); let was = '';
+  const draw = all => {
+    if (was === (was = JSON.stringify(all))) return;
+    const held = [...list.children].indexOf(document.activeElement);
+    list.replaceChildren(...all.map(r => {
+      const m = r.last, fresh = r.new && !(r.id === open.id && shown()), text = m && m.text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|`|^[#>*-]+ /gm, '').replace(/\s+/g, ' ');
+      const by = !m ? '' : m.who === 'employee' ? r.kind === 'own' ? '' : e.name : r.kind === 'own' || m.writer === me.account.name ? t('Me') : r.kind === 'group' ? m.writer || me.account.first : '';
+      return h('a' + (r.id === open.id ? '.on' : '') + (fresh ? '.fresh' : ''), { href: roomOf(e, r), ariaCurrent: r.id === open.id ? 'true' : null },
+        h('b', { dir: side(called(r)) }, called(r)), m && h('time', {}, lately(m.created)), h('p', {}, by && h('span', {}, h('bdi', {}, by), ':'), h('span', { dir: side(text || t('Nothing here yet.')) }, text || t('Nothing here yet.'))), fresh && h('i', { role: 'img', ariaLabel: t('New') }));
+    }));
+    list.children[held]?.focus();
+  };
+  draw(e.rooms); requestAnimationFrame(() => { list.scrollTop = listAt; });
+  every(5000, async () => draw(await api(`employees/${e.id}/rooms`)));
+  return list;
+}
+async function chat(e, paper, picked = '') {
+  const found = e.rooms.find(r => r.kind === 'own' ? picked === 'me' : r.id === decodeURIComponent(picked)), room = found || e.rooms[0], own = room.kind === 'own', at = after => `employees/${e.id}/messages?after=${after}&room=${encodeURIComponent(room.id)}`;
+  if (e.rooms.length > 1) {                      // the list with a conversation beside it; on a phone one of the two, as the address says
+    const thread = h('.thread', {}, h('.over', {}, h('a.back', { href: `#/e/${e.id}/chat`, ariaLabel: t('Chats') }, lang === 'he' ? '→' : '←'), h('b', { dir: 'auto' }, called(room)), face(e.face)));
+    paper.classList.add('two'); if (found) { paper.classList.add('picked'); paper.parentNode.classList.add('reading'); }
+    paper.append(thread); thread.before(chatList(e, room, () => thread.offsetParent)); paper = thread;
+  }
   let from = 'web', writer = me.account.name; const talk = h('.talk', { role: 'log' }), waits = h('.waits'), body = h('.scroll', {}, talk, waits), starts = h('.starts');
   const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Write to {name}', e), ariaLabel: t('Write to {name}', e), maxLength: 8000 });
   const send = h('button.go', {}, t('Send')), added = h('.added'); let names = [];
@@ -634,7 +660,7 @@ async function chat(e, paper) {
     if (a.status === 'open') b.after(card); else b.before(card);
   };
   const load = async () => {
-    const all = await api(at(last)), queue = all.filter(m => m.status === 'waiting');
+    const all = await api(at(last) + (document.hidden || !body.offsetParent ? '' : '&seen=1')), queue = all.filter(m => m.status === 'waiting');
     if (posting) return all;
     const fresh = all.filter(m => m.status !== 'waiting' && m.id > last), more = queue.length > waits.children.length;
     for (const m of fresh) { const b = bubble(m); if (m.status === 'typing') waitFor(m, b); last = m.id; }
@@ -744,9 +770,9 @@ async function route() {
   if (location.hash.startsWith('#/whatsapp-setup/')) { try { return await whatsAppSetup(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
   if (location.hash.startsWith('#/join/')) { try { return await joinIn(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
   if (!me.account) return door(kept('known') ? 'login' : 'signup');
-  const [a, id, tab] = location.hash.slice(2).split('/');
+  const [a, id, tab, room] = location.hash.slice(2).split('/');
   try {
-    if (!admin() && a !== 'e') await team(); else if (admin() && !me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'people') await users(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab); else await team();
+    if (!admin() && a !== 'e') await team(); else if (admin() && !me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'people') await users(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab, room); else await team();
     renew();                                     // what it just heard from the server may be that this page is out of date
   } catch (x) { toast(x.message); if (me.account && a) go('/'); }
 }

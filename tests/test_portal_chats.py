@@ -72,7 +72,7 @@ def test_a_user_has_a_chat_and_nothing_else(at):
     e = dana.get(f"/api/employees/{eid}").json()
     assert [r["kind"] for r in e["rooms"]] == ["own"] and not {"knowledge", "plans", "google", "profile"} & set(e)
     open_ = {"/api/me", "/api/signup", "/api/login", "/api/logout", "/api/join", "/api/employees", "/api/files/add", "/api/files/get", "/api/whatsapp/setup", "/api/google/app",
-             "/api/employees/{eid}", *("/api/employees/{eid}/" + x for x in ("messages", "waiting", "whatsapp/off", "chat"))}
+             "/api/employees/{eid}", *("/api/employees/{eid}/" + x for x in ("messages", "rooms", "waiting", "whatsapp/off", "chat"))}
     tried = 0
     for r in web.app.routes:
         if getattr(r, "methods", None) and r.path.startswith("/api/") and r.path not in open_ and "{line}" not in r.path:
@@ -281,3 +281,53 @@ def test_a_group_goes_by_its_name_on_whatsapp(at):
     assert "Clinic team" in dict(names())
     room(o, g, web, "Noa, hi", chat_name="Clinic")
     assert "Clinic" in dict(names())
+
+
+def test_the_list_of_chats_shows_the_last_thing_said_and_what_is_new(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    dana, d = join(web, "Dana", "user")
+    rooms = lambda c=web: c.get(f"/api/employees/{eid}/rooms").json()
+    see = lambda r="", c=web: c.get(f"/api/employees/{eid}/messages", params={"seen": 1, **({"room": r} if r else {})})
+    assert [r["kind"] for r in rooms()] == ["own"]                   # nobody else has written yet
+    see()
+    assert not rooms()[0]["new"]
+    chat(o, dana, eid, "Where do the hours go?")
+    own, hers = rooms()
+    assert hers["id"] == d and hers["new"] and hers["last"]["who"] == "employee" and not own["new"]
+    assert web.get(f"/api/employees/{eid}/messages", params={"room": d}).status_code == 200 and rooms()[1]["new"]      # fetched, not on the screen
+    see(d)
+    assert not rooms()[1]["new"]
+    room(o, g, web, "Noa, what is open today?")                      # the boss's own words in a group are no news to the boss
+    assert [r["id"] for r in rooms()] == [own["id"], IN_ROOM, d] and not rooms()[1]["new"]
+    chat(o, dana, eid, "And on Friday?")
+    assert [r["id"] for r in rooms()] == [own["id"], d, IN_ROOM] and rooms()[1]["new"]
+    assert [r["kind"] for r in rooms(dana)] == ["own"] and rooms(dana)[0]["new"]                     # her own list is hers, and so is what she has seen
+    see(c=dana)
+    assert not rooms(dana)[0]["new"] and rooms()[1]["new"]
+    assert see(own["id"], dana).status_code == 404 and dana.get(f"/api/employees/{eid}").json()["rooms"][0]["last"]["id"]
+    mid = o.store.say(eid, "employee", "", "typing")
+    see()
+    o.store.finish(mid, "Here it is.")
+    assert rooms()[0]["new"] and rooms()[0]["last"]["text"] == "Here it is."                         # it was still being written when they left
+
+
+def test_what_was_there_before_the_list_is_not_new(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a = s.sign_up("Carmel", "maya@example.com", "long enough")
+    e = s.hire(a, {})
+    s.say(e, "employee", "Good morning")
+    s._do("drop table seen")
+    s = Store(tmp_path / "p.db")
+    assert not s.unseen(e, a, "")
+    s.say(e, "employee", "One more thing")
+    assert s.unseen(e, a, "") == {a}
+
+
+def test_her_name_is_heard_in_both_alphabets(at):
+    o, g, eid, web = at
+    e = o.store.employee(eid)
+    heard = lambda name, text: o.whatsapp.by_name({**e, "profile": {**e["profile"], "name": name}}, {"text": text, "chat_id": "999@g.us"})
+    assert heard("שירה", "Shira, when do we open?") and heard("Shira", "שירה, מתי פותחים?") and heard("שירה", "thanks shira")
+    assert not heard("גיא", "who is that guy") and not heard("Gil", "מה הגיל שלו? גיל 30") and heard("Gil", "Gil, hi") and not heard("שירה", "Shiraz")
+    assert heard("Bobby", "bobby?") and not heard("", "hello")

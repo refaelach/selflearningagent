@@ -206,6 +206,12 @@ ANYONES = re.compile(r"@((gmail|googlemail|outlook|hotmail|live|msn|yahoo|icloud
                      r"012\.net\.il|netvision\.net\.il)$", re.I)
 
 
+def spellings(name: str) -> list:
+    """The name in both alphabets, as far as we know it: some write Shira to שירה. Not what is a word of its own there, as "guy" and גיל (age) are."""
+    other = next((x for some in PEOPLE.values() for p in some if name in p.split() for x in p.split() if x != name), "")
+    return [name] + ([other] if other and other not in ("Guy", "גיל") else [])
+
+
 def address(name: str, email: str) -> str:
     """noa@company.com, for someone new at the company of this email; "" when we can't tell."""
     latin = next((p.split()[0] for some in PEOPLE.values() for p in some if name in p.split()), name).lower()
