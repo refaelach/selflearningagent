@@ -150,9 +150,10 @@ def ended(last: list) -> str:
 
 def in_its_language(text: str, before: list, said: str = "") -> str:
     """The message as the employee gets it. When someone changes language, the instructions alone are not
-    enough: after a few Hebrew lines an English message still got a Hebrew answer. before: the last things either side wrote. said: only what the person wrote, when there is more in the text."""
+    enough: after a few Hebrew lines an English message still got a Hebrew answer. before: the last things either side wrote. said: only what the person wrote, when there is more in the text.
+    The first message of a conversation gets the line too: an English one from a Yossi got a Hebrew answer."""
     said = said or text
-    if not re.search(r"[^\W\d_]", said) or all(hebrew(said) == hebrew(b) for b in before):
+    if not re.search(r"[^\W\d_]", said) or before and all(hebrew(said) == hebrew(b) for b in before):
         return text
     return text + ("\n\n[Answer in Hebrew.]" if hebrew(said) else "\n\n[Answer in the language of this message, not in Hebrew.]")
 

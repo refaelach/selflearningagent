@@ -97,7 +97,7 @@ def test_the_employee_knows_who_is_writing(at):
     for c, text in ((boss, "Hi"), (yoni, "I'm away on Sunday")):
         c.post(f"/api/employees/{eid}/chat", json={"text": text})
         until(lambda: not o.now)
-    assert "[From" not in heard[0] and heard[1].startswith("[From Yoni, who also manages you") and heard[1].endswith("I'm away on Sunday")
+    assert "[From" not in heard[0] and heard[1].startswith("[From Yoni, who also manages you") and heard[1].endswith("I'm away on Sunday\n\n[Answer in the language of this message, not in Hebrew.]")
     said = [m for m in o.store.messages(eid) if m["who"] == "person"]
     assert [(m["text"], m["writer"]) for m in said[-2:]] == [("Hi", ""), ("I'm away on Sunday", "Yoni")]
     assert "[Yoni, another manager] I'm away on Sunday" in night.day_text(said, "Noa") and "[Person] Hi" in night.day_text(said, "Noa")
