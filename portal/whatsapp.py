@@ -543,15 +543,15 @@ class WhatsApp:
         asked = self.store.say(e["id"], "person", "\n".join([text or e["profile"]["name"], *((f"קובץ: {f}" if he else f"File: {f}") for f in files)]), channel="others", writer=name_of(who), room=room)
         prompt = f"<group>\n{self.heard(e, p, chat)}\n</group>\n\n<written_to_you_now>\n{name_of(who)}: {text or e['profile']['name']}\n</written_to_you_now>" + (f"\n\n<their_files>\n{', '.join(files)}\n</their_files>" if files else "")
         try:
-            got = self.office.brain.ask(e["id"], "group", GUEST.format(name=e["profile"]["name"], job=e["profile"]["job_title"], company=e["profile"]["company"]), prompt, Guest, "medium")
+            got = self.office.brain.ask(e["id"], "group", GUEST.format(name=e["profile"]["name"], job=e["profile"]["job_title"], company=e["profile"]["company"]), k.in_its_language(prompt, [], text), Guest, "medium")
         except BrainError as x:
             return print(f"whatsapp group {e['id']}: {x}"[:200], flush=True)
-        if reply := plain(got.reply.strip())[:1500]:
-            self.store.go(p["line"], chat, e["id"], reply, message=self.store.say(e["id"], "employee", reply, channel="others", room=room))
-            self.talks[(e["id"], chat)] = time.time()
         if is_emoji(emoji := got.emoji.strip()):
             self.store.mark(e["id"], asked, emoji)
             self.put(e["id"], p["line"], chat, messages[-1].get("id"), emoji)
+        if reply := plain(got.reply.strip())[:1500]:
+            self.store.go(p["line"], chat, e["id"], reply, message=self.store.say(e["id"], "employee", reply, channel="others", room=room))
+            self.talks[(e["id"], chat)] = time.time()
         host = self.home(e["id"], room)
         if files and host and not got.needs_yes.strip():
             self.store.news(e["id"], f"{name_of(who)} sent this in the WhatsApp group, and it is in your folder: {', '.join(files)}", host["person"])

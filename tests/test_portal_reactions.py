@@ -162,3 +162,8 @@ def test_an_emoji_and_words_for_somebody_else_too(at):
     says(o, "What news! Congratulations.", emoji="🥳")
     m = room(o, g, web, "Noa, we signed the new clinic", who=GUEST)
     assert g.marks(ROOM) == [(m["id"], "🥳")] and g.texts(ROOM) == ["What news! Congratulations."]
+    assert "reaction" in g.sent[0]                                      # the emoji comes first
+    asked = lambda: [p for shape, p in o.brain.asked if shape == "Guest"][-1]
+    assert asked().endswith("[Answer in the language of this message, not in Hebrew.]")
+    room(o, g, web, "Noa, מתי פותחים?", who={**GUEST, "name": "Dana"})
+    assert asked().endswith("[Answer in Hebrew.]")
