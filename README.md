@@ -145,8 +145,8 @@ employee. The one who opened the company can't be removed and stays an admin.
 **The list of chats** (admins see several): beside the conversation on a computer, before it on a phone, with the last thing said, when, and a dot on
 what is new. Your own chat stays first. Every chat has an address of its own (`#/e/<employee>/chat/<room>`), so refresh and "back" work.
 
-**Emoji on a message**: like people on WhatsApp, an employee can put one on a message (`react`): in place of an answer to a thank you, or to say that a job has begun. In a
-group a thank you without a name gets one too. An emoji that someone puts on the employee's message is told with the next message, and is never a yes. The page shows both.
+**Emoji on a message**: like people on WhatsApp, an employee can put one on a message (`react`): any emoji, when it thinks one fits, in place of an answer or before
+one in words. In a group a message without its name can get one too, while they are talking. An emoji that someone puts on the employee's message is told with the next message, and is never a yes. The page shows both.
 
 **Separate chats**: every person has a private chat with an employee, the same one on the site and on their WhatsApp, and every WhatsApp group is a chat
 of its own (read-only on the site). Each is a separate Hermes session. Answers, reminders and approvals come where they were asked for; an employee writes

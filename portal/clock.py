@@ -7,6 +7,8 @@ import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from portal import hire
+
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 REPEAT = ("once", "day", "week", "month")
 MOST = 30                                   # plans of one employee
@@ -46,9 +48,11 @@ TOOLS = [
     ("write_privately", "Only from a WhatsApp group: writes to the private chat you have with the person who is talking to you now, at once. Nobody else in the group sees it. For when they "
      "ask for something privately, or when it is not for the group's eyes.",
      {"text": {"type": "string", "description": "The whole message, as they will read it, in their language, with the links and all."}}, ["text"]),
-    ("react", "Puts an emoji on the message you are answering, at once, like people do on WhatsApp. When the emoji says enough, it comes instead of an answer: 🙏 or ❤️ for a thank you, 👍 for an \"ok\" "
-     "or something they only let you know, 😂 for a joke. Then your whole answer is the one word NOTHING, and they get nothing more. When they give you a job that takes a while, 👍 first tells them that "
-     "you are on it, and then you do it and answer as always. Not on every message, and never instead of something they need to read: an answer, a question, that something went wrong.",
+    ("react", "Puts an emoji on the message you are answering, at once, like people do on WhatsApp. It is yours to use freely, the way a warm colleague does: any emoji there is, the one that fits this "
+     "very message, funny or touched or cheering, not always the same few. You don't ask whether you may. Two ways. Instead of an answer, when the emoji says it better than words would: then your "
+     "whole answer is the one word NOTHING, and they get nothing more. Or first the emoji and then your answer in words, as always: when something they tell you moves you, makes you laugh or deserves "
+     "a cheer, or when they give you a job, so that they see you are on it. A plain message with nothing in it to react to gets only words. What they need to read is always in words: an answer, a "
+     "question, that something went wrong.",
      {"emoji": {"type": "string", "description": "One emoji. A new one takes the place of the last; an empty text takes it off."}}, ["emoji"]),
     ("write_in_group", "Only from the private chat with someone who manages you, or in a job they planned there: writes in a WhatsApp group you are in, at once, for everyone in it. For when they ask "
      "you to write, tell or send something in the group or to someone there. What you write in your answer reaches only the person you are talking with, never the group.",
@@ -128,7 +132,8 @@ class Clock:
         if name == "earlier":
             words = list(dict.fromkeys(re.findall(r"\w{2,}", str(args.get("words") or ""))))[:12]
             found = self.store.look_for(eid, room, words, self.leave) if words else []
-            return "\n".join(f"[{self.says(m['created'], tz)}, {'you' if m['who'] == 'employee' else m['writer'] or 'they'}] {' '.join(m['text'].split())[:700]}" for m in found) or NOTHING, False
+            they = hire.boss(self.store.employee(eid)) if room.startswith("group:") else "they"
+            return "\n".join(f"[{self.says(m['created'], tz)}, {'you' if m['who'] == 'employee' else m['writer'] or they}] {' '.join(m['text'].split())[:700]}" for m in found) or NOTHING, False
         if name == "cancel_plan":
             n = int(args.get("id") or 0)
             return ("Cancelled.", False) if n in [p["id"] for p in here] and self.store.unplan(eid, n) else (NOT_THERE, True)

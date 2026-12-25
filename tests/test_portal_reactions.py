@@ -152,3 +152,13 @@ def test_a_message_that_waited_gets_its_own_emoji(at, monkeypatch):
     o.next(eid)
     turn(o)
     assert g.marks() == [(m["id"], "🙏")]
+
+
+def test_an_emoji_and_words_for_somebody_else_too(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    room(o, g, web, "Noa, hi")
+    g.sent.clear()
+    says(o, "What news! Congratulations.", emoji="🥳")
+    m = room(o, g, web, "Noa, we signed the new clinic", who=GUEST)
+    assert g.marks(ROOM) == [(m["id"], "🥳")] and g.texts(ROOM) == ["What news! Congratulations."]

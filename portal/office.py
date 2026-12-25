@@ -303,7 +303,7 @@ class Office:
     def ended(self, eid: str, room: str, asked: int = 0) -> str:
         """asked: the message that is about to be answered, which is not part of the old conversation."""
         return k.ended([m for m in self.store.messages(eid, limit=40, room=room)
-                        if m["status"] == "done" and m["channel"] not in OTHERS and not (asked and m["id"] >= asked)][-CARRY:])
+                        if m["status"] == "done" and m["channel"] not in OTHERS and not (asked and m["id"] >= asked)][-CARRY:], *([hire.boss(self.store.employee(eid))] * room.startswith("group:")))
 
     @staticmethod
     def session(e: dict, room: str) -> str:
@@ -419,8 +419,8 @@ class Office:
                 self.put.discard(eid)
                 self.google.talking(eid, mid, parts)
                 self.google.overheard(eid, channel.startswith("group:"))
-                note = self.pressed(eid, asked, room) + self.reminded(eid, asked, room) + self.told(eid, room) + self.whatsapp.note(eid, channel, person) + early
-                said = k.in_its_language("\n\n".join(k.by(who, x, self.admin(person)) for x, who in texts), before, "\n".join(x for x, _ in texts))
+                note = self.pressed(eid, asked, room) + self.reminded(eid, asked, room) + self.told(eid, room) + self.whatsapp.note(eid, channel) + early
+                said = k.in_its_language("\n\n".join(k.by(who, x, self.admin(person), hire.boss(e) * room.startswith("group:")) for x, who in texts), before, "\n".join(x for x, _ in texts))
                 for kind, value in self.building.desk(eid).chat(self.session(e, room), note + said, self.ended(eid, room, asked)):
                     if kind == "done":
                         status, final, u = "done", clock.people(value["text"]), value["usage"]
