@@ -16,7 +16,7 @@ const HE = {
   'Log in': 'כניסה',
   'Log out': 'יציאה',
   'Users': 'משתמשים',
-  'Everyone has a private chat with each employee. What an employee learns about the work is used with everyone.': 'לכל אחד יש צ׳אט פרטי עם כל עובד. מה שהעובד לומד על העבודה משמש אותו עם כולם.',
+  'Everyone has a private chat with each employee. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.': 'לכל אחד יש צ׳אט פרטי עם כל עובד. מה שהעובד לומד על העבודה משמש אותו עם כולם. מה שברור שהוא פרטי נשאר בצ׳אט.',
   'Admin': 'אדמין',
   'User': 'הרשאה רגילה',
   'Hires, changes settings, and sees the groups and the users’ chats. Not the private chats of other admins.': 'לגייס, לשנות הגדרות, ולראות את הקבוצות ואת הצ׳אטים של מי שיש לו הרשאה רגילה. לא את הצ׳אטים הפרטיים של אדמינים אחרים.',

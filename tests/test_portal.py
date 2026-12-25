@@ -495,7 +495,8 @@ def test_private_things_stay_with_whoever_heard_them(tmp_path, text):
 def test_said_in_confidence_is_private_and_ordinary_words_are_not():
     review = night.Review.model_validate(for_all("Dana moves to Haifa.", quote="Dana moves to Haifa"))
     new = lambda said: night.apply([], review, [said], "night x")[0][0]["id"][0]
-    assert new("Dana moves to Haifa, but that stays between us.") == "k" and new("Dana moves to Haifa.") == "c"
+    assert not night.apply([], review, ["Dana moves to Haifa, but that stays between us."], "night x")[0]        # written down nowhere
+    assert new("Dana moves to Haifa. The rest stays between us.") == "k" and new("Dana moves to Haifa.") == "c"
     assert not any(map(k.private, ["We rented a van.", "שכרנו רכב חדש.", "Omer runs payroll.", "החולצות מגיעות ביום שני."]))
     company = [k.for_all("fact", "Dana runs the front desk.", "hiring")]       # a private change takes nothing from others
     review = night.Review.model_validate(for_all("Dana is sick until May.", action="replace", target=company[0]["id"], quote="Dana is sick"))

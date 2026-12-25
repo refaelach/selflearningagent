@@ -318,7 +318,7 @@ class Office:
         the private conversation of another admin."""
         out = [{"id": person, "kind": "own", "with": []}]
         if self.admin(person):
-            out += [{"id": g["id"], "kind": "group", "with": g["with"]} for g in self.store.groups(e["id"])]
+            out += [{"id": g["id"], "kind": "group", "name": g["name"], "with": g["with"]} for g in self.store.groups(e["id"])]
             out += [{"id": p["id"], "kind": "user", "with": [p["name"]]} for p in self.store.people(e["account"]) if p["role"] != "admin"]
         return out
 

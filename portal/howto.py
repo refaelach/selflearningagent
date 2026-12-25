@@ -73,7 +73,7 @@ how the result must look. Write a skill only for one that came up in today's con
 - "taught": a person explained how this sort of job is done, or corrected the way you did it; or
 - "repeated": people asked for the same sort of job on at least two occasions, today and earlier.
 Not for a single fact, rule or preference (that goes in the handbook), not for a job someone asked for once without \
-saying how, and not for anything that was only for today. A step that someone else has to do (send, pay, sign) \
+saying how, not for anything private about a person, and not for anything that was only for today. A step that someone else has to do (send, pay, sign) \
 stays in: say who does it and what you prepare for them.
 
 - action: "add", with target "". "replace" when one of your skills has to change: target is its id, and you \

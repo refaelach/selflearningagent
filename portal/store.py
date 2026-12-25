@@ -62,7 +62,7 @@ create table if not exists phones(
 create table if not exists lines(
   id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
   employee text not null default '', created real);
-create table if not exists circles(line text not null, chat text not null, employee text not null, created real, person text not null default '', primary key(line, chat));
+create table if not exists circles(line text not null, chat text not null, employee text not null, created real, person text not null default '', name text not null default '', primary key(line, chat));
 create table if not exists kept(line text not null, seq integer not null, employee text not null, name text not null, primary key(line, seq));
 create table if not exists came(line text not null, seq integer not null, chat text not null, message text not null, at real not null, done integer not null default 0,
   primary key(line, seq));
@@ -100,7 +100,7 @@ class Store:
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
-                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("news", "room", ""), ("people", "role", "admin"),
+                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("news", "room", ""), ("people", "role", "admin"),
                                          ("invites", "role", "admin")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
@@ -396,15 +396,21 @@ class Store:
 
     def circle(self, line: str, chat: str, eid: str, person: str) -> None:
         """A group where someone this employee works for writes too. person: the last of them who did."""
-        self._do("insert or replace into circles(line,chat,employee,created,person) values(?,?,?,?,?)", line, chat, eid, time.time(), person)
+        self._do("insert into circles(line,chat,employee,created,person) values(?,?,?,?,?) on conflict(line,chat) do update set employee=excluded.employee,person=excluded.person",
+                 line, chat, eid, time.time(), person)
+
+    def called(self, line: str, chat: str, name: str) -> None:
+        """What the group is called on WhatsApp. It can change there at any time."""
+        self._do("update circles set name=? where line=? and chat=? and name!=?", name, line, chat, name)
 
     def host(self, eid: str, chat: str) -> str:
         """Who a question about this group goes to."""
         return (self._one("select person from circles where employee=? and chat=?", eid, chat) or {"person": ""})["person"]
 
     def groups(self, eid: str) -> list:
-        """[{id, with: the names of who wrote there}]: WhatsApp does not tell us what a group is called."""
-        return [{"id": r["room"], "with": [w["writer"] for w in self._all("select writer, max(id) as last from messages where employee=? and room=? and writer!='' group by writer "
+        """[{id, name: "" until the gateway tells, with: the names of who wrote there}]"""
+        names = {f"group:{c['chat']}": c["name"] for c in self._all("select chat,name from circles where employee=?", eid)}
+        return [{"id": r["room"], "name": names.get(r["room"], ""), "with": [w["writer"] for w in self._all("select writer, max(id) as last from messages where employee=? and room=? and writer!='' group by writer "
                                                                               "order by last desc limit 4", eid, r["room"])]}
                 for r in self._all("select room, max(id) as last from messages where employee=? and room like 'group:%' group by room order by last desc limit 20", eid)]
 

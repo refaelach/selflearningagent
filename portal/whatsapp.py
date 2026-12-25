@@ -534,6 +534,8 @@ class WhatsApp:
                 if mine is None:
                     if boss := next(filter(None, (self.boss(line, x) for x in messages)), None):
                         self.store.circle(line, chat, e["id"], boss["person"])
+                    if name := next((" ".join(x["chat_name"].split())[:60] for x in reversed(messages) if isinstance(x.get("chat_name"), str) and x["chat_name"].strip()), ""):
+                        self.store.called(line, chat, name)
                     mine = self.for_it(e, p, chat, messages)
                 if m["seq"] not in mine:
                     continue

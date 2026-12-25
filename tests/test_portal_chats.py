@@ -250,3 +250,34 @@ def test_a_database_from_when_there_was_one_conversation(at, tmp_path):
         assert (st.phone(eid)["chat"], st.phone(eid)["person"], st.phone(eid)["created"]) == (p["chat"], me, p["created"]) and st.plans(eid)[0]["room"] == me
         assert [x["role"] for x in st.people(me)] == ["admin"]
         st.close()
+
+
+def test_what_is_private_is_written_down_nowhere():
+    said = ["Just between us, I am selling the clinic in March. Gloves come from Medline from now on.", "בינינו בלבד: דנה עוזבת. כפפות מזמינים ממדליין.",
+            "Don't tell customers prices on the phone.", "The contract between us and Medline ends in May.", "אל תספרי לאף אחד, עומר מקבל 9,000", "ההסכם בינינו לבין מדליין נגמר במאי"]
+    for quote, quiet in (("I am selling the clinic in March", True), ("Gloves come from Medline from now on", False), ("דנה עוזבת", True), ("כפפות מזמינים ממדליין", False),
+                         ("Don't tell customers prices on the phone", False), ("The contract between us and Medline ends in May", False), ("עומר מקבל 9,000", True),
+                         ("ההסכם בינינו לבין מדליין נגמר במאי", False), ("", False)):
+        assert k.in_confidence(quote, said) == quiet, quote
+    add = lambda text, quote: night.Change(action="add", target="", kind="fact", text=text, quote=quote, everyone=True)
+    new, done, dropped = night.apply([], night.Review(changes=[add("The clinic is sold in March.", "I am selling the clinic in March"), add("Gloves come from Medline.", "Gloves come from Medline from now on")],
+                                                      notes=[], summary=""), said, "night")
+    assert [i["text"] for i in new] == ["Gloves come from Medline."] and dropped[0]["why"].startswith("private")
+    for text in (night.REVIEW, night.NOTE):
+        assert "{private}" in text
+    assert k.OBVIOUS in k.soul({"name": "Noa", "job_title": "Office manager", "company": "Carmel", "character": "", "job": ""})
+
+
+def test_a_group_goes_by_its_name_on_whatsapp(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    names = lambda: [(r["name"], r["with"]) for r in web.get(f"/api/employees/{eid}").json()["rooms"] if r["kind"] == "group"]
+    room(o, g, web, "Noa, hi")
+    assert names()[0][0] == ""                                       # the gateway doesn't tell yet
+    room(o, g, web, "Noa, hi", chat_name="  Clinic \n team ")
+    come(o, g, web, "888@g.us", "Noa, hi", chat_type="group", chat_name="Suppliers", **{"from": BOSS})
+    assert [n for n, _ in names()] == ["Suppliers", "Clinic team"]   # every group is a chat of its own
+    room(o, g, web, "Noa, hi", chat_name=None)
+    assert "Clinic team" in dict(names())
+    room(o, g, web, "Noa, hi", chat_name="Clinic")
+    assert "Clinic" in dict(names())

@@ -112,6 +112,7 @@ the handbook line that does. When only a part of an open question is settled, re
 they do, suppliers, hours, addresses, rules for the whole company. false when it is about your own job only, \
 about how one person likes to work with you, or an open job. Always false for pay, health, complaints about \
 someone and anything told in confidence. If you are not sure, false.
+- What is obviously private you never write down, not even for yourself: it stays in the conversation it was said in. That is {private}.
 - Lines whose id starts with c are known to everyone at the company. Change them the same way when they are no \
 longer right.
 - skills, when you get it: workflows written down separately. Don't repeat them in lines.
@@ -120,7 +121,7 @@ longer right.
 is newer than the conversation. Never write them down again, in any wording.
 - Never write down passwords, card numbers or anything about someone's health.
 - notes: for every line of your notebook, by number: "in the handbook" if the handbook or a skill will now hold it, \
-"outdated" if it is no longer true, otherwise "keep".
+"outdated" if it is no longer true, or if it is something private that should not be there, otherwise "keep".
 - summary: what you learned today, to the person you work for, one or two short sentences, no lists.
 Few good lines are better than many. An ordinary day may have none. Write in the language of the conversation."""
 
@@ -128,7 +129,7 @@ NOTE = """You are {name}, {job}. You have just talked with someone at work. Writ
 
 - new: what will still matter in a week or later and is not in your handbook or notebook yet, in any wording: facts about the business and its \
 people, how things must be done, how people like things, and which file, list or tool is used for what from now on. Leave out what was for today \
-only, and what you did or said yourself unless it is now how things are done here. When something contradicts a handbook line, leave it out: you go over that later.
+only, and what you did or said yourself unless it is now how things are done here. Leave out what is obviously private: {private}. When something contradicts a handbook line, leave it out: you go over that later.
 - One short sentence per line, understandable by itself, with names instead of "she" or "they". Full numbers, dates and addresses, exactly as given. Never guess one.
 - quote for new: the exact words a person (not you) wrote, copied letter for letter, in the original language.
 - open_questions: every handbook line of kind "open", all of them, each time. id is the line's id. parts: the separate things it asks, one by one, usually one or \
@@ -199,6 +200,7 @@ def apply(items: list, review: Review, said: list, source: str, scan=lambda text
         why = ("nobody said this" if not k.said(c.quote, [*said, *talk, *(i["text"] for i in items if i["kind"] != "open")] if closes else said)
                else "the line it changes does not exist" if c.action != "add" and not old
                else "empty" if c.action != "remove" and not text
+               else "private: it stays in its conversation" if text and k.in_confidence(c.quote, said)
                else "the person struck this out" if text and k.flat(text) in map(k.flat, struck)
                else "a password or card number" if k.secret(text)
                else "not a plain sentence about the work" if n in blocked
@@ -297,14 +299,14 @@ def lines(brain, e: dict, day: str, said: list, notebook: list, date: str, scan)
     struck = p.get("struck", [])
     out_of = "\n\n<struck_out>\n" + "\n".join(f"- {t}" for t in struck) + "\n</struck_out>" if struck else ""
     pages += out_of + k.write_in(" ".join(said))
-    system = REVIEW.format(name=p["name"], job=f"{p['job_title']} at {p['company']}")
+    system = REVIEW.format(name=p["name"], job=f"{p['job_title']} at {p['company']}", private=k.OBVIOUS)
     review = brain.ask(e["id"], "night", system, pages, Review, "high")
     change = lambda r: apply(items, r, said, f"night {date}", scan, struck, e["id"], [day])
     new, done, dropped = change(review)
 
     def forget():
         gone = {n.number for n in review.notes if n.where != "keep"}
-        lost = [d["quote"] for d in dropped]      # a note whose change was dropped stays in the notebook
+        lost = [d["quote"] for d in dropped if not d["why"].startswith("private")]      # a note whose change was dropped stays in the notebook
         return [t for n, t in enumerate(notebook, 1) if n in gone and not any(k.said(q, [t]) for q in lost)]
 
     out = {"summary": review.summary, "changes": done, "dropped": dropped, "test": None, "tries": 1,
@@ -341,7 +343,7 @@ def note(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda 
     everything = items + e.get("shared", [])
     day, said = day_text(messages, p["name"]), [m["text"] for m in messages if m["who"] == "person"]
     struck, files = p.get("struck", []), [f["name"] for f in e.get("made", [])]
-    review = brain.ask(e["id"], "note", NOTE.format(name=p["name"], job=f"{p['job_title']} at {p['company']}"),
+    review = brain.ask(e["id"], "note", NOTE.format(name=p["name"], job=f"{p['job_title']} at {p['company']}", private=k.OBVIOUS),
                        f"<handbook>\n{listed(everything)}\n</handbook>\n\n<notebook>\n" + ("\n".join(f"- {t}" for t in notebook) or "(empty)")
                        + "\n</notebook>\n\n<struck_out>\n" + ("\n".join(f"- {t}" for t in struck) or "(none)")
                        + "\n</struck_out>\n\n<files>\n" + ("\n".join(f"- {t}" for t in files) or "(none)")

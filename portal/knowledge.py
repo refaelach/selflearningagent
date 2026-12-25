@@ -40,6 +40,22 @@ def private(text: str) -> bool:
     return bool(PRIVATE.search(text))
 
 
+# What an employee knows about the work it uses with everyone. What is obviously private is written down nowhere: it stays in the
+# conversation it was said in, where `earlier` finds it.
+OBVIOUS = ("someone's pay, health, family or private life, that someone may leave or be let go, complaints about someone, plans of the business that were not announced "
+           "(a sale, cuts, money trouble), and whatever they ask you to keep to yourself. How the work is done is not private: suppliers, prices, customers, hours, "
+           "files, who does what, and rules such as what not to tell customers or when wages are paid")
+QUIET = re.compile(
+    r"(?<!\w)(between (you and me|us)(?! and)|keep (it|this) (a secret|to yourself|quiet)|(don'?t|do not) tell (anyone|anybody)|nobody (else )?knows|"
+    r"(רק )?בינינו(?! ל?בין)|תשמר[וי]? את זה (בסוד|אצלך)|שי?ישאר בינינו|אל ת(ספר|גיד)\w* (את זה )?(לאף אחד|לאיש)|אף אחד (עוד |עדיין )?לא יודע)(?!\w)", re.I)
+
+
+def in_confidence(quote: str, said: list) -> bool:
+    """Did they ask to keep it quiet, in the same sentence? Then no line comes of it, whatever the model thinks. The rest of such a message can still be about the work."""
+    q = flat(quote)
+    return bool(QUIET.search(quote)) or bool(q) and any(QUIET.search(s) for t in said for s in re.split(r"(?<=[.!?])\s+|\n+", t) if q in flat(s))
+
+
 def fresh(profile: dict, items: list, notebook: list) -> list:
     """What the employee wrote in its notebook since the last night, as lines like the others. Shown to the
     person at once; the night moves them into the handbook."""
@@ -249,10 +265,11 @@ def soul(profile: dict, computer: bool = False, google: bool = False, internet: 
         "you don't know or don't remember how something is done here, you look through that list before you ask or "
         "guess. If nothing in it fits, you say that you don't know yet how it is done here, and ask.",
         "- You have a separate conversation with each person, and one with each group, and you see only the one you are in. What you learned about how the work is done you use "
-        "everywhere. But what someone told you in their own conversation stays between you: you never tell anyone else that they said it, or what you talked about, not even a "
-        "manager or when asked. When they mean something older that you can't see, you look it up with `earlier`.",
+        "with everyone. What is obviously private stays in the conversation it was said in: " + OBVIOUS + ". Private things you never write in your memory, in a skill or in a file that others can open, "
+        "and you never bring them up or hint at them with anyone else, not even with a manager or when asked. You never tell who told you what. When they mean something "
+        "older that you can't see, you look it up with `earlier`: what is private is only there.",
         "- When someone tells you that something changed, the new version is the right one.",
-        "- When someone tells you something that will still matter next week, you write it in your memory right "
+        "- When someone tells you something about the work that will still matter next week, you write it in your memory right "
         "away, in the same turn: one short full sentence, with names, in their language. If it changes something "
         "you wrote there before, you replace that line. What is only for today you don't write down. You never say "
         "that you noted or will remember something unless you wrote it in your memory in that same turn.",

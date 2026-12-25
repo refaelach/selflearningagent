@@ -186,7 +186,7 @@ async function users() {
   };
   await draw();
   show(h('.half', {}, h('.words', {}, h('.top', {}, home(), h('span.end'), other(), out()), settings('people'),
-    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a private chat with each employee. What an employee learns about the work is used with everyone.')), list,
+    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a private chat with each employee. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), list,
       h('form.invite', { onsubmit: act(async () => { await invite(name.value.trim(), email.value.trim(), document.querySelector('[name=role]:checked').value); name.value = email.value = ''; }) }, h('h2', {}, t('Invite someone')), name, email, ...role, h('.row', {}, h('button.go', {}, t('Create a link')))), made)), wall()));
 }
 async function joinIn(word) {                    // the page an invitation opens
@@ -595,7 +595,7 @@ function askCard(e, a, then) {
       : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
 }
 const rooms = {};                               // which conversation is open, for each employee: their own, until they pick another
-const called = r => r.kind === 'own' ? t('Private chat') : r.kind === 'group' ? [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0];       // WhatsApp doesn't tell us what a group is called
+const called = r => r.kind === 'own' ? t('Private chat') : r.kind === 'group' ? r.name || [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0];       // until the gateway tells what a group is called: who is in it
 async function chat(e, paper) {
   const room = e.rooms.find(r => r.id === rooms[e.id]) || e.rooms[0], own = room.kind === 'own', at = after => `employees/${e.id}/messages?after=${after}&room=${encodeURIComponent(room.id)}`;
   if (e.rooms.length > 1) paper.append(h('nav.rooms', { ariaLabel: t('Chats') }, e.rooms.map(r => h('button' + (r === room ? '.on' : ''), { dir: 'auto', ariaCurrent: r === room ? 'true' : null, onclick: () => { rooms[e.id] = r.id; route(); } }, called(r)))));
