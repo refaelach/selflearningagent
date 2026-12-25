@@ -428,11 +428,14 @@ const web = (url, name) => {
   const google = /^(docs|drive)\.google\.com$/.test(u.hostname) && u.protocol === 'https:';
   return h('a', { href: u.href, target: '_blank', rel: 'noopener noreferrer', title: u.href }, google ? h('bdi', {}, name || t(FILES[u.pathname.split('/')[1]] || 'Open in Google Drive')) : [name && name !== url && h('bdi', {}, name + ' '), h('bdi', { dir: 'ltr' }, url)]);
 };
+// "\*" is a star that means nothing. It goes under another number until the drawing is done.
+const hide = x => x.replace(/\\([*_`#|~])/g, (_, c) => String.fromCharCode(0xE000 + c.charCodeAt(0)));
+const bare = x => x.replace(/[\uE000-\uE07F]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xE000));
 const inline = (x, whole) => x.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"'*`]*[^\s<>"'*`.,;:!?)\]])/).map(p => {
   if (/^\*\*.+\*\*$/.test(p)) return h('b', {}, inline(p.slice(2, -2), whole));
-  if (/^`.+`$/.test(p)) return p.slice(1, -1);
+  if (/^`.+`$/.test(p)) return bare(p.slice(1, -1));
   const m = !whole && (/^\[(.+)\]\((https?:.+)\)$/.exec(p) || /^https?:\/\//.test(p) && [0, '', p]);
-  return m ? web(m[2], m[1]) : p;
+  return m ? web(bare(m[2]), bare(m[1])) : bare(p);
 });
 const copy = from => h('button.copy', { type: 'button', onclick: async ev => {
   const b = ev.currentTarget;
@@ -441,7 +444,7 @@ const copy = from => h('button.copy', { type: 'button', onclick: async ev => {
 // What gets copied: a link that shows as a name is of no use on paper.
 const words = y => [...y.querySelectorAll('a')].filter(a => !a.innerText.includes('://')).reduce((s, a) => s.replace(a.innerText, () => a.href), y.innerText);
 function rich(text, whole) {              // whole: text to copy and send keeps every address as it is
-  const L = text.split('\n'), out = [], cells = x => x.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const L = hide(text).split('\n'), out = [], cells = x => x.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
   const table = (top, rows) => h('.wide', {}, h('table', { dir: side(text) }, h('thead', {}, h('tr', {}, cells(top).map(c => h('th', {}, inline(c, whole))))),
     h('tbody', {}, rows.filter(r => !/^[\s:|+-]+$/.test(r)).map(r => h('tr', {}, cells(r).map(c => h('td', {}, inline(c, whole))))))));
   const bars = x => /^\s*[-*•>]|^\s*$/.test(x) && !/^\s*:?-+:?\s*\|[\s:|-]*$/.test(x) ? 0 : (x.match(/\|/g) || []).length;
@@ -469,7 +472,7 @@ function rich(text, whole) {              // whole: text to copy and send keeps 
       const n = x.match(/^\s*(\d+)[.)]\s/); j = run(/^\s*([-*•]|\d+[.)])\s/, i);
       out.push(h(n ? 'ol' : 'ul', { dir: side(x), ...(n && { start: +n[1] }) }, L.slice(i, j).map(y => h('li', {}, inline(y.replace(/^\s*([-*•]|\d+[.)])\s+/, ''), whole)))));
     }
-    else if (/^#+ /.test(x)) out.push(h('p', { dir: side(x) }, h('b', {}, x.replace(/^#+ /, '').replace(/\*\*/g, ''))));
+    else if (/^#+ /.test(x)) out.push(h('p', { dir: side(x) }, h('b', {}, bare(x.replace(/^#+ /, '').replace(/\*\*/g, '')))));
     else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !(bars(L[j]) && bars(L[j]) === bars(L[j + 1] || '')) && !rule.test(L[j])) j++; out.push(h('p', { dir: side(L.slice(i, j).join(' ').replace(/https?:\S+/g, '')) }, inline(L.slice(i, j).join('\n'), whole))); }
   }
   return out;

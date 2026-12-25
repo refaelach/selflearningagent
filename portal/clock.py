@@ -25,7 +25,8 @@ TOOLS = [
      "when they ask for a reminder, or for something at a time or every day, week or month. The answer says when it will really happen: tell them that. "
      "Several times a day is several plans.",
      {"text": {"type": "string", "description": "For a reminder: the message itself, exactly as they will read it at that time, in their language. For a job: what you "
-               "have to do then, complete, with every name and detail, because you may not remember this conversation."},
+               "have to do then, complete, with every name and detail, because you may not remember this conversation. They see it on the Tools page: in their language, "
+               "and /workspace is called the company's folder."},
       "job": {"type": "boolean", "description": "false: a reminder, only this text is sent. true: something has to be looked up, checked or done at that time."},
       "at": {"type": "string", "description": "Local time. 13:00 is the next time it is 13:00. With a date: 2027-01-31T13:00. When it repeats, this is the first time."},
       "in_minutes": {"type": "integer", "description": "Instead of `at`, for \"in half an hour\"."},
