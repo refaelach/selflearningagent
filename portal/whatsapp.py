@@ -114,7 +114,7 @@ SAYS = {                            # what this file itself says on WhatsApp: (E
     "always": ("Reply *yes*, *no* or *always*.\nAlways means: {power}, from now on without asking.", "אפשר לענות *כן*, *לא* או *תמיד*.\nתמיד זה: {power}, מעכשיו בלי לשאול."),
     "yes": ("👍", "👍"), "no": ("OK, nothing was sent or changed.", "בסדר, שום דבר לא נשלח ולא השתנה."),
     "told_no": ("OK. I told them kindly that it won't work out.", "בסדר, עניתי בנימוס שזה לא יסתדר."),
-    "sorry_no": ("I checked, and unfortunately this one won't work out. Sorry!", "בדקתי, ולצערי עם זה לא נוכל לעזור הפעם. סליחה!"),
+    "sorry_no": ("About “{asked}”: I checked, and unfortunately it won't work out this time. Sorry!", "לגבי “{asked}”: בדקתי, ולצערי זה לא יסתדר הפעם. סליחה!"),
     "failed": ("Google refused. Nothing was sent or changed.", "גוגל לא אישרו. שום דבר לא נשלח ולא השתנה.")}
 HE = {(a or b).replace("\\'", "'"): c.replace("\\'", "'") for a, b, c in re.findall(
     r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", Path(__file__).with_name("static").joinpath("he.js").read_text(encoding="utf-8"), re.M)}
@@ -655,7 +655,7 @@ class WhatsApp:
             if want:
                 theirs = "\n".join(filter(None, [want, "“" + text[:1000] + "”" if text else "", *listed]))
                 self.store.ask(e["id"], mid, {"tool": "guest", "lines": [["asker", name]] + [["phone", "+" + phone]] * bool(phone), "text": theirs},
-                               ("", {"room": room, "person": p["person"], "text": f"{name} מבקשים: {theirs}\nזה בסדר מבחינתי. אפשר לעזור בזה ולענות להם כאן, רק על מה שביקשו." if he
+                               ("", {"room": room, "person": p["person"], "asked": " ".join((text or want).split()).removeprefix("🎤 ")[:80], "text": f"{name} מבקשים: {theirs}\nזה בסדר מבחינתי. אפשר לעזור בזה ולענות להם כאן, רק על מה שביקשו." if he
                                      else f"{name} asks: {theirs}\nThat's fine with me. Help with it and answer them here, only what they asked."}))
             self.store.finish(mid, (f"קיבלתי הודעה בוואטסאפ מ{name}, ורציתי לשאול אותך קודם: {want}" if he else f"{name} wrote to me on WhatsApp, and I wanted to ask you first: {want}") if want else
                               (f"הודעה בוואטסאפ מ{name}: {leave}" if he else f"A message on WhatsApp from {name}: {leave}"))
@@ -664,10 +664,10 @@ class WhatsApp:
             self.store.news(e["id"], f"{name}, who is not from the company, sent this on WhatsApp, and it is in your folder: {', '.join(files)}", p["person"])
         self.wake.set()
 
-    def refused(self, eid: str, room: str) -> None:
+    def refused(self, eid: str, room: str, asked: str) -> None:
         """A manager said no to what somebody from outside asked for: they were promised an answer."""
         if (p := self.home(eid, room)) and self.store.in_circle(p["line"], chat_of(room), eid):
-            self.tell(eid, self.store.say(eid, "employee", SAYS["sorry_no"][self.hebrew(self.store.employee(eid), room)], channel="others", room=room))
+            self.tell(eid, self.store.say(eid, "employee", SAYS["sorry_no"][self.hebrew(self.store.employee(eid), room)].format(asked=asked), channel="others", room=room))
 
     def handle(self, line: str, chat: str, messages: list) -> None:
         texts, sorry, e, group, others, mine, p, last, strange = {}, "", None, False, {}, None, None, {}, []
@@ -830,8 +830,8 @@ class WhatsApp:
             now = self.office.decide(e["id"], n, said != "no", always)
         except ValueError:
             return False
-        if not waited and not (a["what"]["tool"] in ("group", "guest") and said != "no"):       # the answer in the group says it. Otherwise nobody else will say what became of it
-            self.say(e, "told_no" if a["what"]["tool"] == "guest" else now["status"] if now["status"] in ("yes", "no", "failed") else "yes", p)
+        if not waited and not (a["what"]["tool"] == "group" and said != "no"):       # the answer in the group says it. Otherwise nobody else will say what became of it
+            self.say(e, "told_no" if a["what"]["tool"] == "guest" and said == "no" else now["status"] if now["status"] in ("yes", "no", "failed") else "yes", p)
             for x in self.store.asks(e["id"], a["message"] - 1):
                 if x["message"] == a["message"] and x["status"] == "open":
                     self.question(e, x, p)

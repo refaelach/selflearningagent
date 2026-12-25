@@ -133,7 +133,7 @@ def test_what_needs_more_goes_to_the_manager_and_comes_back(open_):
     turn(o)
     said = o.building.desk(eid).said[-1][1]
     assert "who is not from the company" in said and "How much are 20 chairs?" in said and "- Dana Levi: Any news?" in said
-    assert [b["to"] for b in g.sent] == [OMER]
+    assert len(g.texts(OMER)) == 1 and g.texts() == ["👍"]
     answers(o)
     writes(o, g, web, "Thanks")
     assert "That's fine with me" not in prompts(o)[-1] and "still_open" not in prompts(o)[-1]      # what the manager wrote is not theirs to read
@@ -145,7 +145,7 @@ def test_a_no_is_told_kindly(open_):
     writes(o, g, web, "Can I get half price?")
     g.sent.clear()
     come(o, g, web, MAYA, "no", timestamp=later())
-    assert g.texts(OMER) == [w.SAYS["sorry_no"][0]] and g.texts() == [w.SAYS["told_no"][0]]
+    assert g.texts(OMER) == [w.SAYS["sorry_no"][0].format(asked="Can I get half price?")] and g.texts() == [w.SAYS["told_no"][0]]
 
 
 def test_a_message_that_is_passed_on(open_):

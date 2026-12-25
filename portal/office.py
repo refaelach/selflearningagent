@@ -801,7 +801,7 @@ class Office:
             if not call:
                 raise ValueError("This question is already closed.")
             if not yes and isinstance(call[1], dict) and call[1].get("room"):
-                self.whatsapp.refused(eid, call[1]["room"])
+                self.whatsapp.refused(eid, call[1]["room"], call[1].get("asked", ""))
             if yes and not call[0]:                # email that Google would not show without a yes
                 threading.Thread(target=self.read_now, args=(eid, call[1]), daemon=True).start()
             elif yes:
