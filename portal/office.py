@@ -44,8 +44,9 @@ class Office:
         self.answered = {}                                 # (employee, room) -> when it last finished an answer there
         self.not_before = {}               # when to look for new email again after something went wrong
         self.where = {}                    # the conversation each employee is in: {id: (room, person)}
+        self.on, self.put = {}, set()      # the message each employee is answering: {id: message}; who put an emoji on it
         self.google.limited = lambda eid: not self.admin(self.where.get(eid, ("", ""))[1])
-        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere)
+        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react)
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.whatsapp = whatsapp.WhatsApp(self)
         self.has_computer = set()          # new employees whose computer was started and answered
@@ -345,10 +346,10 @@ class Office:
                 print(f"wake {eid}: {e}", flush=True)         # the message itself will say what is wrong
         threading.Thread(target=start, daemon=True).start()
 
-    def receive(self, eid: str, text: str, channel: str = "web", person: str = "") -> tuple:
+    def receive(self, eid: str, text: str, channel: str = "web", person: str = "", wa: str = "") -> tuple:
         """A message from a person, from any channel. -> (id of the reply, a queue of its parts). The
         employee answers whether or not anyone keeps listening. Still busy with the last one? Then it waits: (0, None).
-        person: who wrote it; "" is whoever opened the company. Every person has a conversation of their own, and so has every group."""
+        person: who wrote it; "" is whoever opened the company. Every person has a conversation of their own, and so has every group. wa: the message's id on WhatsApp."""
         text = text.strip()
         if not text or len(text) > 8000:
             raise ValueError("Please write a message of up to 8,000 characters.")
@@ -357,17 +358,19 @@ class Office:
             self.expect(eid, "working")
             room, writer = channel if channel.startswith("group:") else person, self.store.name(person)
             if eid not in self.now:
-                return self._begin(eid, [(text, writer)], channel, room, person)
+                return self._begin(eid, [(text, writer)], channel, room, person, wa=wa)
             if len([w for w in self.store.waiting(eid) if w["room"] == room]) >= WAITING:
                 raise ValueError("Too many messages are waiting already.")
-            self.store.wait(eid, text, channel, writer, room, person)
+            self.store.wait(eid, text, channel, writer, room, person, wa)
             return 0, None
 
-    def _begin(self, eid: str, texts: list, channel: str, room: str, person: str, early: str = "") -> tuple:
-        asked = [self.store.say(eid, "person", x, channel=channel, writer=who, room=room) for x, who in texts][0]
+    def _begin(self, eid: str, texts: list, channel: str, room: str, person: str, early: str = "", wa: str = "") -> tuple:
+        ids = [self.store.say(eid, "person", x, channel=channel, writer=who, room=room) for x, who in texts]
+        if wa:
+            self.store.on_whatsapp(eid, ids[-1], wa)
         mid, parts = self.store.say(eid, "employee", "", "typing", channel, room=room), queue.Queue()
         self.now[eid] = {"id": mid, "text": ""}
-        threading.Thread(target=self._answer, args=(eid, asked, mid, texts, parts, early, channel, room, person), daemon=True).start()
+        threading.Thread(target=self._answer, args=(eid, ids[0], ids[-1], mid, texts, parts, early, channel, room, person), daemon=True).start()
         if whatsapp.theirs(channel):
             self.whatsapp.follow(eid, mid, parts, room, person)
         return mid, parts
@@ -384,14 +387,14 @@ class Office:
                 self.store.wait_no_more(eid, w["id"])
             phone = any(w["channel"] == "whatsapp" for w in all_)           # the page shows every answer anyway
             early = EARLY * (self.answered.get((eid, first["room"]), 0) > first["created"])            # not when it was busy with somebody else
-            self._begin(eid, [(w["text"], w["writer"]) for w in all_], "whatsapp" if phone else all_[-1]["channel"], first["room"], first["person"], early)
+            self._begin(eid, [(w["text"], w["writer"]) for w in all_], "whatsapp" if phone else all_[-1]["channel"], first["room"], first["person"], early, all_[-1]["wa"])
 
     def talk(self, eid: str, after: int = 0, room: str = "") -> list:
         """One conversation as it is right now: with what is being written, and at the end what waits."""
         with self.line:
             now, room = self.now.get(eid, {}), room or self.store.employee(eid)["account"]
             return [{**m, "text": now["text"]} if m["id"] == now.get("id") else m for m in self.store.messages(eid, after, room=room)] + [
-                {"id": w["id"], "who": "person", "text": w["text"], "status": "waiting", "did": [], "files": [], "created": w["created"], "channel": w["channel"], "writer": w["writer"]}
+                {"id": w["id"], "who": "person", "text": w["text"], "status": "waiting", "did": [], "files": [], "created": w["created"], "channel": w["channel"], "writer": w["writer"], "mark": ""}
                 for w in self.store.waiting(eid) if w["room"] == room]
 
     def take_back(self, eid: str, n: int, room: str = "") -> None:
@@ -399,7 +402,7 @@ class Office:
             if n in [w["id"] for w in self.store.waiting(eid) if w["room"] == (room or self.store.employee(eid)["account"])]:
                 self.store.wait_no_more(eid, n)
 
-    def _answer(self, eid: str, asked: int, mid: int, texts: list, parts: queue.Queue, early: str, channel: str, room: str, person: str) -> None:
+    def _answer(self, eid: str, asked: int, on: int, mid: int, texts: list, parts: queue.Queue, early: str, channel: str, room: str, person: str) -> None:
         did, files, status, final = [], [], "failed", "Something went wrong. Please try again."
         try:
             with self.lock(eid):
@@ -412,7 +415,8 @@ class Office:
                     e = self.store.employee(eid)
                 before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2, room=room)
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
-                self.where[eid] = room, person
+                self.where[eid], self.on[eid], held = (room, person), on, ""
+                self.put.discard(eid)
                 self.google.talking(eid, mid, parts)
                 self.google.overheard(eid, channel.startswith("group:"))
                 note = self.pressed(eid, asked, room) + self.reminded(eid, asked, room) + self.told(eid, room) + self.whatsapp.note(eid, channel, person) + early
@@ -424,14 +428,24 @@ class Office:
                     else:
                         if kind == "doing" and value and value not in did:
                             did.append(value)
+                        if kind == "text" and eid in self.put and not self.now[eid]["text"].strip() and inbox.NOTHING.startswith((held + value).strip()):
+                            held += value              # maybe there is nothing more to say than the emoji
+                            continue
+                        if held and kind == "text":
+                            value, held = held + value, ""
                         self.now[eid]["text"] += value if kind == "text" else "\n" * bool(self.now[eid]["text"])
                         parts.put({kind: value})
+                if status == "done" and inbox.only_nothing(final):
+                    if eid not in self.put:
+                        self.react(eid, "👍")
+                    status, final = "mark", ""
                 files = [f for f in self.stamps(self.store.employee(eid)) if same(f) not in had and f not in self.brought][:6]
                 self.quietly(eid, made=e["made"])
         except DeskError as e:
             final = str(e)
         except Exception as e:
             print(f"answer {eid}: {e!r}", flush=True)
+        self.on.pop(eid, None)
         with contextlib.suppress(Exception):
             self.google.talking(eid)                   # a question still open is closed with a no
         files = [path for path, *_ in files]
@@ -627,6 +641,20 @@ class Office:
             return False
         self.whatsapp.tell(eid, self.store.say(eid, "employee", text, channel="aside", room=person))
         return True
+
+    def react(self, eid: str, emoji: str) -> tuple:
+        """An emoji on the message the employee is answering now, on the page and on WhatsApp. -> (what to tell the employee, did it go wrong)"""
+        if not (on := self.on.get(eid)):
+            return clock.NO_MESSAGE, True
+        if emoji and not whatsapp.is_emoji(emoji):
+            return clock.ONE_EMOJI, True
+        self.store.mark(eid, on, emoji)
+        self.whatsapp.react(eid, self.store.message(eid, on), emoji)
+        if not emoji:
+            self.put.discard(eid)
+            return clock.OFF, False
+        self.put.add(eid)
+        return clock.ON, False
 
     def elsewhere(self, eid: str, text: str, group: str = "", files: list = ()) -> tuple:
         """The other way round: into a group, because someone who manages the employee asked for it in their own conversation, or planned a job there that does it.

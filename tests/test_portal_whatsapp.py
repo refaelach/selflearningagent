@@ -68,7 +68,7 @@ class Gateway:
         else:
             self.keys[k] = body
             self.sent.append(body)
-        return {"id": k, "status": self.how, "error": None if self.how == "sent" else "why"}
+        return {"id": k, "whatsapp_id": "WA" + k, "status": self.how, "error": None if self.how == "sent" else "why"}
 
     def message(self, chat, text=None, **more):
         self.seq += 1
@@ -78,7 +78,10 @@ class Gateway:
         return m
 
     def texts(self, chat=MAYA):
-        return [b.get("text") or b["media"]["filename"] for b in self.sent if b["to"] == chat]
+        return [b.get("text") or b["media"]["filename"] for b in self.sent if b["to"] == chat and "reaction" not in b]
+
+    def marks(self, chat=MAYA):
+        return [(b["reaction"]["message_id"], b["reaction"]["emoji"]) for b in self.sent if b["to"] == chat and "reaction" in b]
 
 
 def line_of(web):
@@ -444,8 +447,8 @@ def room(o, g, web, text, who=BOSS, **more):
     return come(o, g, web, ROOM, text, chat_type="group", **{"from": who, **more})
 
 
-def says(o, reply="Good morning!", needs_yes=""):
-    o.brain.also["Guest"] = {"reply": reply, "needs_yes": needs_yes}
+def says(o, reply="Good morning!", needs_yes="", emoji=""):
+    o.brain.also["Guest"] = {"reply": reply, "needs_yes": needs_yes, "emoji": emoji}
 
 
 def guests(o):
@@ -951,8 +954,8 @@ def test_a_spoken_yes_is_yes_once_and_never_always(at):
 
 # ---- a conversation goes on without the name ----
 
-def meant(o, yes):
-    o.brain.also["Meant"] = {"for_the_employee": yes}
+def meant(o, yes, emoji=""):
+    o.brain.also["Meant"] = {"for_the_employee": yes, "emoji": emoji}
 
 
 def test_nobody_has_to_say_the_name_again(at):

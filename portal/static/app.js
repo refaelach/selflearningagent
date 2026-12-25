@@ -637,6 +637,7 @@ async function chat(e, paper, picked = '') {
   const fill = (b, m) => {
     b.classList.toggle('failed', m.status === 'failed'); if (m.text) b.dir = side(m.text);
     if (m.status === 'typing') b.replaceChildren(dots());
+    else if (m.status === 'mark') b.classList.add('none');       // the emoji on their message is the whole answer
     else if (m.status === 'failed' || !m.text) b.replaceChildren(t(m.text) || t('This answer was lost. Please ask again.'));
     else if (m.who === 'person') b.replaceChildren(...typed(m.text));
     else { const x = rich(m.text); b.replaceChildren(...x, ...(m.files || []).map(f => h('p.file', {}, link(f))), ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(words).join('\n\n'))])); }
@@ -650,8 +651,10 @@ async function chat(e, paper, picked = '') {
     const by = { mail: 'New email', reminder: 'Reminder', job: 'As planned', aside: 'Written to you from a group', sent: 'Written here because a manager asked' }[m.channel]; if (by) talk.append(h('.day', {}, t(by)));
     if (m.who === 'person') { const now = m.channel || 'web'; if (own && now !== from) talk.append(h('.day', {}, t(now === 'whatsapp' ? 'WhatsApp' : now.startsWith('group:') ? 'WhatsApp group' : 'Chat'))); from = now;
       if (writer !== (m.writer || '')) { writer = m.writer || ''; talk.append(h('.day', { dir: 'auto' }, writer === me.account.name ? t('You') : writer || me.account.first)); } }
-    talk.append(b); (m.asks || []).forEach(a => asking(a, b)); return b;
+    if (m.id) drawn[m.id] = b;
+    mark(m, b); talk.append(b); (m.asks || []).forEach(a => asking(a, b)); return b;
   };
+  const drawn = {}, mark = (m, b) => { if (b && (b.dataset.mark || '') !== (m.mark || '')) { b.dataset.mark = m.mark || ''; b.querySelector(':scope > .mark')?.remove(); if (m.mark) b.append(h('span.mark', {}, m.mark)); } };
   const cards = {};                              // an open question stands under the answer it stops, a closed one above it
   const asking = (a, b) => {
     const was = cards[a.id];
@@ -660,10 +663,11 @@ async function chat(e, paper, picked = '') {
     if (a.status === 'open') b.after(card); else b.before(card);
   };
   const load = async () => {
-    const all = await api(at(last) + (document.hidden || !body.offsetParent ? '' : '&seen=1')), queue = all.filter(m => m.status === 'waiting');
+    const all = await api(at(last) + (document.hidden || !body.offsetParent ? '' : '&seen=1') + '&marks=1'), queue = all.filter(m => m.status === 'waiting');
     if (posting) return all;
     const fresh = all.filter(m => m.status !== 'waiting' && m.id > last), more = queue.length > waits.children.length;
     for (const m of fresh) { const b = bubble(m); if (m.status === 'typing') waitFor(m, b); last = m.id; }
+    all.filter(m => m.status !== 'waiting').forEach(m => mark(m, drawn[m.id]));
     waits.replaceChildren(...queue.map(m => h('.wait', {}, h('.msg.person', { dir: side(m.text) }, typed(m.text)), h('small', {}, t('Waiting'), ' · ',
       own && h('button.link', { ariaLabel: `${t('Delete')}: ${m.text}`, onclick: act(async () => { await api(`employees/${e.id}/waiting`, { id: m.id }); await load(); }) }, t('Delete'))))));
     if (fresh.length || more) down();
@@ -701,7 +705,7 @@ async function chat(e, paper, picked = '') {
         for (const p of parts) {
           if (!p.startsWith('data: ')) continue;
           const d = JSON.parse(p.slice(6));
-          if (d.id) { last = id = d.id; on(); }
+          if (d.id) { last = id = d.id; drawn[d.on] = mine; on(); }
           if (d.text) fill(b, { who: 'employee', status: 'coming', text: got += d.text });
           if (d.doing && got) got += '\n';
           if (d.ask) asking(d.ask, b);

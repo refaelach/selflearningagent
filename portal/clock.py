@@ -20,6 +20,10 @@ NOT_A_TIME = "`at` is a time like 13:00, or a date and time like 2027-01-31T13:0
 NOT_THERE = "There is no such plan. Look at `plans`."
 HERE = "Nothing was sent: there is no other chat to write to from here. Write it in your answer."
 NOTHING = "Nothing like that was said in this conversation."
+NO_MESSAGE = "There is no message to put it on: nobody is writing with you now."
+ONE_EMOJI = "Only one emoji. Nothing was put there."
+OFF = "It is off again."
+ON = "It is on their message now. If that says enough, your whole answer is the one word NOTHING, and they get nothing more. Otherwise go on."
 WORDS = f"`text` is 1 to {LONGEST} letters. It was NOT planned."
 
 TOOLS = [
@@ -42,6 +46,10 @@ TOOLS = [
     ("write_privately", "Only from a WhatsApp group: writes to the private chat you have with the person who is talking to you now, at once. Nobody else in the group sees it. For when they "
      "ask for something privately, or when it is not for the group's eyes.",
      {"text": {"type": "string", "description": "The whole message, as they will read it, in their language, with the links and all."}}, ["text"]),
+    ("react", "Puts an emoji on the message you are answering, at once, like people do on WhatsApp. When the emoji says enough, it comes instead of an answer: 🙏 or ❤️ for a thank you, 👍 for an \"ok\" "
+     "or something they only let you know, 😂 for a joke. Then your whole answer is the one word NOTHING, and they get nothing more. When they give you a job that takes a while, 👍 first tells them that "
+     "you are on it, and then you do it and answer as always. Not on every message, and never instead of something they need to read: an answer, a question, that something went wrong.",
+     {"emoji": {"type": "string", "description": "One emoji. A new one takes the place of the last; an empty text takes it off."}}, ["emoji"]),
     ("write_in_group", "Only from the private chat with someone who manages you, or in a job they planned there: writes in a WhatsApp group you are in, at once, for everyone in it. For when they ask "
      "you to write, tell or send something in the group or to someone there. What you write in your answer reaches only the person you are talking with, never the group.",
      {"text": {"type": "string", "description": "The whole message, as the group will read it, in the group's language. Nothing private from this chat is in it that they didn't ask you to write."},
@@ -97,11 +105,11 @@ def people(text: str) -> str:
 
 
 class Clock:
-    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None):
+    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None):
         """room: the conversation the employee is in now: what is planned there is of no concern to the others. leave: messages of these channels it never gets back.
         aside(employee, text): writes to somebody in a group privately -> whether that was possible. elsewhere(employee, text, group, files): writes in a group -> (what to
-        tell the employee, did it go wrong)"""
-        self.store, self.busy_alone, self.room, self.leave, self.aside, self.elsewhere = store, busy_alone, room, leave, aside, elsewhere
+        tell the employee, did it go wrong). react(employee, emoji): the same for an emoji on the message it is answering"""
+        self.store, self.busy_alone, self.room, self.leave, self.aside, self.elsewhere, self.react = store, busy_alone, room, leave, aside, elsewhere, react
 
     def zone(self, eid: str) -> ZoneInfo:
         return ZoneInfo(self.store.employee(eid)["profile"].get("tz") or "UTC")
@@ -124,6 +132,8 @@ class Clock:
         if name == "cancel_plan":
             n = int(args.get("id") or 0)
             return ("Cancelled.", False) if n in [p["id"] for p in here] and self.store.unplan(eid, n) else (NOT_THERE, True)
+        if name == "react":
+            return self.react(eid, str(args.get("emoji") or "").strip())
         if name == "write_in_group":
             text = people(str(args.get("text") or "").strip())
             if not text or len(text) > 4000:

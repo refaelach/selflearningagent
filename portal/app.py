@@ -450,8 +450,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
             store.saw(account["person"], e["id"], room)
         after = int(after) if after.isdigit() else 0
         asks = store.asks(e["id"], after)
-        return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel", "writer")},
-                 "asks": [a for a in asks if a["message"] == m["id"] and m["status"] != "waiting"]} for m in office.talk(e["id"], after, room)]
+        return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel", "writer", "mark")},
+                 "asks": [a for a in asks if a["message"] == m["id"] and m["status"] != "waiting"]} for m in ([*reversed(store.marked(e["id"], room, after))] if request.query_params.get("marks") else []) + office.talk(e["id"], after, room)]
 
     def take_back(request, body, account, e):
         office.take_back(e["id"], int(body.get("id", 0)), account["person"])
@@ -462,7 +462,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return {"waiting": True}
 
         def stream():
-            yield f"data: {json.dumps({'id': mid})}\n\n"
+            yield f"data: {json.dumps({'id': mid, 'on': store.asked_by(e['id'], mid)})}\n\n"
             while True:
                 try:
                     part = parts.get(timeout=15)

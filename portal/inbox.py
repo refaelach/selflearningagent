@@ -80,5 +80,9 @@ def nothing(text: str) -> bool:
     return bool(re.match(rf"\W*{NOTHING}\b", text))
 
 
+def only_nothing(text: str) -> bool:
+    return re.sub(r"\W", "", text) == NOTHING
+
+
 def today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())

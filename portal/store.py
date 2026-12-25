@@ -28,7 +28,8 @@ create table if not exists employees(
 create table if not exists messages(
   id integer primary key autoincrement, employee text not null references employees(id), who text not null,
   text text not null, status text not null default 'done', channel text not null default 'web',
-  did text not null default '[]', files text not null default '[]', created real, writer text not null default '', room text not null default '');
+  did text not null default '[]', files text not null default '[]', created real, writer text not null default '', room text not null default '',
+  wa text not null default '', mark text not null default '');
 create table if not exists waiting(
   id integer primary key autoincrement, employee text not null, text text not null, channel text not null, created real, writer text not null default '', room text not null default '',
   person text not null default '');
@@ -103,7 +104,7 @@ class Store:
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
                                          ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("news", "room", ""), ("people", "role", "admin"),
-                                         ("invites", "role", "admin")):
+                                         ("invites", "role", "admin"), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
             # Whoever opened a company is its first person, under the company's own id. So were all those from before there were more.
@@ -337,6 +338,9 @@ class Store:
         """Something the employee has to know, with the next message it gets. room: only in that conversation."""
         self._do("insert into news(employee,text,room) values(?,?,?)", eid, text, room)
 
+    def no_news(self, eid: str, text: str, room: str) -> None:
+        self._do("delete from news where employee=? and text=? and room=?", eid, text, room)
+
     def told(self, eid: str, room: str = "") -> list:
         got = self._all("select id, text from news where employee=? and room in ('',?) order by id", eid, room)
         if got:
@@ -463,9 +467,10 @@ class Store:
     def last_came(self, line: str) -> int:
         return self._one("select coalesce(max(seq),0) as n from came where line=?", line)["n"]
 
-    def go(self, line: str, chat: str, eid: str, text: str, file: str = "", ask: int = 0, due: float = 0) -> None:
-        self._do("insert into going(line,chat,employee,text,file,ask,key,due,created) values(?,?,?,?,?,?,?,?,?)", line, chat, eid, text, file, ask,
-                 secrets.token_hex(12), due, time.time())
+    def go(self, line: str, chat: str, eid: str, text: str, file: str = "", ask: int = 0, due: float = 0, react: str = "", message: int = 0) -> None:
+        """react: text is an emoji for the message with this id on WhatsApp. message: which of ours this is."""
+        self._do("insert into going(line,chat,employee,text,file,ask,key,due,created,react,message) values(?,?,?,?,?,?,?,?,?,?,?)", line, chat, eid, text, file, ask,
+                 secrets.token_hex(12), due, time.time(), react, str(message))
 
     def new_going(self) -> list:
         return self._all("select * from going order by id")
@@ -645,10 +650,28 @@ class Store:
                           f"and channel not in ({','.join('?' * len(leave))})) where hits>0 order by hits desc, id desc limit ?", *words, eid, room, eid, *leave, most)
         return sorted(found, key=lambda m: m["id"])
 
-    def wait(self, eid: str, text: str, channel: str, writer: str = "", room: str = "", person: str = "") -> int:
+    def on_whatsapp(self, eid: str, mid: int, wa: str) -> None:
+        """wa: what this message is called there."""
+        self._do("update messages set wa=? where employee=? and id=?", wa, eid, mid)
+
+    def mark(self, eid: str, mid: int, emoji: str) -> None:
+        """The emoji the other side put on a message; "" takes it off."""
+        self._do("update messages set mark=? where employee=? and id=?", emoji, eid, mid)
+
+    def asked_by(self, eid: str, mid: int) -> int:
+        """The message that this one answers."""
+        return self._one("select coalesce(max(id),0) as n from messages where employee=? and id<? and who='person' and room=(select room from messages where id=?)", eid, mid, mid)["n"]
+
+    def marked(self, eid: str, room: str, until: int) -> list:
+        return self._all("select * from messages where employee=? and room=" + self.WHOSE + " and id<=? and mark!='' order by id desc limit 10", eid, room, eid, until)
+
+    def known_as(self, eid: str, room: str, wa: str):
+        return self._one("select * from messages where employee=? and room=" + self.WHOSE + " and wa=? and wa!=''", eid, room, eid, wa)
+
+    def wait(self, eid: str, text: str, channel: str, writer: str = "", room: str = "", person: str = "", wa: str = "") -> int:
         """A message for an employee who is still busy with the last one."""
-        return self._do("insert into waiting(employee,text,channel,created,writer,room,person) values(?,?,?,?,?," + self.WHOSE + "," + self.WHOSE + ")",
-                        eid, text, channel, time.time(), writer, room, eid, person, eid).lastrowid
+        return self._do("insert into waiting(employee,text,channel,created,writer,room,person,wa) values(?,?,?,?,?," + self.WHOSE + "," + self.WHOSE + ",?)",
+                        eid, text, channel, time.time(), writer, room, eid, person, eid, wa).lastrowid
 
     def waiting(self, eid: str = "") -> list:
         return self._all("select * from waiting where employee=? or ?='' order by id", eid, eid)
