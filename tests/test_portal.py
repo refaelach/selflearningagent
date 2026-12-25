@@ -880,6 +880,9 @@ def test_two_words_count_only_as_a_whole_sentence():
     assert k.said("דנה בקבלה", ["דנה בקבלה. עומר רואה החשבון שלנו."]) and k.said("Yes", ["yes!"])
     assert not k.said("רואה החשבון", ["דנה בקבלה. עומר רואה החשבון שלנו."])
     assert not k.said("Yes", ["Yes. Order them from Shva."])
+    phone = ["משכורות ב-10, ואף פעם לא אומרים ללקוחות מחירים בטלפון."]
+    assert k.said("אף פעם לא אומרים ללקוחות מחירים בטלפון", phone) and k.said("דנה בקבלה", ["עומר נהג, ודנה בקבלה"])      # the "and" is a letter of the word
+    assert not k.said("פעם אומרים ללקוחות מחירים", phone) and not k.said("ירות ב 10 ואף", phone)
 
 
 def test_everything_shown_has_a_hebrew_text():

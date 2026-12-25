@@ -71,12 +71,14 @@ def flat(text: str) -> str:
 
 def said(quote: str, texts: list) -> bool:
     """Was this really said? In one text: at least three words, or two that are a whole sentence there
-    (Hebrew says "Dana is at the front desk" in two), or the whole of a shorter message."""
+    (Hebrew says "Dana is at the front desk" in two), or the whole of a shorter message. Hebrew writes "and", "that"
+    and "in" as a letter in front of the word: a quote may start without it."""
     q = flat(quote)
     n = len(q.split())
+    here = re.compile(("[ושהבלכמ]{0,2}" if re.match("[א-ת]", q) else "") + re.escape(q))
     return n > 0 and any(
-        q == flat(t) or n > 2 and f" {q} " in f" {flat(t)} "
-        or n == 2 and q in map(flat, re.split(r"[.,!?;\n]+(?:\s|$)", t)) for t in texts)
+        q == flat(t) or n > 2 and re.search(rf"(?<!\w){here.pattern}(?!\w)", flat(t))
+        or n == 2 and any(map(here.fullmatch, map(flat, re.split(r"[.,!?;\n]+(?:\s|$)", t)))) for t in texts)
 
 
 def _luhn(digits: str) -> bool:

@@ -307,7 +307,9 @@ def lines(brain, e: dict, day: str, said: list, notebook: list, date: str, scan)
     def forget():
         gone = {n.number for n in review.notes if n.where != "keep"}
         lost = [d["quote"] for d in dropped if not d["why"].startswith("private")]      # a note whose change was dropped stays in the notebook
-        return [t for n, t in enumerate(notebook, 1) if n in gone and not any(k.said(q, [t]) for q in lost)]
+        unsaid = [set(k.flat(f"{d['text']} {d['quote']}").split()) for d in dropped if d["why"] == "nobody said this"]      # nor one that says the same in other words
+        same = lambda t: any(2 * len(w & set(k.flat(t).split())) >= len(k.flat(t).split()) for w in unsaid)
+        return [t for n, t in enumerate(notebook, 1) if n in gone and not any(k.said(q, [t]) for q in lost) and not same(t)]
 
     out = {"summary": review.summary, "changes": done, "dropped": dropped, "test": None, "tries": 1,
            "knowledge": mine, "shared": shared, "forget": [], "morning": ""}
