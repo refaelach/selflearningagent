@@ -407,6 +407,12 @@ def test_a_note_whose_change_was_dropped_stays():
     r = night.dream(FakeBrain(Review=review), e, [{"who": "person", "text": story.DAY[1][0]}],
                     ["The alarm password is 4471"], "2026-12-24")
     assert r["status"] == "kept" and r["forget"] == [] and [i["text"][:4] for i in r["knowledge"]] == ["Omer"]
+    review["changes"][0] = {"action": "add", "target": "", "kind": "rule", "text": "Customers get no prices on the phone.", "quote": "we give no prices on the phone"}      # nobody's exact words
+    r = night.dream(FakeBrain(Review=review), e, [{"who": "person", "text": story.DAY[1][0]}], ["No prices on the phone"], "2026-12-24")
+    assert r["status"] == "kept" and r["forget"] == []
+    review["changes"].pop(0)
+    r = night.dream(FakeBrain(Review=review), e, [{"who": "person", "text": story.DAY[1][0]}], ["No prices on the phone"], "2026-12-24")
+    assert r["forget"] == ["No prices on the phone"]
 
 
 @pytest.mark.parametrize("old, new, kept", [
