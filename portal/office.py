@@ -644,7 +644,7 @@ class Office:
             return no + "You are in no WhatsApp group yet. They add your number to it, and call you there by name once. Tell them so.", True
         at = next((g for g in can if g["n"] == group), None) or (can[0] if len(can) == 1 and not group else None)
         if not at:
-            return no + "Which group? If you can't tell from what they said, ask them.\n" + "\n".join(f"{g['n']}: {g['name'] or 'no name'}, with {', '.join(g['with']) or 'nobody who wrote yet'}" for g in can), True
+            return no + "Which group? If you can't tell from what they said, ask them.\n" + "\n".join(f"{g['n']}: " + (f"{g['name']}, " if g["name"] else "the group ") + f"with {', '.join(g['with']) or 'nobody who wrote yet'}" for g in can), True
         files = [self.folders.ref(eid, f) for f in files]
         mid = self.store.say(eid, "employee", text, channel="sent", room=at["id"])
         self.store.finish(mid, text, files=files)
