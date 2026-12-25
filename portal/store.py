@@ -65,6 +65,7 @@ create table if not exists lines(
   id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
   employee text not null default '', created real);
 create table if not exists seen(person text not null, employee text not null, room text not null, last integer not null, primary key(person, employee, room));
+create table if not exists shown(person text not null, employee text not null, since integer not null, primary key(person, employee));
 create table if not exists circles(line text not null, chat text not null, employee text not null, created real, person text not null default '', name text not null default '',
   kind text not null default 'group', phone text not null default '', primary key(line, chat));
 create table if not exists kept(line text not null, seq integer not null, employee text not null, name text not null, primary key(line, seq));
@@ -106,6 +107,7 @@ class Store:
             if (old := [c["name"] for c in self._db.execute("pragma table_info(phones)")]) and "person" not in old:        # from when an employee had one phone
                 self._db.execute("alter table phones rename to one_phone")
             seen = self._db.execute("select 1 from sqlite_master where name='seen'").fetchone()
+            shown = self._db.execute("select 1 from sqlite_master where name='shown'").fetchone()
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
@@ -125,6 +127,8 @@ class Store:
             self._db.execute(f"update planned set room=coalesce({whose},'') where room=''")
             if not seen:                               # nothing from before this was kept is new
                 self._db.execute("insert into seen select p.id,m.employee,m.room,max(m.id) from messages m join employees e on e.id=m.employee join people p on p.account=e.account group by p.id,m.employee,m.room")
+            if not shown:                              # admins were told that no other admin reads their chats: what they wrote until now stays so
+                self._db.execute("insert into shown select p.id,m.employee,max(m.id) from messages m join people p on p.id=m.room where p.role='admin' group by p.id,m.employee")
             self._db.execute("update people set phone=(select p.phone from phones p where p.person=people.id and p.phone!='' limit 1) where phone='' and exists(select 1 from phones p where p.person=people.id and p.phone!='')")
             if self._db.execute("select 1 from sqlite_master where name='one_phone'").fetchone():
                 self._db.execute(f"insert into phones select employee,{whose},line,chat,phone,asking,asked,owes,trouble,created from one_phone")
@@ -260,6 +264,16 @@ class Store:
 
     def role(self, account: str, pid: str, role: str) -> None:
         self._do("update people set role=? where account=? and id=? and id!=account", role, account, pid)
+        for s in self._all("select employee from shown where person=? and since<0", pid) if role != "admin" else []:       # a user's chat can't be private: only from now on
+            self.private(s["employee"], pid, False)
+
+    def private(self, eid: str, pid: str, on: bool) -> None:
+        """Somebody's own chat with an employee: only for them, or for the other admins too. What was said while it was private stays theirs."""
+        self._do("insert or replace into shown values(?,?,case when ? then -1 else (select coalesce(max(id),0) from messages where employee=?) end)", pid, eid, on, eid)
+
+    def shown_from(self, eid: str) -> dict:
+        """{person: the message after which other admins can read their chat, -1 = it is private}. Not here: all of it."""
+        return {s["person"]: s["since"] for s in self._all("select person, since from shown where employee=?", eid)}
 
     def part(self, account: str, pid: str) -> None:
         """Someone no longer has access, from this moment; or an invitation ends. Whoever opened the company stays."""
@@ -270,6 +284,7 @@ class Store:
                 self._db.execute("delete from going where exists(select 1 from phones p where p.person=? and p.line=going.line and p.chat=going.chat)", (pid,))
                 self._db.execute("delete from phones where person=?", (pid,))
                 self._db.execute("delete from seen where person=?", (pid,))
+                self._db.execute("delete from shown where person=?", (pid,))
                 self._db.execute("delete from planned where room=?", (pid,))
                 self._db.execute("delete from waiting where person=? or room=?", (pid, pid))
                 self._db.execute("update circles set person='' where person=?", (pid,))

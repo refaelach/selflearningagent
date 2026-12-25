@@ -163,7 +163,7 @@ function joining(first) {
   if (first) $('q-you').focus();
 }
 // Who can log in here, and an invitation for one more: a link that works once.
-const ROLES = { admin: ['Admin', 'Hires, changes settings, and sees the groups and the users’ chats. Not the private chats of other admins.'], user: ['User', 'Only a chat of their own with each employee.'] };
+const ROLES = { admin: ['Admin', 'Hires, changes settings, and sees all the chats. Not one that another admin made private.'], user: ['User', 'Only a chat of their own with each employee.'] };
 async function users() {
   const list = h('div'), made = h('div'), name = h('input', { id: 'who', dir: 'auto', required: true, maxLength: 60, placeholder: t('Name'), ariaLabel: t('Name') }),
     role = Object.entries(ROLES).map(([k, [name, about]]) => h('label.as', {}, h('input', { type: 'radio', name: 'role', value: k, checked: k === 'user' }), h('span', {}, t(name), h('small', {}, t(about))))),
@@ -192,7 +192,7 @@ async function users() {
   };
   await draw();
   show(h('.half', {}, h('.words', {}, h('.top', {}, home(), h('span.end'), other(), out()), settings('people'),
-    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a private chat with each employee. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), h('p', {}, t('On WhatsApp, employees know people by the phone that stands here. Anyone else gets help with everyday things only.')), list,
+    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a chat of their own with each employee. Admins can read them all, except one that another admin made private. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), h('p', {}, t('On WhatsApp, employees know people by the phone that stands here. Anyone else gets help with everyday things only.')), list,
       h('form.invite', { onsubmit: act(async () => { await invite(name.value.trim(), email.value.trim(), document.querySelector('[name=role]:checked').value, tel.value); name.value = email.value = tel.value = ''; }) }, h('h2', {}, t('Invite someone')), name, email, tel, ...role, h('.row', {}, h('button.go', {}, t('Create a link')))), made)), wall()));
 }
 async function joinIn(word) {                    // the page an invitation opens
@@ -497,7 +497,7 @@ function channels(e, paper) {
       admin() && h('p', {}, t('Customers, suppliers, anyone. {name} tells them only what every customer may know, and asks you about the rest. You see these chats under Chats.', e)),
       w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
       h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/whatsapp/off`, {}); await route(); })(); } }, t('Disconnect')))]
-    : [h('p', {}, t('Your private chat, from your phone. Press, and send the message that is already written.')),
+    : [h('p', {}, t('Your own chat, from your phone. Press, and send the message that is already written.')),
       h('.row', {}, h('a.go', { href: `https://wa.me/${w.number}?text=${encodeURIComponent(w.text)}`, target: '_blank', rel: 'noopener' }, t('Connect WhatsApp'))),
       h('p', {}, t('Or from the phone itself, send this code:'), ' ', h('bdi', { dir: 'ltr' }, w.code)), theirs];
   const state = n => n === 'Chat' || on ? 'on' : w ? 'not connected' : 'soon';
@@ -591,18 +591,18 @@ const when = x => {                              // as it was written, with a ti
   return [new Date(Date.UTC(m[1], m[2] - 1, m[3])).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), m[4],
     m[5] && off !== -new Date(x.slice(0, 25).split(' ')[0]).getTimezoneOffset() && `(UTC${m[5] === 'Z' ? '' : m[5]})`, m[6]].filter(Boolean).join(' ');
 };
-function askCard(e, a, then) {
+function askCard(e, a, then, who = '') {       // who: it was put to somebody else, and only they can answer
   const [title, yes] = ASKS[a.what.tool] || ['Do this?', 'Yes'], open = a.status === 'open';
   const say = (ok, always) => act(async () => { then(await api(`employees/${e.id}/answer`, { id: a.id, yes: ok, always })); if (always) toast(t('From now on without asking. You can change it on the Tools page.')); });
   const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] && !(k === 'outside' && a.what.tool === 'read') ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
   const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }) }[a.status];
-  return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(said))),
+  return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(who ? { yes: 'Yes', no: 'No' }[a.status] || '' : said))),
     h('dl', {}, a.what.about && Object.entries(a.what.about).filter(([, v]) => v).map(([k, v]) => row(k, v)), a.what.lines.map(([k, v]) => row(k, v))),
     a.what.text && h('.letter', { dir: 'auto' }, a.what.text),
-    open && (a.what.power ? [h('p.note', {}, t('“Always” means:'), ' ', t(POWERS[a.what.power])), h('.row', {}, h('button.go', { onclick: say(true, true) }, t('Yes, always')), h('button.link', { onclick: say(true) }, t('Just this once')), h('button.link', { onclick: say(false) }, t('No')))]
+    open && (who ? h('p.note', {}, t('Waiting for {who}.', { who })) : a.what.power ? [h('p.note', {}, t('“Always” means:'), ' ', t(POWERS[a.what.power])), h('.row', {}, h('button.go', { onclick: say(true, true) }, t('Yes, always')), h('button.link', { onclick: say(true) }, t('Just this once')), h('button.link', { onclick: say(false) }, t('No')))]
       : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
 }
-const called = r => r.kind === 'own' ? t('My chat') : r.kind === 'group' ? r.name || [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0];       // until the gateway tells what a group is called: who is in it
+const called = r => r.kind === 'own' ? t('My chat') : r.kind === 'group' ? r.name || [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0] || me.account.first;       // until the gateway tells what a group is called: who is in it
 const phoneOf = r => r.kind === 'guest' && r.phone && !r.name.startsWith('+') && h('small', {}, h('bdi', { dir: 'ltr' }, '+' + r.phone));      // two people can have the same name
 const roomOf = (e, r) => `#/e/${e.id}/chat/${r.kind === 'own' ? 'me' : encodeURIComponent(r.id)}`;
 const lately = s => {                            // as short as it can be said: the hour today, the day this week, the date before that
@@ -640,7 +640,10 @@ async function chat(e, paper, picked = '') {
   const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${inside(n)} ×`)));
   const pick = picker(got => { names.push(...got); showAdded(); box.focus(); }, e.id);
   const form = h('form.write', {}, me.computer && h('button.plus', { type: 'button', ariaLabel: t('Add files'), title: t('Add files'), onclick: () => pick.click() }, '+'), pick, box, send);
-  if (own) paper.append(body, added, form); else paper.append(body, h('p.elsewhere', {}, t(room.kind === 'group' ? 'This group is on WhatsApp. You write there.' : room.kind === 'guest' ? 'Someone from outside, on WhatsApp. To answer, tell {name} in your own chat.' : 'This is {who}’s chat. You can only read it.', { ...e, who: room.with[0] })));
+  if (own) paper.append(body, added, form); else paper.append(body, h('p.elsewhere', {}, t(room.kind === 'group' ? 'This group is on WhatsApp. You write there.' : room.kind === 'guest' ? 'Someone from outside, on WhatsApp. To answer, tell {name} in your own chat.' : 'This is {who}’s chat. You can only read it.', { ...e, who: called(room) })));
+  if (own && room.others) paper.append(h('p.readers', {}, t(room.private ? 'Only you can read this chat.' : 'Other admins can read this chat.'), ' ', h('button.link', { type: 'button', onclick: act(async () => {
+    if (await sure(t(room.private ? 'Open this chat to the other admins? They will see only what is written from now on.' : 'Make this chat private? The other admins will no longer see it.'), t(room.private ? 'Open it' : 'Make it private'))) { await api(`employees/${e.id}/private`, { on: !room.private }); await start(); }
+  }) }, t(room.private ? 'Open it' : 'Make it private'))));
   let last = 0, day = '', busy = false, posting = false;      // busy: this page hears the answer as it is written; posting: not yet known where a message went
   const down = () => { body.scrollTop = body.scrollHeight; };
   const fill = (b, m) => {
@@ -668,7 +671,7 @@ async function chat(e, paper, picked = '') {
   const asking = (a, b) => {
     const was = cards[a.id];
     if (was && was.status === a.status) return;
-    const card = askCard(e, a, now => asking(now, b)); was?.card.remove(); cards[a.id] = { card, status: a.status };
+    const card = askCard(e, a, now => asking(now, b), room.kind === 'user' ? called(room) : ''); was?.card.remove(); cards[a.id] = { card, status: a.status };
     if (a.status === 'open') b.after(card); else b.before(card);
   };
   const load = async () => {

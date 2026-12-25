@@ -102,8 +102,8 @@ POWERS = {"read": "Read emails and files from outside the company", "send": "Sen
           "cancel": "Cancel meetings", "share": "Share files, or stop sharing them", "change": "Change files that others can open too"}
 NOTES = {"outside": "Outside the company", "replyThreadId": "Answers an email in the same conversation"}
 SAYS = {                            # what this file itself says on WhatsApp: (English, Hebrew)
-    "hello": ("Hi, it's {name}. From now on you can also write to me here. This is your private chat with me, the same one as on the site.",
-              "היי, זה {name}. מעכשיו אפשר לכתוב לי גם כאן. זו השיחה הפרטית שלך איתי, אותה אחת כמו באתר."),
+    "hello": ("Hi, it's {name}. From now on you can also write to me here. This is your own chat with me, the same one as on the site.",
+              "היי, זה {name}. מעכשיו אפשר לכתוב לי גם כאן. זו השיחה שלך איתי, אותה אחת כמו באתר."),
     "code": ("This code no longer works. Open Channels on the site and press Connect again.", "הקוד הזה כבר לא בתוקף. באתר, במסך ערוצים, אפשר ללחוץ שוב על חיבור."),
     "voice": ("I couldn't make out this voice message. Can you record it again, or write to me?", "לא הצלחתי לשמוע את ההודעה הזאת. אפשר להקליט שוב או לכתוב לי?"),
     "only": ("I can read messages, photos and files here, but not this.", "אפשר לשלוח לי כאן הודעות, תמונות וקבצים, אבל את זה אני לא יכולה לפתוח.|אפשר לשלוח לי כאן הודעות, תמונות וקבצים, אבל את זה אני לא יכול לפתוח."),

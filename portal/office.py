@@ -320,20 +320,21 @@ class Office:
         return not person or (self.store.person(person) or {}).get("role") == "admin"
 
     def rooms(self, e: dict, person: str) -> list:
-        """The conversations this person may read, their own first. An admin also reads the groups, what people from outside wrote, and what the employee and users who are no admins wrote: never
-        the private conversation of another admin."""
-        out = [{"id": person, "kind": "own", "with": []}]
+        """The conversations this person may read, their own first. An admin also reads the groups, what people from outside wrote, and everyone else's own conversation,
+        after the message in "since": but not one that another admin has made private."""
+        since, people = self.store.shown_from(e["id"]), self.store.people(e["account"])
+        out = [{"id": person, "kind": "own", "with": [], "private": since.get(person) == -1, "others": self.admin(person) and any(p["role"] == "admin" and p["id"] != person for p in people)}]
         if self.admin(person):
             out += [{"id": g["id"], "kind": "group", "name": g["name"], "with": g["with"]} for g in self.store.groups(e["id"])]
             out += [{"id": g["id"], "kind": "guest", "name": g["name"], "phone": g["phone"], "with": [g["name"]]} for g in self.store.guests(e["id"])]
-            out += [{"id": p["id"], "kind": "user", "with": [p["name"]]} for p in self.store.people(e["account"]) if p["role"] != "admin"]
+            out += [{"id": p["id"], "kind": "user", "with": [p["name"]], "since": since.get(p["id"], 0)} for p in people if p["id"] != person and since.get(p["id"], 0) >= 0]
         return out
 
     def chats(self, e: dict, person: str) -> list:
         """The same as a list to choose from: with the last thing said in each and whether it is new. Their own first, then by what happened last."""
         person = person or e["account"]
         last, new = self.store.lasts(e["id"]), self.store.unseen(e["id"], person, (self.store.person(person) or {}).get("name", ""))
-        own, *others = [{**r, "last": last.get(r["id"]), "new": r["id"] in new} for r in self.rooms(e, person)]
+        own, *others = [{**r, "last": last[r["id"]] if r["id"] in last and last[r["id"]]["id"] > r.get("since", 0) else None, "new": r["id"] in new} for r in self.rooms(e, person)]
         return [own, *sorted((r for r in others if r["last"]), key=lambda r: -r["last"]["id"])]
 
     # ---- talking ----

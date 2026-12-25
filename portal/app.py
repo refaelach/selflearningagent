@@ -465,16 +465,24 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def messages(request, body, account, e):
         after, room = request.query_params.get("after", "0"), request.query_params.get("room", "") or account["person"]
-        if room not in [r["id"] for r in office.rooms(e, account["person"])]:
+        this = next((r for r in office.rooms(e, account["person"]) if r["id"] == room), None)
+        if not this:
             raise Refused(404, "Not found.")
+        since = this.get("since", 0)                   # said before the other admins could read it
         if after == "0":
             office.wake(e["id"])
         if request.query_params.get("seen"):           # it is on their screen
             store.saw(account["person"], e["id"], room)
-        after = int(after) if after.isdigit() else 0
+        after = max(int(after) if after.isdigit() else 0, since)
         asks = store.asks(e["id"], after)
         return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel", "writer", "mark")},
-                 "asks": [a for a in asks if a["message"] == m["id"] and m["status"] != "waiting"]} for m in ([*reversed(store.marked(e["id"], room, after))] if request.query_params.get("marks") else []) + office.talk(e["id"], after, room)]
+                 "asks": [a for a in asks if a["message"] == m["id"] and m["status"] != "waiting"]} for m in ([m for m in reversed(store.marked(e["id"], room, after)) if m["id"] > since] if request.query_params.get("marks") else []) + office.talk(e["id"], after, room)]
+
+    def private(request, body, account, e):
+        """Only whose chat it is can say so."""
+        if not isinstance(body.get("on"), bool):
+            raise ValueError("Not a valid request.")
+        store.private(e["id"], account["person"], body["on"])
 
     def take_back(request, body, account, e):
         office.take_back(e["id"], int(body.get("id", 0)), account["person"])
@@ -536,6 +544,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/knowledge", api(knowledge), methods=["POST"]),
         Route(one + "/how-tos", api(how_tos), methods=["POST"]),
         Route(one + "/messages", api(messages, user=True)),
+        Route(one + "/private", api(private), methods=["POST"]),
         Route(one + "/rooms", api(lambda r, b, a, e: office.chats(e, a["person"]), user=True)),
         Route(one + "/waiting", api(take_back, user=True), methods=["POST"]),
         Route(one + "/google", api(google), methods=["POST"]),

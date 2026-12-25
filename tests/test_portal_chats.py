@@ -1,4 +1,5 @@
 """One employee, many conversations: a private one with every person, one for every group. What is said in one is not seen in another."""
+from pathlib import Path
 import sqlite3
 import time
 
@@ -51,7 +52,7 @@ def test_everyone_has_a_conversation_of_their_own(at):
     chat(o, yoni, eid, "I am looking for another job")
     assert "I am selling the company" in texts(web, eid) and "I am looking for another job" in texts(yoni, eid)
     assert "another job" not in str(texts(web, eid)) and "selling" not in str(texts(yoni, eid))
-    assert texts(web, eid, y) == texts(yoni, eid, me) == 404                                     # not between admins either
+    assert "another job" in str(texts(web, eid, y)) and "selling" in str(texts(yoni, eid, me))     # each in its own chat, open to the other admins
     said = o.building.desk(eid).said
     assert said[-1][0] != said[-2][0] and said[-1][0].startswith("day-")                         # two sessions for Hermes
     assert "selling" not in o.building.desk(eid).before and "selling" not in o.ended(eid, y) and "selling" in o.ended(eid, me)
@@ -59,6 +60,52 @@ def test_everyone_has_a_conversation_of_their_own(at):
     o.refresh(eid)
     chat(o, yoni, eid, "Hello again")
     assert "Yoni said: I am looking for another job" in o.building.desk(eid).before and o.building.desk(eid).said[-1][0] != said[-2][0]
+
+
+def listed(c, eid):
+    return {r["id"]: r for r in c.get(f"/api/employees/{eid}/rooms").json()}
+
+
+def private(c, eid, on):
+    return c.post(f"/api/employees/{eid}/private", json={"on": on}).status_code
+
+
+def test_an_admin_can_keep_their_chat_private(at):
+    o, g, eid, web = at
+    me = o.store.employee(eid)["account"]
+    assert not listed(web, eid)[me]["others"]                                                       # nobody to keep it from
+    yoni, y = join(web)
+    dana, d = join(web, "Dana", "user")
+    chat(o, yoni, eid, "First things")
+    assert listed(web, eid)[y]["last"] and listed(web, eid)[me]["others"] and not listed(web, eid)[me]["private"]
+    assert private(yoni, eid, True) == 200 and listed(yoni, eid)[y]["private"]
+    chat(o, yoni, eid, "I am leaving in March")
+    assert texts(web, eid, y) == 404 and y not in listed(web, eid) and "leaving" in str(texts(yoni, eid))
+    assert private(yoni, eid, False) == 200
+    assert texts(web, eid, y) == [] and y not in listed(web, eid)                                   # opened again: nothing from before
+    chat(o, yoni, eid, "What is on today?")
+    asked = web.get(f"/api/employees/{eid}/messages", params={"room": y, "after": 0, "marks": 1})
+    assert "on today" in asked.text and "leaving" not in asked.text and "First things" not in asked.text
+    assert "leaving" not in web.get(f"/api/employees/{eid}/rooms").text and "leaving" in str(texts(yoni, eid))
+    assert private(dana, eid, True) == 403 and private(web, eid, "yes") == 400 and not listed(dana, eid)[d]["others"]
+    private(yoni, eid, True)
+    web.post("/api/people", json={"action": "role", "id": y, "role": "user"})                       # no admin any more: open, but only from now on
+    assert texts(web, eid, y) == []
+
+
+def test_what_admins_wrote_before_this_stays_theirs(at, tmp_path):
+    o, g, eid, web = at
+    yoni, y = join(web)
+    dana, d = join(web, "Dana", "user")
+    chat(o, yoni, eid, "Between us")
+    chat(o, dana, eid, "Can I take Sunday off?")
+    o.store._do("drop table shown")                                                                  # as it was until then
+    again = Store(Path(o.store._db.execute("pragma database_list").fetchone()[2]))
+    assert set(again.shown_from(eid)) == {y, o.store.employee(eid)["account"]} and again.shown_from(eid)[y] >= again.lasts(eid)[y]["id"]
+    again.close()
+    assert texts(web, eid, y) == [] and "Sunday" in str(texts(web, eid, d))
+    chat(o, yoni, eid, "Good morning")
+    assert "Good morning" in str(texts(web, eid, y)) and "Between us" not in str(texts(web, eid, y))
 
 
 def test_a_user_has_a_chat_and_nothing_else(at):

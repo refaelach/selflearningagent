@@ -208,7 +208,7 @@ form.line textarea{font-size:19px;line-height:1.4}
   .over b{flex:1;min-width:0;font-size:19px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.over small{font-weight:400;font-size:14px;margin-inline-start:10px}.over img{width:46px;align-self:end}
 }
 @media(max-width:860px){.reading{grid-template-rows:minmax(0,1fr)!important}.reading .side{display:none}}
-.elsewhere{flex:none;color:var(--soft);padding:12px var(--pad) calc(24px + env(safe-area-inset-bottom,0px))}
+.readers{flex:none;margin:0;font-size:14px;color:var(--soft);padding:0 var(--pad) calc(10px + env(safe-area-inset-bottom,0px))}.readers .link{font-size:14px;color:var(--soft)}.elsewhere{flex:none;color:var(--soft);padding:12px var(--pad) calc(24px + env(safe-area-inset-bottom,0px))}
 .as{display:flex;gap:12px;align-items:start;cursor:pointer;color:inherit;font-size:18px}.as input{width:18px;height:18px;margin:5px 0 0;flex:none;accent-color:#171717}.as span{margin:0;color:inherit}.as small{display:block;color:var(--soft);font-size:15px;line-height:1.35}
 .msg{overflow-wrap:anywhere;max-width:100%}
 .msg.person{background:var(--c);justify-self:end;max-width:min(82%,34em);padding:10px 18px;border-radius:20px;border-end-end-radius:4px;white-space:pre-wrap}

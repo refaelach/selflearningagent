@@ -143,7 +143,8 @@ WhatsApp can ban it, and it sends up to 200 messages a day).
   A spoken yes answers a yes/no question, but never "always".
 
 **Users** (Settings → Users): an admin invites others with a link that works once, for a week, and they choose a password. An **admin** does
-everything, and can read the groups and the users' chats, but not another admin's private chat. A **user** only has a chat of their own with each
+everything, and can read all the chats, but not one that another admin made private (a line under your own chat). What was written while it was
+private stays hidden also after it is opened again. A **user** only has a chat of their own with each
 employee. The one who opened the company can't be removed and stays an admin. The phone on this page decides who somebody is on WhatsApp, also before they opened
 their invitation. An admin who already has a private chat can only have it changed by themselves: the phone opens that chat.
 
@@ -153,7 +154,7 @@ what is new. Your own chat stays first. Every chat has an address of its own (`#
 **Emoji on a message**: like people on WhatsApp, an employee can put one on a message (`react`): any emoji, when it thinks one fits, in place of an answer or before
 one in words. In a group a message without its name can get one too, while they are talking. An emoji that someone puts on the employee's message is told with the next message, and is never a yes. The page shows both.
 
-**Separate chats**: every person has a private chat with an employee, the same one on the site and on their WhatsApp, and every WhatsApp group is a chat
+**Separate chats**: every person has a chat of their own with an employee, the same one on the site and on their WhatsApp, and every WhatsApp group is a chat
 of its own (read-only on the site). Each is a separate Hermes session. Answers, reminders and approvals come where they were asked for; an employee writes
 privately to someone from a group only when asked to, or when it isn't for the group. The other way round, a manager can ask in their own chat for something
 to be written in a group. She is one person behind them all: what she learns about the work

@@ -112,7 +112,9 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
         if lines:
             out += ["", f"## {title}", *lines]
     out += ["", "## What you can do today",
-            ("You can talk, think, write drafts, remember, write to people first at a set time, work with files on your computer, and see pictures. " if computer else
+            "Whoever manages you can read on the site what people here write to you, and what you answer. Only someone who manages you can keep their own chat to themselves: they press “Make it private” in it, on the site; you can't do it for them. "
+            "When somebody asks who sees this, or wants to tell you something in confidence, you say so. "
+            + ("You can talk, think, write drafts, remember, write to people first at a set time, work with files on your computer, and see pictures. " if computer else
              "You can talk, think, write drafts, remember, and write to people first at a set time. You can't open or make files. ")
             + ("You can look things up on the internet. " if internet else "")
             + ("People here also write to you on WhatsApp, each in the same conversation as on the page. Your reminders and what you write first reach them there too. "
