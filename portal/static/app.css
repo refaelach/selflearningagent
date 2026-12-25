@@ -99,7 +99,7 @@ dialog p{font-size:20px;line-height:1.35;margin-bottom:24px}
 .part h2{color:var(--soft);margin-bottom:4px}
 .line{display:block;width:100%;padding:7px 0;font-size:19px;line-height:1.4;overflow-wrap:anywhere}
 .learned{display:flex;align-items:baseline;gap:18px}.learned .line{flex:1;min-width:0}.learned .link{flex:none;font-size:16px;color:var(--soft)}
-button.line:hover{background:linear-gradient(var(--c),var(--c));box-shadow:0 0 0 0,-12px 0 var(--c),12px 0 var(--c)}
+.line[role=button]{cursor:pointer}button.line:hover,.line[role=button]:hover{background:linear-gradient(var(--c),var(--c));box-shadow:0 0 0 0,-12px 0 var(--c),12px 0 var(--c)}
 .line small{color:var(--soft);font-size:15px;margin-inline-start:12px}
 .how summary{cursor:pointer;list-style:none}
 .how summary::-webkit-details-marker{display:none}
@@ -122,7 +122,7 @@ form.line textarea{font-size:19px;line-height:1.4}
 .full{flex:1;background:var(--c);display:flex;flex-direction:column;align-items:center;text-align:center;padding:clamp(28px,8vh,88px) 20px 0;gap:14px;min-height:100dvh;overflow:hidden}
 .big.apps{margin-top:14px;font-size:clamp(21px,1.9vw,26px);display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:0 24px}.big.apps small{font-size:16px}
 .steps.two{gap:26px;margin-top:18px;max-width:36em}.steps.two li{align-items:flex-start}.steps.two .mark{font-size:22px;line-height:1.35}.steps.two li:not(.done) .mark::before{content:"○"}
-.steps.two b{font-size:22px}.steps.two p{margin-top:4px;font-size:18px}.steps.two .row{margin-top:14px}.steps.two a,.google a,.msg a,p.line a{color:var(--ink);text-underline-offset:4px}
+.steps.two b{font-size:22px}.steps.two p{margin-top:4px;font-size:18px}.steps.two .row{margin-top:14px}.steps.two a,.google a,.msg a,.line a{color:var(--ink);text-underline-offset:4px}
 .sheet .big+p{margin-top:6px;font-size:19px;max-width:32em}
 .sheet h2{margin-top:44px;font-size:clamp(21px,1.9vw,26px)}.sheet h2+p{margin-top:4px;color:var(--soft)}.sheet h2~.row{margin-top:18px}
 .files{list-style:none;padding:0;margin-top:14px}

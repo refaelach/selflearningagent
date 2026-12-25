@@ -80,7 +80,7 @@ employee's own job, and always false for pay, health and anything private.
 - first_message: the employee's first chat message to the person hiring: who they are in one sentence, then one \
 useful question. Under 45 words.
 - ask_first: up to three things the employee most needs to know that the answers don't say, each as one short \
-question to the owner."""
+question to the owner that asks for one thing only."""
 
 
 def suggest(answers: dict, team: list = ()) -> list:

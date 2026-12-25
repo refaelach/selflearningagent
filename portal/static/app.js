@@ -251,7 +251,9 @@ function adding(label, at, reload) {
 function line(e, i, reload, learned) {        // learned: by itself, so one press takes it back. Nobody has to approve anything
   const call = b => api(e.at || `employees/${e.id}/knowledge`, { item: i.id, kind: i.kind, ...b }).then(reload);
   const team = e.id && !e.alone && e.status === 'working' && i.kind !== 'open';     // a second employee to share it with
-  const view = h('button.line', { dir: side(i.text), title: t('Press to change'), onclick: () => edit(learned && row) }, i.text.replace(/^Find out: /, ''),
+  const text = i.text.replace(/^Find out: /, ''), change = () => edit(learned && row), linked = /https?:\/\//.test(text);
+  const view = h(linked ? 'div.line' : 'button.line', { dir: side(text), title: t('Press to change'), onclick: ev => { if (!ev.target.closest('a')) change(); },
+    ...(linked && { role: 'button', tabIndex: 0, onkeydown: ev => { if (ev.key === 'Enter' && ev.target === view) { ev.preventDefault(); change(); } } }) }, linked ? inline(text) : text,
     team && forAll(i) && h('small', { dir: lang === 'he' ? 'rtl' : 'ltr' }, t('everyone')));
   const edit = back => {
     const box = h('textarea', { rows: 1, value: i.text, dir: 'auto', ariaLabel: t('Line'), maxLength: 1000 });
@@ -417,7 +419,8 @@ const planned = (e, reload) => [big(['Reminders'], 'Reminders'), h('p', {}, t('A
 const channels = (e, paper) => paper.append(h('.sheet', {}, h('h1', {}, t('Channels')), h('p', {}, t('Where you talk to {name}.', e)), big(CHANNELS, 'Chat')));
 
 // ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
-const side = x => {                             // by most of its letters: a Hebrew line may well start with an English name
+const side = x => {                             // by most of its letters: a Hebrew line may well start with an English name, or hold a link
+  x = x.replace(/https?:\S+/g, '');
   const he = (x.match(/[א-ת]/g) || []).length, en = (x.match(/[A-Za-z]/g) || []).length;
   return he === en ? (lang === 'he' ? 'rtl' : 'ltr') : he > en ? 'rtl' : 'ltr';
 };
@@ -473,7 +476,7 @@ function rich(text, whole) {              // whole: text to copy and send keeps 
       out.push(h(n ? 'ol' : 'ul', { dir: side(x), ...(n && { start: +n[1] }) }, L.slice(i, j).map(y => h('li', {}, inline(y.replace(/^\s*([-*•]|\d+[.)])\s+/, ''), whole)))));
     }
     else if (/^#+ /.test(x)) out.push(h('p', { dir: side(x) }, h('b', {}, bare(x.replace(/^#+ /, '').replace(/\*\*/g, '')))));
-    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !(bars(L[j]) && bars(L[j]) === bars(L[j + 1] || '')) && !rule.test(L[j])) j++; out.push(h('p', { dir: side(L.slice(i, j).join(' ').replace(/https?:\S+/g, '')) }, inline(L.slice(i, j).join('\n'), whole))); }
+    else { while (j < L.length && L[j].trim() && !/^\s*([-*•]|\d+[.)])\s|^\s*\||^>|^#+ |^\s*```/.test(L[j]) && !(bars(L[j]) && bars(L[j]) === bars(L[j + 1] || '')) && !rule.test(L[j])) j++; out.push(h('p', { dir: side(L.slice(i, j).join(' ')) }, inline(L.slice(i, j).join('\n'), whole))); }
   }
   return out;
 }

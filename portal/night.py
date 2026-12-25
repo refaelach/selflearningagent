@@ -51,6 +51,8 @@ class New(Shape):
 class Answered(Shape):
     id: str
     quote: str
+    line: str
+    still_open: str
 
 
 class Notes(Shape):
@@ -100,7 +102,8 @@ new line.
 - One short sentence per line, understandable by itself, with names instead of "she" or "they". Full numbers, \
 dates and addresses, exactly as given. Never guess one.
 - quote: the exact words a person (not you) said today, or the notebook line, that this comes from. Copied \
-letter for letter, in the original language. When an open question or job is removed: the words that settle it, yours too.
+letter for letter, in the original language. When an open question or job is removed: the words that settle it, yours too, or \
+the handbook line that does. When only a part of an open question is settled, replace it with the question that is left.
 - everyone: true when any colleague at the company would need this line to do their work right: people and what \
 they do, suppliers, hours, addresses, rules for the whole company. false when it is about your own job only, \
 about how one person likes to work with you, or an open job. Always false for pay, health, complaints about \
@@ -124,8 +127,11 @@ people, how things must be done, how people like things, and which file, list or
 only, and what you did or said yourself unless it is now how things are done here. When something contradicts a handbook line, leave it out: you go over that later.
 - One short sentence per line, understandable by itself, with names instead of "she" or "they". Full numbers, dates and addresses, exactly as given. Never guess one.
 - quote for new: the exact words a person (not you) wrote, copied letter for letter, in the original language.
-- answered: handbook lines of kind "open" that this conversation settles, by what someone said or by what was done together in it. id is the line's \
-id; quote is the exact words that settle it, from either side. Only when the whole question is settled: with half an answer it stays. What the answer is goes into new as well.
+- answered: go over every handbook line of kind "open", one by one. Is it settled, or a part of it: by what someone said, by what was done together in \
+this conversation, or by another line of the handbook that you know by now? Then it goes here. id is the line's id. quote is the exact words of the conversation \
+that settle it, from either side, or "" when it was a handbook line; line is that line's id, or "". What the answer is goes into new as well, when it is not known yet.
+- still_open: many of these lines ask two things. When only one is settled, write here the question that is left, alone, in the line's own language, with \
+nothing added to it. "" when nothing is left to ask.
 - struck_out: the person corrected or deleted these. Never write them down again, in any wording.
 - Never write down passwords, card numbers or anything about someone's health.
 Few good lines are better than many. Often there is nothing: then both lists are empty. Write in the language of the conversation."""
@@ -178,8 +184,8 @@ def apply(items: list, review: Review, said: list, source: str, scan=lambda text
         same = next((i for i in out if c.action == "add" and k.flat(i["text"]) == k.flat(text)), None)
         if same and everyone and not k.is_for_all(same):
             old, same = same, None                # known to one, and now it is for all: it moves
-        closes = c.action == "remove" and old and old["kind"] == "open"
-        why = ("nobody said this" if not k.said(c.quote, [*said, *talk] if closes else said)
+        closes = old and old["kind"] == "open" and (c.action == "remove" or c.kind == "open")      # or what is left of it
+        why = ("nobody said this" if not k.said(c.quote, [*said, *talk, *(i["text"] for i in items if i["kind"] != "open")] if closes else said)
                else "the line it changes does not exist" if c.action != "add" and not old
                else "empty" if c.action != "remove" and not text
                else "the person struck this out" if text and k.flat(text) in map(k.flat, struck)
@@ -326,9 +332,15 @@ def note(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda 
                        + "\n</notebook>\n\n<struck_out>\n" + ("\n".join(f"- {t}" for t in struck) or "(none)")
                        + f"\n</struck_out>\n\n<conversation>\n{day}\n</conversation>" + k.write_in(" ".join(said)), Notes, "medium")
     waiting = {i["id"]: i for i in items if i["kind"] == "open"}
-    done = {c.id for c in review.answered if c.id in waiting and k.said(c.quote, [m["text"] for m in messages])}
+    known_lines = {i["id"] for i in everything if i["kind"] != "open"}
+    done = {c.id: " ".join(c.still_open.split()) for c in review.answered
+            if c.id in waiting and (c.line in known_lines or k.said(c.quote, [m["text"] for m in messages]))}
+    bad = scan(list(done.values()))
+    # What is left of a question is a part of it: anything longer is another question, and then the line stays as it was.
+    left = {n: waiting[n]["text"] if i in bad or k.secret(text) or len(text) > len(waiting[n]["text"]) + 20 else text
+            for i, (n, text) in enumerate(done.items()) if text}
     new = Review(changes=[Change(action="add", target="", kind=c.kind, text=c.text, quote=c.quote, everyone=False) for c in review.new], notes=[], summary="")
     known = {k.flat(t) for t in notebook}
     new.changes = [c for c in new.changes if k.flat(c.text) not in known]
     out, _, _ = apply(everything, new, said, f"night {date}", scan, struck, e["id"])
-    return [i for i in out if not k.is_for_all(i) and i["id"] not in done]
+    return [{**i, "text": left[i["id"]]} if i["id"] in left else i for i in out if not k.is_for_all(i) and (i["id"] in left or i["id"] not in done)]
