@@ -121,6 +121,12 @@ the message until someone presses yes, for days if need be. Newsletters and noti
 and goes in when the answer is done; several go in together. The employee is told it was written before its last answer was read, so a "yes" in it
 approves nothing new. Survives closing the page and a restart.
 
+**Internet** (`portal/internet.py`): an employee searches the web and reads pages by itself, and gives a link to the source. The search is
+Amazon's (AgentCore Web Search, $7 per 1,000; at most 150 a day each); its index is weak in Hebrew, so it searches in English with the
+country's name. It only opens an address that a search found or that a person wrote in the chat, never one it made up, so a page can't talk it into
+carrying something out; addresses inside our own network are refused at every step; a search with an email address or a long number in it is
+refused. PDFs and pages that need a browser can't be read. A switch on the Tools page turns it off. Live check: `experiments/models/internet_live.py`.
+
 **Folders** (`portal/folders.py`): the computer is a container that goes when the employee is idle; what it saves stays, in
 its own folder (`/private`, where it works by default; no colleague can open it), the company's (`/workspace`, for everyone) or a
 folder shared with a colleague (`/folders/<name>`, to look at or to change). The boss shares on the Tools page or by asking in the

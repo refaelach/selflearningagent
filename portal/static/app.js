@@ -397,7 +397,7 @@ async function tools(e, paper) {
   const soon = TOOLS.filter(x => !(e.google && Object.values(GOOGLE).includes(x)));
   const google = () => e.google ? googling(e, route) : [];
   if (!me.computer) return paper.append(h('.sheet', {}, h('h1', {}, t('Tools')),
-    ...planned(e, route), e.google ? google() : h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(soon)));
+    ...online(e, route), ...planned(e, route), e.google ? google() : h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(soon)));
   const files = (fs, redraw, empty, top = '') => {            // a list of files; the first eight, until someone wants all
     const list = h('ul.files'), row = f => h('li', {}, link(f.path, inside(f.path).slice(top.length)), h('small', {}, h('bdi', { dir: 'ltr' }, size(f.size)), ' · ', h('bdi', {}, new Date(f.changed * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' }))),
       h('button.link', { ariaLabel: `${t('Delete')} ${inside(f.path)}`, onclick: async () => { if (await sure(t('Delete “{file}”? No one will be able to open it any more.', { file: inside(f.path) }), t('Delete'))) act(async () => { await api('files', { path: f.path }); await redraw(); })(); } }, t('Delete')));
@@ -426,14 +426,17 @@ async function tools(e, paper) {
   };
   const add = to => { const pick = picker(() => draw(), to); return h('.row', {}, h('button.go', { onclick: () => pick.click() }, t('Add files')), pick); };
   paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), big(['Computer'], 'Computer'),
-    h('p', {}, t('{name} opens your files, looks at photos and scans, makes Word, Excel and PDF files, and works out the numbers. The computer has no internet: nothing leaves the company from it.', e)),
+    h('p', {}, t('{name} opens your files, looks at photos and scans, makes Word, Excel and PDF files, and works out the numbers. The computer itself is offline: no file leaves the company from it.', e)),
     h('h2', {}, t('{name}’s folder', e)), h('p', {}, t('Only you and {name} can open it. What you add in the chat is here too.', e), !e.alone && ' ' + t('Open a folder in it to share it with a colleague.')), add(e.id), own,
     h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')), add('company'), all,
-    ...planned(e, route), ...google(), big(soon.filter(x => x !== 'Files'))));
+    ...online(e, route), ...planned(e, route), ...google(), big(soon.filter(x => x !== 'Files'))));
   await draw();
 }
 const DAYS = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
 const often = p => p.repeat === 'day' ? t('Every day') : p.repeat === 'month' ? t('Every month') : p.repeat === 'week' ? (p.days.length ? Object.keys(DAYS).filter(d => p.days.includes(d)).map(d => t(DAYS[d])).join(', ') : t('Every week')) : '';
+const online = (e, reload) => [h('ul.big', {}, h('li' + (e.internet ? '' : '.soon'), {}, t('Internet'), h('small', {}, t(e.internet ? 'on' : 'off')))),
+  h('p', {}, t('{name} looks up what changes, such as exchange rates, prices, laws and opening hours, and gives a link to the source.', e), ' ',
+    h('button.link', { onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); reload(); }) }, t(e.internet ? 'Turn off' : 'Turn on')))];
 // What they will do or write at a set time, by themselves.
 const planned = (e, reload) => [big(['Reminders'], 'Reminders'), h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
   e.plans.length > 0 && h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text),

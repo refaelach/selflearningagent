@@ -34,7 +34,7 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         assert system.startswith("You are Noa, Office manager at Carmel Dental.") and "closes at 18:00" in system
         assert {t["name"] for t in chats[0]["tools"]} == {
             "memory", "session_search", "todo_list", "skill_view", "skills_list",
-            "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan"}     # reads its how-tos, writes none
+            "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan"}     # reads its how-tos, writes none
         assert all((r.get("thinking") or {}).get("type") != "disabled" for r in fake.requests)
         assert all(r["thinking"]["type"] == "adaptive" for r in chats)
         o.sleep(eid, wait=True)

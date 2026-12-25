@@ -173,7 +173,7 @@ class Store:
 
     def _made(self, e: dict) -> dict:
         return {**e, "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
-                "folders": self.folders(e["account"], e["id"])}
+                "folders": self.folders(e["account"], e["id"]), "internet": self.may(e["id"], "internet") != "off"}
 
     def employee(self, eid: str, account: str = None):
         """account: whose employee it must be. None only for the portal's own work (nights, replies)."""
@@ -283,7 +283,7 @@ class Store:
         return bool(self._one("select 1 as x from made where employee=? and file=?", eid, file))
 
     def allow(self, eid: str, power: str, how: str) -> None:
-        """how: always (without asking), or ask."""
+        """how: always (without asking), ask, or off (the internet)."""
         self._do("insert or replace into allowed values(?,?,?,?)", eid, power, how, time.time())
 
     def may(self, eid: str, power: str) -> str:

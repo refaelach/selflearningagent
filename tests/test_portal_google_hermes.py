@@ -57,7 +57,7 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
         assert "Prices for January" in call("search_threads", query="medline")["text"]
         chat = next(r for r in reversed(fake.requests) if r.get("tools"))
         assert {t["name"] for t in chat["tools"]} == {
-            "memory", "session_search", "todo_list", "skill_view", "skills_list", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
+            "memory", "session_search", "todo_list", "skill_view", "skills_list", "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
             *(f"mcp__google__{n}" for n in asyncio.run(o.google.tools(eid)))}
         system = "\n".join(b["text"] for b in chat["system"])
         assert "# Google" in system and "own Google account, noa@carmel.example: email, the calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts." in system

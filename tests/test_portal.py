@@ -146,7 +146,7 @@ def test_files_carry_the_rules_the_model_cannot_change(tmp_path):
     assert soul.startswith("You are Noa, Office manager at Carmel Dental.") and "You never make up" in soul
     assert "The clinic closes at 18:00." in book and "not connected to any outside tool" in book
     c = json.loads((home / "config.yaml").read_text())
-    assert c["platform_toolsets"]["api_server"] == ["memory", "session_search", "todo", "skills", "clock"]
+    assert c["platform_toolsets"]["api_server"] == ["memory", "session_search", "todo", "skills", "clock", "internet"]
     assert c["timezone"] == "Asia/Jerusalem"
     assert o.store.messages(eid)[0]["text"] == story.FILES["first_message"]
 
@@ -746,7 +746,7 @@ def test_another_company_sees_nothing(web):
             assert two.request(m, path, **kw).status_code == 404, (m, path)
             assert stranger.request(m, path, **kw).status_code == 401, (m, path)
             seen += 1
-    assert seen == 16 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+    assert seen == 17 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
 
 
 def test_company_lines_over_the_web(web):

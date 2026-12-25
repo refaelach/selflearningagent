@@ -108,7 +108,7 @@ def test_a_locked_computer(tmp_path, monkeypatch):
         assert "- office-files: Making a file" in system and "closes at 18:00" in system and "Terminal backend" not in system
         assert {t["name"] for t in chats[0]["tools"]} == {
             "memory", "session_search", "todo_list", "skill_view", "skills_list", "read_file", "write_file", "patch",
-            "search_files", "terminal", "process_manage", "vision_analyze", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
+            "search_files", "terminal", "process_manage", "vision_analyze", "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
             "mcp__folders__folders", "mcp__folders__share_folder"}
     finally:
         o.close()

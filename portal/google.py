@@ -26,7 +26,7 @@ from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from portal import clock, folders
+from portal import clock, folders, internet
 from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, WHERE, card, file_reaches_out,
                                 note, plain, power_of, question, reaches_out, readable)
 
@@ -97,6 +97,7 @@ class Google:
         self.looks = {}                                    # employee -> the answer for which it may read, just this once
         self.later = {}                                    # employee -> what it prepares while nobody is in the chat
         self.clock = None                                  # its plans (portal/clock.py): the office puts it here
+        self.internet = internet.Internet(store, settings)
         self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
         self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did
         self.waiting = concurrent.futures.ThreadPoolExecutor(64, "ask")    # each open question holds one thread
@@ -726,9 +727,9 @@ class Google:
             from mcp_types import CallToolResult, ListToolsResult, TextContent, Tool
 
             def counter(ctx) -> str:
-                """The same gate has three counters: Google, for who is connected, and the clock and the folders, for everyone."""
+                """The same gate has more counters: Google, for who is connected, and the clock, the folders and the internet, for everyone."""
                 return ctx.request.headers.get("counter") or "google"
-            ours = {"clock": clock.TOOLS, "folders": folders.TOOLS}
+            ours = {"clock": clock.TOOLS, "folders": folders.TOOLS, "internet": internet.TOOLS}
 
             async def listed(ctx, params):
                 if self._who(ctx) and counter(ctx) in ours:
@@ -741,6 +742,8 @@ class Google:
                 try:
                     if counter(ctx) == "folders":
                         text, bad = self.folders.use(eid, params.name, params.arguments or {})
+                    elif counter(ctx) == "internet":
+                        text, bad = await asyncio.to_thread(self.internet.use, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "clock":
                         text, bad = self.clock.use(eid, params.name, params.arguments or {}, time.time())
                     else:

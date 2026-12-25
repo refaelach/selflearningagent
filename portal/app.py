@@ -245,6 +245,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return office.let_go(e["id"])
         return {**card(e), "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
                 "knowledge": office.fresh(e) + e["knowledge"] + e["shared"], "how_tos": e["skills"], "made": e["made"],
+                "internet": e["internet"],
                 "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in store.plans(e["id"])],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
                 "google": google_of(e) if office.google.client() else None}
@@ -252,6 +253,13 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def cancel_plan(request, body, account, e):
         if not (isinstance(body.get("id"), int) and store.unplan(e["id"], body["id"])):
             raise ValueError("This is no longer planned.")
+
+    def internet(request, body, account, e):
+        """On or off for this employee. Its instructions change with it."""
+        if e["status"] != "working" or not isinstance(body.get("on"), bool):
+            raise ValueError("This can't be done right now.")
+        store.allow(e["id"], "internet", "always" if body["on"] else "off")
+        office.new_tools(e["id"])
 
     # ---- Google ----
 
@@ -397,6 +405,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/waiting", api(take_back), methods=["POST"]),
         Route(one + "/google", api(google), methods=["POST"]),
         Route(one + "/plans", api(cancel_plan), methods=["POST"]),
+        Route(one + "/internet", api(internet), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),
         Route("/api/google/app", api(google_app, public=True), methods=["POST"]),
         Route("/api/google/callback", api(google_back)),
