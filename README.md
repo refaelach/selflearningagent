@@ -122,6 +122,8 @@ its own folder (`/private`, where it works by default; no colleague can open it)
 folder shared with a colleague (`/folders/<name>`, to look at or to change). The boss shares on the Tools page or by asking in the
 chat, and takes it back the same way: the colleague's computer is switched off at once and starts again without it. An employee
 never shares by itself while an email or its clock woke it. Letting an employee go deletes its own files, also the shared ones.
+Checked live on 25 Dec with two employees at one made-up company per language (`experiments/models/folders.py`): private, shared to look at,
+taken back, all 7 checks right in Hebrew and in English, one run each. After sharing or taking back, the next answer takes 20 to 30 seconds.
 
 **Pictures**: an employee with a computer sees the photos, screenshots and scans in its folders (Hermes's `vision_analyze`; HEIC from iPhones too,
 large ones made smaller). It opens files only, no web addresses: its computer has no internet, and an address could carry something out.
