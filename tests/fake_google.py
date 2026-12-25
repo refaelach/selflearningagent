@@ -28,6 +28,8 @@ SHEETS = {"get_values": {"spreadsheetId": TEXT, "range": TEXT}, "update_values":
 TASKS = {"list_tasks": {}, "create_task": {"title": TEXT, "attachments": LIST}, "delete_task": {"taskId": TEXT}}
 APPS = {"mail": MAIL, "calendar": CALENDAR, "drive": DRIVE, "docs": DOCS, "sheets": SHEETS, "slides": {"read_presentation": {"presentationId": TEXT}},
         "tasks": TASKS, "contacts": {"search_contacts": {"query": TEXT}, "get_user_profile": {}}}
+ITEMS = ('To answer your request, this agent needs permission to read **10 external items**: **"Security alert"**, **"Verification Code"**, '
+         '**"Updates"**, and 7 more. Do you want to allow this?')
 HERS, THEIRS = "noa@carmel.example", "maya@carmel.example"
 DEFS = {"Request": {"type": "object", "properties": {"insertText": {"$ref": "#/$defs/Insert"}}}, "Insert": {"type": "object", "properties": {"text": TEXT}},
         "Attendee": {"type": "object", "properties": {"email": TEXT, "id": TEXT}, "required": ["email"]},
@@ -38,6 +40,7 @@ class FakeGoogle:
     def __init__(self, asks: bool = False):
         self.asks = asks                     # Google's own question before an email goes out
         self.calls, self.forms, self.off, self.dead = [], [], set(), False
+        self.outside, self.always, self.strict = False, set(), False       # asks before reading; what may always; the administrator allows no always
         self.two = False                     # does Noa have a calendar of her own in this test?
         self.can = None                      # the apps that are ticked at the sign-in; None: all
         self.events = {"ev1": {"id": "ev1", "summary": "Dr. Levi, team meeting", "start": {"dateTime": "2026-12-28T10:00:00+02:00"}}}
@@ -174,16 +177,18 @@ class FakeGoogle:
 
         async def called(ctx, params):
             a = params.arguments or {}
-            if self.asks and params.name in ("send_message", "share_file"):
+            if (self.asks and params.name in ("send_message", "share_file") or self.outside and params.name in ("get_thread", "search_threads")) and params.name not in self.always:
                 got = (params.input_responses or {}).get("ok")
                 if not got:
                     return InputRequiredResult(request_state="state-1", input_requests={"ok": ElicitRequest(params=ElicitRequestFormParams(
-                        message="Allow sending to someone outside your organization?", requested_schema={
+                        message=ITEMS if self.outside else "Allow sending to someone outside your organization?", requested_schema={
                             "type": "object", "required": ["approval_choice"], "properties": {"approval_choice": {
-                                "type": "string", "enum": ["ALLOW_ALWAYS", "ALLOW_ONCE", "DENY_ONCE"]}}}))})
+                                "type": "string", "enum": ["ALLOW_ONCE", *([] if self.strict else ["ALLOW_OWNER_ALWAYS", "ALLOW_TOOL_ALWAYS"]), "DENY_ONCE"]}}}))})
                 self.calls.append(("said", {"state": params.request_state, **got.model_dump(include={"action", "content"})}))
                 if got.action != "accept" or not got.content["approval_choice"].startswith("ALLOW"):
                     return CallToolResult(content=[TextContent(type="text", text="Denied.")], is_error=True)
+                if got.content["approval_choice"] == "ALLOW_TOOL_ALWAYS":
+                    self.always.add(params.name)
             self.calls.append((params.name, a))
             hers = ctx.request.headers["authorization"].endswith("1")
             events = self.hers if hers and self.two else self.events

@@ -320,6 +320,7 @@ const know = (first, paper) => redraw(first, paper, (e, reload) => {
 const TOOLS = ['Email', 'Calendar', 'Files', 'Payroll', 'Invoices'];
 // Tools are what they work with; channels are where people talk to them.
 const GOOGLE = { mail: 'Email', calendar: 'Calendar', drive: 'Drive', docs: 'Docs', sheets: 'Sheets', slides: 'Slides', tasks: 'Tasks', contacts: 'Contacts' };
+const POWERS = { read: 'Read emails and files from outside the company', send: 'Send emails', meet: 'Add and change meetings, and answer invitations', cancel: 'Cancel meetings', share: 'Share files, or stop sharing them', change: 'Change files that others can open too' };
 const toGoogle = (e, whose, then, label, quiet) => h('button.' + (quiet ? 'link' : 'go'), { onclick: act(async () => { location.href = (await api(`employees/${e.id}/google`, { action: 'connect', whose, then })).go; }) }, label);
 const unlink = (e, whose, question, reload) => h('button.link', { onclick: async () => { if (await sure(question, t('Disconnect'))) act(async () => { await api(`employees/${e.id}/google`, { action: 'disconnect', whose }); reload(); })(); } }, t('Disconnect'));
 const newAddress = e => h('p', {}, t('Add {name} in Google Admin, like any new employee, then sign in to Google as {name}.', e), ' ', e.google.like && [t('For example:'), ' ', h('bdi', {}, e.google.like), '. '],
@@ -334,7 +335,6 @@ function googling(e, reload) {
       g.yours && [h('p', {}, notHers(e)), h('.row', {}, toGoogle(e, 'own', 'tools', t('Connect {name}’s email', e)))],
       h('ul.big.apps', {}, Object.entries(GOOGLE).map(([k, n]) => h('li' + (state(k) === 'on' ? '' : '.soon'), {}, t(n), h('small', {}, t(state(k)))))),
       missing && !g.yours && h('p', {}, t('Google gave permission for only part of it. Connect again and tick everything.')), g.down.some(x => x !== 'theirs') && refused,
-      h('p', {}, t('Before {name} sends an email, invites someone or shares a file, you see it in the chat and press yes.', e)),
       g.can.includes('mail') && h('p', {}, t('New email: {name} looks every minute, and writes to you in the chat when something needs you.', e)),
       h('.row', {}, missing && !g.yours && toGoogle(e, 'own', 'tools', t('Add what’s missing')), unlink(e, 'own', t('Disconnect Google? {name} will no longer have email, files or a calendar.', e), reload)));
   } else hers = part(h('h2', {}, t('{name}’s own email', e)), h('p', {}, t(g.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : 'An address of their own, with a calendar, Drive and Docs, like everyone at the company.', e)),
@@ -343,9 +343,14 @@ function googling(e, reload) {
   const yours = part(h('h2', {}, t('Your calendar')), h('p', {}, kept ? [t('{name} looks after it:', e), ' ', h('bdi', {}, mine.email)] : t(mine.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : '{name} keeps it for you, like a personal assistant. Only the calendar: your email stays yours.', e)),
     kept && g.down.includes('theirs') && refused,
     h('.row', {}, kept ? unlink(e, 'theirs', t('Disconnect your calendar? {name} will no longer see it.', e), reload) : toGoogle(e, 'theirs', 'tools', t('Connect my calendar'), !on)));
+  const own = Object.keys(g.powers).length > 0 && part(h('h2', {}, t('What {name} does without asking', e)),
+    h('p', {}, t('Off: you see it in the chat first and press yes. On: {name} just does it.', e)),
+    Object.entries(g.powers).map(([k, how]) => { const yes = how === 'always';
+      return h('button.power', { role: 'switch', ariaChecked: String(yes), onclick: act(async () => { await api(`employees/${e.id}/google`, { action: 'allow', power: k, how: yes ? 'ask' : 'always' }); reload(); }) }, h('span', {}, t(POWERS[k])), h('i')); }),
+    g.powers.send && h('p', {}, t('When it starts with an email that came in, only an answer to whoever wrote goes out alone. Anything else waits for your yes.')));
   if (g.said) toast(t(g.said));
   if (g.checking) every(2500, async () => { if (!(await api('employees/' + e.id)).google.checking) { reload(); return false; } });
-  return [hers, yours];
+  return [hers, own, yours];
 }
 const notHers = e => t('This is your own address. {name} needs a separate one: at Google, choose “Use another account” and sign in as {name}.', e);
 // Right after hiring: an email address of their own, then your calendar. Both can wait.
@@ -467,13 +472,13 @@ function rich(text, whole) {              // whole: text to copy and send keeps 
 const STARTS = ['What can you take off my plate this week?', 'Write a message to a supplier for me', 'What else do you need to know?'];
 // What {name} wants to do outside. Everything that will go out is on the card; nothing happens before a yes.
 const ASKS = { send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
-  delete_event: ['Cancel this meeting?', 'Cancel the meeting'], respond_to_event: ['Send this answer to the invitation?', 'Send'], google: ['Google asks', 'Yes'],
+  delete_event: ['Cancel this meeting?', 'Cancel the meeting'], respond_to_event: ['Send this answer to the invitation?', 'Send'], google: ['Google asks', 'Yes'], read: ['Read what came from outside?', 'Yes'],
   share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
   update_spreadsheet: ['Change this sheet?', 'Change'] };
 const WHAT = { to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
   attendees: 'Invited', addedAttendees: 'Also invited', removedAttendeeEmails: 'No longer invited', location: 'Where', timeZone: 'Time zone', allDay: 'All day',
-  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also' };
+  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also' };
 const VALUES = { yes: 'Yes', no: 'No', accepted: 'Coming', declined: 'Not coming', tentative: 'Maybe', reader: 'Read', commenter: 'Read and comment', writer: 'Read and change', anyoneWithLink: 'Everyone who has the link' };
 const NUMBERS = { eventId: 1, outside: 'Outside the company', replyThreadId: 'Answers an email in the same conversation' };   // of no use to a person
 const when = x => {                              // as it was written, with a time zone only when it is not the one here
@@ -485,13 +490,14 @@ const when = x => {                              // as it was written, with a ti
 };
 function askCard(e, a, then) {
   const [title, yes] = ASKS[a.what.tool] || ['Do this?', 'Yes'], open = a.status === 'open';
-  const say = ok => act(async () => { then(await api(`employees/${e.id}/answer`, { id: a.id, yes: ok })); });
-  const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
+  const say = (ok, always) => act(async () => { then(await api(`employees/${e.id}/answer`, { id: a.id, yes: ok, always })); if (always) toast(t('From now on without asking. You can change it on the Tools page.')); });
+  const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] && !(k === 'outside' && a.what.tool === 'read') ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
   const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: 'You said yes, but Google refused. Nothing was sent or changed.' }[a.status];
   return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(said))),
     h('dl', {}, a.what.about && Object.entries(a.what.about).filter(([, v]) => v).map(([k, v]) => row(k, v)), a.what.lines.map(([k, v]) => row(k, v))),
     a.what.text && h('.letter', { dir: 'auto' }, a.what.text),
-    open && h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No'))));
+    open && (a.what.power ? [h('p.note', {}, t('“Always” means:'), ' ', t(POWERS[a.what.power])), h('.row', {}, h('button.go', { onclick: say(true, true) }, t('Yes, always')), h('button.link', { onclick: say(true) }, t('Just this once')), h('button.link', { onclick: say(false) }, t('No')))]
+      : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
 }
 async function chat(e, paper) {
   const talk = h('.talk', { role: 'log' }), body = h('.scroll', {}, talk), starts = h('.starts');

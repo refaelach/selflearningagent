@@ -35,6 +35,8 @@ create table if not exists inbox(
   employee text primary key, place text not null default '', seen real, day text not null default '', turns integer not null default 0);
 create table if not exists looked_back(employee text primary key, upto integer not null, at real not null);
 create table if not exists made(employee text not null, file text not null, primary key(employee, file));
+create table if not exists allowed(
+  employee text not null, power text not null, how text not null, at real not null, primary key(employee, power));
 create table if not exists asks(
   id integer primary key autoincrement, employee text not null, message integer not null, what text not null,
   status text not null default 'open', created real, answered real);
@@ -178,7 +180,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from employees where id=?", (eid,))
@@ -228,6 +230,14 @@ class Store:
 
     def made(self, eid: str, file: str) -> bool:
         return bool(self._one("select 1 as x from made where employee=? and file=?", eid, file))
+
+    def allow(self, eid: str, power: str, how: str) -> None:
+        """how: always (without asking), or ask."""
+        self._do("insert or replace into allowed values(?,?,?,?)", eid, power, how, time.time())
+
+    def may(self, eid: str, power: str) -> str:
+        """-> always, ask, or "" when the person has not decided yet"""
+        return (self._one("select how from allowed where employee=? and power=?", eid, power) or {"how": ""})["how"]
 
     # What an employee wanted to do outside, and what the person answered. Kept: it is the record of who said yes.
     ASKED = "select id, message, what, status, answered from asks where employee=? "

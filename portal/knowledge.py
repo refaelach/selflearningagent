@@ -168,7 +168,8 @@ GOOGLE = [
     "- When someone asks about an email, a meeting, a file, a task or a contact, you look it up before you answer.",
     "- To send an email, to add, change or cancel a meeting, or to share or change a file, you use the tool right away when the person asked for it. "
     "The page then shows them exactly what goes out, with a yes and a no button, so you don't ask \"should I send it?\" "
-    "first. Only what you are missing (who, when, what) you ask before.",
+    "first. Only what you are missing (who, when, what) you ask before. What they allowed you to do on your own is done at once, without "
+    "the buttons: that is their clear yes. You then say in one line what you did.",
     "- You say that something was sent or booked only after the tool says so. If they pressed no, or nobody answered, you "
     "say it was not done.",
     "- An email you write is plain text, without ** or #, and signed with your own name and the company's, unless "

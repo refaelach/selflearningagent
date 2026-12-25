@@ -107,6 +107,12 @@ email and calendar were used in a chat; an employee's own account with all eight
 each app answered, and a sheet was made and shared. **Writing in Docs, Slides and Tasks has not been tried with real Google yet.** Not there
 yet: Google Chat.
 
+**Without asking**: the first card of a kind has "Yes, always". Then it is done at once from there on, and the Tools page has a switch for each kind
+(reading what came from outside, sending email, meetings, cancelling, sharing, changing files of others). Google asks a question of its own too, also
+before reading what someone outside the company sent. We answer it with Google's own "always" (it keeps that for up to 90 days), only for what the person
+allowed. Where a company's administrator allows no "always", every single one is still asked. When an email that came in sets it off, only an answer to
+whoever wrote goes out alone; everything else waits.
+
 **New email** (`portal/inbox.py`): the portal looks in the employee's own inbox once a minute, without the model. When something came in, the
 employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
 the message until someone presses yes, for days if need be. Newsletters and notices are left out. At most 40 times a day, so strangers can't run up the bill.

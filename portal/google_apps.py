@@ -36,6 +36,12 @@ EDITS = {"docs": {"update_doc": "documentId"}, "slides": {"update_presentation":
          "sheets": {"update_values": "spreadsheetId", "append_values": "spreadsheetId", "update_formulas": "spreadsheetId",
                     "update_spreadsheet": "spreadsheetId"}}
 FILE = {tool: field for some in EDITS.values() for tool, field in some.items()}
+# What a person can allow once and for all, and take back on the Tools page. Whatever is not named here only reads.
+POWERS = {"send": {"send_message"}, "meet": {"create_event", "update_event", "respond_to_event"}, "cancel": {"delete_event"},
+          "share": {"share_file", "stop_sharing"}, "change": {"copy_file", "update_file", *FILE}}
+WHERE = {"read": ("mail", "drive"), "send": ("mail",), "meet": ("calendar",), "cancel": ("calendar",), "share": ("drive",), "change": ("drive",)}
+# Shows what somebody wrote. The rest of FREE only looks up names and times.
+READS = {"search_threads", "get_thread", "get_message", "read_file_content", "download_file_content", "get_values", "get_spreadsheet", "read_presentation"}
 KNOWN = {app: FREE[app] | ASK[app] | set(EDITS.get(app, ())) for app in SERVERS}
 
 # Only the fields a person can check on the page (no "send draft 17", no web page with something hidden in it), and for
@@ -101,8 +107,24 @@ HERS = {"share_file": " With the person here, for a file that you made, it is do
 
 def note(tool: str) -> str:
     if tool in HERS:
-        return HERS[tool] + " the person here is shown it and has to press yes first; you don't ask for it yourself."
-    return SEEN if any(tool in some for some in ASK.values()) else MAYBE if tool in FILE else ""
+        text = HERS[tool] + " the person here is shown it and has to press yes first; you don't ask for it yourself."
+    else:
+        text = SEEN if any(tool in some for some in ASK.values()) else MAYBE if tool in FILE else ""
+    return text and text + " If they allowed you to do this on your own, it is done at once."
+
+
+def power_of(tool: str) -> str:
+    return next((p for p, some in POWERS.items() if tool in some), "read")
+
+
+def question(text: str, power: str) -> dict:
+    """Google's own question, as a card. Its question about reading comes in English and with stars in it: the page asks that one in
+    the person's language, with the same names on it."""
+    names = re.findall(r'\*\*"(.+?)"\*\*', text)
+    if power == "read" and "permission to read" in text and names:
+        more = re.search(r"\band (\d+) more\b", text)
+        return {"tool": "read", "lines": [["outside", ", ".join(f"“{n}”" for n in names) + (f" +{more[1]}" if more else "")]], "text": ""}
+    return {"tool": "google", "lines": [], "text": text.replace("**", "")}
 
 
 def reaches_out(v, name: str = "") -> bool:

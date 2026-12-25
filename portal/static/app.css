@@ -168,6 +168,9 @@ form.line textarea{font-size:19px;line-height:1.4}
 
 /* Google, on the Tools page */
 .google .row{margin-top:18px}.google p+p{margin-top:6px}.google .apps~p{font-size:18px;color:inherit}.row[hidden]{display:none}.google .failed{color:#a32020}
+.power{display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;max-width:34em;min-height:52px;font-size:20px}.google p+.power{margin-top:12px}.google .power+p{margin-top:12px}
+.power i{flex:none;width:46px;height:26px;border:2px solid var(--ink);border-radius:13px;position:relative}.power i::after{content:"";position:absolute;inset-block:3px;inset-inline-start:3px;width:16px;border-radius:50%;background:var(--ink);transition:.15s}
+.power[aria-checked=true] i{background:var(--ink)}.power[aria-checked=true] i::after{inset-inline-start:23px;background:#fff}
 .alone>.row,.alone .setup .row{margin-top:26px}.alone .setup .row{margin-top:8px}.setup{display:grid;gap:18px;max-width:34em;margin-top:26px}.setup[hidden]{display:none}
 .setup code{display:block;font:15px/1.5 ui-monospace,monospace;color:var(--ink);overflow-wrap:anywhere;text-align:start;user-select:all}
 

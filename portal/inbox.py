@@ -57,13 +57,16 @@ def new(google, eid: str, cursor: str, seen: float) -> tuple:
     return now, mails
 
 
-def task(mails: list, language: str) -> str:
-    """What the employee gets instead of a message from a person."""
+def task(mails: list, language: str, answers: bool = False) -> str:
+    """What the employee gets instead of a message from a person. answers: it may send email without asking."""
     return "\n".join([
         "[This comes from the page, not from a person. Nobody is in the chat right now.]",
         f"New email in your own inbox ({len(mails)}):", *[json.dumps(m, ensure_ascii=False) for m in mails], "",
         "Read each one with get_thread. Then you write one message for the chat, to the person you work for, in " + language + ":",
         "- For each email that matters to them: who wrote, what they want, and what you suggest. One or two short lines.",
+        "- When an answer is needed and you know what to say, you send it now with send_message, with replyThreadId, to whoever wrote. They allowed you to do this "
+        "on your own, but only with what you really know: nothing about the company that this person has no business knowing, and no promise, price or date "
+        "that nobody here gave you. In your message you say in one line what you answered. If the tool says that it waits for a yes, you say that." if answers else
         "- When an answer is needed and you know what to say, you prepare it now with send_message, with replyThreadId. It does not go out: it waits under "
         "your message until they press yes. So you don't write the text of it in your message, and you never say that it was sent.",
         "- When you don't know what to answer, you ask them what you need to know.",

@@ -224,6 +224,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return {"status": e["google"], "email": e["google_email"], "checking": checking,
                 "yours": bool(e["google_email"]) and e["google_email"].lower() in (e["company_email"].lower(), (e["their_email"] or "").lower()),
                 "can": hire.works_with_google(e), "down": office.google.down.get(e["id"], []), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], ""),
+                "powers": office.google.powers(e["id"], hire.works_with_google(e) + ["calendar"] * bool(hire.looks_after(e))),
                 "like": hire.address((e["profile"] or e["answers"]).get("name", ""), e["company_email"]),
                 "theirs": {"status": e["their_calendar"], "email": e["their_email"]}}
     said = {}                                  # what went wrong while connecting: the page says it once
@@ -238,6 +239,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise Refused(404, "Not found.")
         if e["status"] != "working":
             raise ValueError("This can't be done right now.")
+        if what == "allow":
+            return office.google.allow(e["id"], str(body.get("power")), str(body.get("how")))
         if what == "disconnect":
             return office.disconnected(e["id"], body.get("whose") == "theirs")
         return {"go": office.google.begin(e["id"], account["id"], way_back(request), body.get("whose") == "theirs",
@@ -266,7 +269,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         """Yes or no to something the employee wants to do outside."""
         if not (isinstance(body.get("id"), int) and isinstance(body.get("yes"), bool)):
             raise ValueError("This question is already closed.")
-        return office.decide(e["id"], body["id"], body["yes"])
+        return office.decide(e["id"], body["id"], body["yes"], body.get("always") is True)
 
     def files(request, body, account, e):
         if not e["profile"]:

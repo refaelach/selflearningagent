@@ -8,7 +8,7 @@ person it works for can connect their calendar: only the calendar, for the emplo
 Hermes never gets the Google keys: it only knows the gate, by a key that is worth nothing elsewhere. The gate
 decides what goes through (portal/google_apps.py). Reading and drafts do. What other people would notice (an email, a
 meeting, a shared file) waits until a person here presses yes on exactly those words, whatever the employee was told or
-talked into. A tool that is not named there does not exist for the employee, so a new one at Google changes nothing."""
+talked into. With that yes the person can allow this kind of thing for good, and take it back on the Tools page. A tool that is not named there does not exist for the employee, so a new one at Google changes nothing."""
 import asyncio
 import base64
 import concurrent.futures
@@ -22,11 +22,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, SCOPE, SCOPES, SERVERS, STOP, card, file_reaches_out, note, plain,
-                                reaches_out, readable)
+from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, WHERE, card, file_reaches_out,
+                                note, plain, power_of, question, reaches_out, readable)
 
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN = "https://oauth2.googleapis.com/token"
@@ -34,6 +35,7 @@ REVOKE = "https://oauth2.googleapis.com/revoke"
 NOT_SHARED, OWNER = "The file is not shared with them.", "This is the owner of the file. It was NOT done."      # only the employee reads these
 CLOSED = "Done. They can no longer open it."
 READY = "Prepared. It is NOT done yet: it waits under your message, with everything on it, until the person presses yes."
+UNREAD = "The person has not allowed you to read this yet. You did NOT read it. The page asks them; you don't."
 FULL = "Too much is waiting already. It was NOT done and does not wait."
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 PERSON = "+person"                         # after an employee's id: the connection to the person's calendar
@@ -77,6 +79,13 @@ def post(url: str, form: dict) -> dict:
         return {"error": f"offline: {type(e).__name__}"}
 
 
+class Alone:
+    """An employee reads new email while nobody is in the chat."""
+    def __init__(self, mails: list = (), may_read: bool = False):
+        self.mails, self.may_read = mails, may_read
+        self.prepared, self.unread = [], set()     # what waits for a yes; what Google would not show without one
+
+
 class Google:
     def __init__(self, store, settings, folder):
         self.store, self.settings, self.folder = store, settings, folder
@@ -84,6 +93,7 @@ class Google:
         self.lock = threading.Lock()
         self.begun, self.tokens, self.lists = {}, {}, {}   # sign-ins under way; keys for an hour; Google's tools
         self.keys, self.talks, self.open = {}, {}, {}      # gate key -> employee; employee -> its answer; questions
+        self.looks = {}                                    # employee -> the answer for which it may read, just this once
         self.later = {}                                    # employee -> what it prepares while nobody is in the chat
         self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
         self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did
@@ -254,12 +264,27 @@ class Google:
         for n in left:
             self.decide(eid, n, None)
 
-    def alone(self, eid: str, prepared: list = None) -> None:
+    def alone(self, eid: str, work: Alone = None) -> None:
         """The employee works while nobody is in the chat: whatever needs a yes goes into `prepared` and waits there. None: no more."""
         with self.lock:
             self.later.pop(eid, None)
-            if prepared is not None:
-                self.later[eid] = prepared
+            if work is not None:
+                self.later[eid] = work
+
+    def powers(self, eid: str, can: list) -> dict:
+        """For the Tools page: what a person can allow, and what they have."""
+        return {p: "always" if self.store.may(eid, p) == "always" else "ask" for p, apps in WHERE.items() if set(apps) & set(can)}
+
+    def allow(self, eid: str, power: str, how: str) -> None:
+        if power not in WHERE or how not in ("always", "ask"):
+            raise GoogleError("This can't be changed.")
+        self.store.allow(eid, power, how)
+        if how == "always":                        # the same question may be open more than once: this answers all of them
+            with self.lock:
+                left = [n for n, q in self.open.items() if q[0] == eid]
+            for n in left:
+                if self.store.asked(eid, n)["what"].get("power") == power:
+                    self.decide(eid, n, True)
 
     def ask(self, eid: str, what: dict, wait: float = None):
         """-> True, False, or None when nobody answered."""
@@ -292,26 +317,38 @@ class Google:
     async def _ask(self, eid: str, what: dict):
         return await asyncio.get_running_loop().run_in_executor(self.waiting, self.ask, eid, what)
 
-    async def _session(self, eid: str, key: str, server: str, do, refused: list, agreed: bool = False):
+    async def _session(self, eid: str, key: str, server: str, do, refused: list, agreed=False, tool: str = "", args: dict = None):
         import httpx2
         from mcp import Client
         from mcp.client.streamable_http import streamable_http_client
         from mcp_types import ElicitResult
 
         async def form(ctx, params):
-            """Google has a question of its own before something goes out. The person gets it in Google's words, unless they
-            have just said yes to exactly this on our own card."""
+            """Google has a question of its own before something goes out, or before reading what came from outside. The person
+            gets it, unless they have just said yes to exactly this on our own card, or allowed it always. Always is given to
+            Google as always. Where Google offers no such answer, the company's administrator wants every single one asked."""
             schema = getattr(params, "requested_schema", None)
             fields = (schema or {}).get("properties", {})
             if len(fields) != 1:
                 return ElicitResult(action="decline")
             (name, field), = fields.items()
             options = field.get("enum") or [o.get("const") for o in field.get("oneOf", [])]
-            yes = sorted((o for o in options if str(o).upper().startswith("ALLOW")), key=lambda o: "ONCE" not in str(o).upper())
-            if not yes and field.get("type") != "boolean":
+            once = "ALLOW_ONCE" if "ALLOW_ONCE" in options else True if not options and field.get("type") == "boolean" else None
+            always = "ALLOW_TOOL_ALWAYS" if "ALLOW_TOOL_ALWAYS" in options else None
+            if once is None:
                 return ElicitResult(action="decline")
-            said = agreed or await self._ask(eid, {"tool": "google", "lines": [], "text": params.message})
-            return ElicitResult(action="accept", content={name: yes[0] if yes else True}) if said else ElicitResult(action="decline")
+            said, power, work = agreed, power_of(tool), self.later.get(eid)
+            if said == "always" and not always:
+                said = False
+            if not said and work:
+                said = power == "read" and work.may_read
+                if not said:
+                    work.unread.update(str(v) for v in (args or {}).values())
+            elif not said and await self._ask(eid, {**question(params.message, power), **({"power": power} if always else {})}):
+                said = "now" if always and self.store.may(eid, power) == "always" else True
+            if not said:
+                return ElicitResult(action="decline")
+            return ElicitResult(action="accept", content={name: always if always and said in ("always", "now") else once})
 
         async def no(r):
             """What Google says when it refuses, such as which service is still switched off."""
@@ -427,8 +464,9 @@ class Google:
         """What was prepared earlier, after the person's yes."""
         return asyncio.run(self.use(eid, name, args, True))
 
-    async def use(self, eid: str, name: str, args: dict, agreed: bool = False) -> tuple:
-        """-> (the answer in text, did it go wrong)"""
+    async def use(self, eid: str, name: str, args: dict, agreed=False) -> tuple:
+        """agreed: True, the person said yes to exactly this; "always", they allow it without being asked; "now", both.
+        -> (the answer in text, did it go wrong)"""
         have = await self.tools(eid)
         if name not in have:
             return NONE, True
@@ -450,8 +488,15 @@ class Google:
             if await asyncio.to_thread(file_reaches_out, base64.b64decode(f["content"])):
                 return FETCHES, True
             send = {**send, "base64Content": f["content"], "contentMimeType": f["mimeType"]}
-        prepared = self.later.get(eid)             # what came in from outside set this off, so nothing is done at once
-        agreed = agreed or prepared is None and await self._at_once(eid, name, args)
+        work, power = self.later.get(eid), power_of(name)
+        # What came in from outside set this off: then nothing is done at once but reading, and answering whoever wrote.
+        agreed = agreed or work is None and await self._at_once(eid, name, args)
+        if not agreed and self.store.may(eid, power) == "always" and (work is None or power == "read" or self._an_answer(eid, name, args, work.mails)):
+            agreed = "always"
+            if name in FILE and "requests" in args and not readable(args["requests"]):
+                return UNSEEN, True
+        if not agreed and name in READS and self.store.may(eid, "read") == "ask" and not await self._may_look(eid, args):
+            return UNREAD, True
         if not agreed and (name in ASK[server] or name in FILE):
             shown, about = dict(args), None
             if name in FILE and "requests" in args and not readable(args["requests"]):
@@ -474,18 +519,19 @@ class Google:
                 about = self._event(now)
             if name == "share_file" and self._outside(eid, args.get("emailAddress")):
                 shown["outside"] = "yes"
-            if prepared is not None:
-                if len(prepared) >= 10:
-                    return FULL, True
-                prepared.append((card(name, shown, about), (name, args)))
-                return READY, False
-            agreed = said = await self._ask(eid, card(name, shown, about))
+            what = {**card(name, shown, about), "power": power}
+            if work:
+                return self._wait(work, what, name, args)
+            said = await self._ask(eid, what)
+            agreed = "now" if said and self.store.may(eid, power) == "always" else said
             if not said:
                 return ("The person pressed no. It was NOT done. Don't try again unless they ask for it." if said is False else
                         "Nobody pressed yes in time. It was NOT done. Say so, and that they can ask you again."), True
         if name == "stop_sharing":
             return await asyncio.to_thread(self._stop, eid, str(args.get("fileId")), str(args.get("who")))
-        r = await self._session(eid, key, server, lambda c: c.call_tool(name, send), [], bool(agreed))
+        r = await self._session(eid, key, server, lambda c: c.call_tool(name, send), [], agreed, name, args)
+        if work and r.is_error and agreed == "always" and power != "read" and set(map(str, args.values())) <= work.unread:
+            return self._wait(work, card(name, args), name, args)          # Google wants a yes for this one
         text = "\n".join(p.text for p in r.content if getattr(p, "text", None))
         if not text and r.structured_content:
             text = json.dumps(r.structured_content, ensure_ascii=False)
@@ -503,6 +549,35 @@ class Google:
             return {}
         got = got.get("file", got) if isinstance(got, dict) else {}
         return got if isinstance(got, dict) else {}
+
+    @staticmethod
+    def _wait(work: Alone, what: dict, name: str, args: dict) -> tuple:
+        if len(work.prepared) >= 10:
+            return FULL, True
+        work.prepared.append((what, (name, args)))
+        return READY, False
+
+    async def _may_look(self, eid: str, args: dict) -> bool:
+        """The person wants to be asked before it reads: once for every answer it writes, not for every email."""
+        if work := self.later.get(eid):
+            if not work.may_read:
+                work.unread.update(map(str, args.values()))
+            return work.may_read
+        with self.lock:
+            mid = self.talks.get(eid, (0,))[0]
+            if mid and self.looks.get(eid) == mid:
+                return True
+        said = await self._ask(eid, {"tool": "read", "lines": [], "text": "", "power": "read"})
+        if said:
+            with self.lock:
+                self.looks[eid] = mid
+        return bool(said)
+
+    def _an_answer(self, eid: str, name: str, args: dict, mails: list) -> bool:
+        """Does this email go only to who wrote in that conversation, and to the person here, with no file on it?"""
+        wrote = {parseaddr(m["from"])[1].lower() for m in mails if m["threadId"] == args.get("replyThreadId")}
+        to = {str(a).strip().lower() for f in ("to", "cc", "bcc") for a in ([args[f]] if isinstance(args.get(f), str) else args.get(f) or [])}
+        return name == "send_message" and bool(to) and not args.get("files") and to <= (wrote | {self._person(eid)}) - {""}
 
     async def _at_once(self, eid: str, name: str, args: dict) -> bool:
         """What would wait for a yes elsewhere, but not in a file of the employee's own: working in it, giving it to the person

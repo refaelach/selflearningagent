@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from portal import hire, inbox, knowledge as k, night
 from portal.brain import Brain, BrainError
 from portal.folder import Folder
-from portal.google import Google
+from portal.google import Alone, Google
 from portal.hire import works_with_google
 from portal.runtime import Building, DeskError, computers_off
 from portal.settings import Settings
@@ -401,15 +401,17 @@ class Office:
         finally:
             lock.release()
 
-    def read(self, eid: str, mails: list) -> None:
+    def read(self, eid: str, mails: list, may_read: bool = False) -> None:
+        """may_read: the person said yes to reading these, after Google had asked."""
         if self.building.desk(eid).outdated(self.store.employee(eid)):
             self.refresh(eid)
-        e, prepared, final, did = self.store.employee(eid), [], "", []
+        e, work, final, did = self.store.employee(eid), Alone(mails, may_read), "", []
         before = [m["text"] for m in self.store.messages(eid, limit=CARRY) if m["status"] == "done" and re.search(r"[^\W\d_]", m["text"])]
         hebrew = k.hebrew(before[-1] if before else e["profile"]["job_title"])
-        self.google.alone(eid, prepared)
+        self.google.alone(eid, work)
         try:
-            for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", inbox.task(mails, "Hebrew" if hebrew else "the language they write in")):
+            for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", inbox.task(
+                    mails, "Hebrew" if hebrew else "the language they write in", self.store.may(eid, "send") == "always")):
                 if kind == "done":
                     final, u = value["text"], value["usage"]
                     self.store.used(eid, "mail", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
@@ -417,22 +419,49 @@ class Office:
                     did.append(value)
         finally:
             self.google.alone(eid)
-        if inbox.nothing(final):
+        prepared, unread = work.prepared, [m for m in mails if {m["threadId"], m["messageId"]} & work.unread]
+        if unread and (len(unread) == len(mails) or inbox.nothing(final) and not prepared):
+            final, did = "הגיע מייל חדש מבחוץ. אפשר לקרוא?" if hebrew else "New email came in from outside. May I read it?", []
+        elif inbox.nothing(final):
             if not prepared:
                 return
             final = "הגיע מייל, והכנתי תשובה:" if hebrew else "An email came in, and I prepared an answer:"
         mid = self.store.say(eid, "employee", "", "typing", "mail")
         for what, call in prepared:
             self.store.ask(eid, mid, what, call)
+        if unread:
+            shown = ", ".join(f"“{m['subject']}” ({m['from']})" for m in unread)
+            self.store.ask(eid, mid, {"tool": "read", "lines": [["outside", shown]], "text": "", "power": "read"}, ("", unread))
         self.store.finish(mid, final, "done", did)
 
-    def decide(self, eid: str, n: int, yes: bool) -> dict:
-        """Someone pressed yes or no: under an answer that waits for it, or on something prepared earlier."""
-        if not self.google.decide(eid, n, yes):
+    def read_now(self, eid: str, mails: list) -> None:
+        with self.lock(eid):
+            try:
+                self.read(eid, mails, True)
+            except Exception as x:
+                print(f"mail {eid}: {x!r}"[:400], flush=True)
+                sorry = "I couldn't read the email. You can ask me to try again."
+                if k.hebrew(self.store.employee(eid)["profile"]["job_title"]):
+                    sorry = "לא הצלחתי לקרוא את המייל. אפשר לבקש ממני לנסות שוב."
+                self.store.say(eid, "employee", sorry)
+
+    def decide(self, eid: str, n: int, yes: bool, always: bool = False) -> dict:
+        """Someone pressed yes or no: under an answer that waits for it, or on something prepared earlier. always: and from now
+        on without asking, for everything of this kind."""
+        asked = self.store.asked(eid, n)
+        power = yes and always and asked and asked["status"] == "open" and asked["what"].get("power")
+        if power:
+            self.store.allow(eid, power, "always")     # before the answer goes on: it has to know
+        live = self.google.decide(eid, n, yes)
+        if power:
+            self.google.allow(eid, power, "always")
+        if not live:
             call = self.store.take(eid, n, "yes" if yes else "no")
             if not call:
                 raise ValueError("This question is already closed.")
-            if yes:
+            if yes and not call[0]:                # email that Google would not show without a yes
+                threading.Thread(target=self.read_now, args=(eid, call[1]), daemon=True).start()
+            elif yes:
                 e = self.store.employee(eid)
                 try:
                     text, bad = self.google.do(eid, *call)
