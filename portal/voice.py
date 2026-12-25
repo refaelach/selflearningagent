@@ -1,17 +1,20 @@
 """What was said in a voice message, in words. Amazon Transcribe hears it: its live stream knows Hebrew (its one-call API does not) and takes a WhatsApp
-voice message as it is, Opus in an Ogg file. The recording goes to Amazon and is not kept here; the words are what stays."""
+voice message as it is, Opus in an Ogg file. It can't tell the language of such a file by itself, so it listens twice at once, in Hebrew and in English, and the
+words it was surer of count. The recording goes to Amazon and is not kept here; the words are what stays."""
 import json
 import struct
 import threading
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 
 RATE = 16000                        # what is heard; Opus is made to be read at any rate
 PIECE = 4096                        # bytes sent at a time
 SPEED = 8                           # times faster than it was spoken
 LONGEST = 600                       # seconds of one message
-SIDE = {True: ("he-IL", "en-US"), False: ("en-US", "he-IL")}
+LANGUAGES = ("he-IL", "en-US")
+LIKELY = 0.1                        # how much surer it has to be of the language that they don't usually write in
 
 
 class VoiceError(Exception):
@@ -36,7 +39,7 @@ def unwrap(got: bytes) -> tuple:
     return m.headers.get(":message-type") != "event", json.loads(m.payload or b"{}")
 
 
-def address(region: str, hebrew: bool) -> str:
+def address(region: str, language: str) -> str:
     """A link that opens one stream, signed with this machine's own role. Good for a minute."""
     import boto3
     from botocore.auth import SigV4QueryAuth
@@ -44,8 +47,7 @@ def address(region: str, hebrew: bool) -> str:
     keys = boto3.Session().get_credentials()
     if not keys:
         raise VoiceError("no AWS role")
-    first, second = SIDE[hebrew]
-    ask = {"identify-language": "true", "language-options": f"{first},{second}", "preferred-language": first, "media-encoding": "ogg-opus", "sample-rate": RATE}
+    ask = {"language-code": language, "media-encoding": "ogg-opus", "sample-rate": RATE}
     r = AWSRequest("GET", f"https://transcribestreaming.{region}.amazonaws.com:8443/stream-transcription-websocket?{urlencode(ask)}")
     SigV4QueryAuth(keys.get_frozen_credentials(), "transcribe", region, expires=60).add_auth(r)
     return "wss" + r.url.removeprefix("https")
@@ -53,16 +55,34 @@ def address(region: str, hebrew: bool) -> str:
 
 def heard(data: bytes, region: str, hebrew: bool, seconds: float = 0, link=address, speed: float = SPEED) -> str:
     """The words, or "" when nobody said any. hebrew: the likelier of the two languages."""
-    from websockets.exceptions import WebSocketException
-    from websockets.sync.client import connect
     if data[:4] != b"OggS" or b"OpusHead" not in data[:200]:
         raise VoiceError("not a voice message")
     if seconds > LONGEST:
         raise VoiceError("too long")
+    with ThreadPoolExecutor(len(LANGUAGES)) as both:
+        got = [(language, both.submit(listen, data, link, region, language, seconds, speed)) for language in LANGUAGES]
+    best, wrong = ("", -1), None
+    for language, one in got:
+        try:
+            text, sure = one.result()
+        except VoiceError as x:
+            wrong = x
+            continue
+        if text and sure + LIKELY * ((language == "he-IL") is hebrew) > best[1]:
+            best = text, sure + LIKELY * ((language == "he-IL") is hebrew)
+    if wrong and not best[0]:
+        raise wrong
+    return best[0]
+
+
+def listen(data: bytes, link, region: str, language: str, seconds: float, speed: float) -> tuple:
+    """-> (the words, how sure it was of them, 0 to 1)"""
+    from websockets.exceptions import WebSocketException
+    from websockets.sync.client import connect
     pause = (seconds or len(data) / 2500) / speed * PIECE / len(data)
-    lines, stop = [], threading.Event()
+    lines, sure, stop = [], [], threading.Event()
     try:
-        with connect(link(region, hebrew), open_timeout=10, close_timeout=3, max_size=None) as ws:
+        with connect(link(region, language), open_timeout=10, close_timeout=3, max_size=None) as ws:
             def send():
                 try:
                     for i in range(0, len(data), PIECE):
@@ -87,9 +107,12 @@ def heard(data: bytes, region: str, hebrew: bool, seconds: float = 0, link=addre
                     bad, said = unwrap(got)
                     if bad:
                         raise VoiceError(str(said.get("Message"))[:200])
-                    lines += [r["Alternatives"][0]["Transcript"].strip() for r in said.get("Transcript", {}).get("Results", []) if not r["IsPartial"] and r.get("Alternatives")]
+                    for part in said.get("Transcript", {}).get("Results", []):
+                        if not part["IsPartial"] and part.get("Alternatives"):
+                            lines.append(part["Alternatives"][0]["Transcript"].strip())
+                            sure += [w["Confidence"] for w in part["Alternatives"][0].get("Items", []) if w.get("Confidence") is not None]
             finally:
                 stop.set()
     except (WebSocketException, OSError) as x:
         raise VoiceError(f"{type(x).__name__}: {x}"[:200]) from x
-    return " ".join(filter(None, lines))
+    return " ".join(filter(None, lines)), sum(sure) / len(sure) if sure else 0.0
