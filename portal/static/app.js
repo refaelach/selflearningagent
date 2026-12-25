@@ -705,7 +705,7 @@ async function chat(e, paper, picked = '') {
         for (const p of parts) {
           if (!p.startsWith('data: ')) continue;
           const d = JSON.parse(p.slice(6));
-          if (d.id) { last = id = d.id; drawn[d.on] = mine; on(); }
+          if (d.id) { last = id = d.id; drawn[d.on] = mine; drawn[d.id] = b; on(); }
           if (d.text) fill(b, { who: 'employee', status: 'coming', text: got += d.text });
           if (d.doing && got) got += '\n';
           if (d.ask) asking(d.ask, b);
