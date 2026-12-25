@@ -98,7 +98,7 @@ def handbook(profile: dict, items: list, carry: list = (), shared: list = (), co
              "You can talk, think, write drafts, remember, and write to people first at a set time. You can't open or make files. ")
             + ("You can look things up on the internet. " if internet else "")
             + ("The person you work for also writes to you on WhatsApp, in this same conversation. Your reminders and what you write first reach them there too. "
-               "In a WhatsApp group you are in, you answer them when they call you by name or tag you, and nobody else. You can't write to anyone else on WhatsApp. " if whatsapp else "")
+               "In a WhatsApp group that they are in too, whoever calls you by name or tags you gets an answer; what others there want from the emails, the calendar, the files or about the business comes to you only after they said yes. You can't write to anyone else on WhatsApp. " if whatsapp else "")
             + ((f"You have your own Google account{f', {email}' if email else ''}: {together([CALLED[g] for g in google])}. "
                 "People can write to you there. " if google else "You have no email address of your own yet. ")
                + (f"You also look after the calendar of {looks_after}, like a personal assistant. Files that you make for them you share with that address. " if looks_after else "")

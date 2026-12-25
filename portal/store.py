@@ -55,6 +55,7 @@ create table if not exists lines(
   id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
   employee text not null default '', created real);
 create table if not exists circles(line text not null, chat text not null, employee text not null, created real, primary key(line, chat));
+create table if not exists kept(line text not null, seq integer not null, employee text not null, name text not null, primary key(line, seq));
 create table if not exists came(line text not null, seq integer not null, chat text not null, message text not null, at real not null, done integer not null default 0,
   primary key(line, seq));
 create table if not exists going(
@@ -203,7 +204,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
@@ -304,6 +305,12 @@ class Store:
 
     def in_circle(self, line: str, chat: str, eid: str) -> bool:
         return bool(self._one("select 1 as x from circles where line=? and chat=? and employee=?", line, chat, eid))
+
+    def kept(self, line: str, seq: int, eid: str, name: str = "") -> str:
+        """The file of a message in a group, once it is in the employee's folder. -> its name there, or \"\" """
+        if name:
+            self._do("insert or replace into kept values(?,?,?,?)", line, seq, eid, name)
+        return (self._one("select name from kept where line=? and seq=? and employee=?", line, seq, eid) or {"name": ""})["name"]
 
     def phone_on(self, line: str):
         """The phone that is connected to this number, or None."""

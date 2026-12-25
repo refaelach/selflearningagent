@@ -128,9 +128,11 @@ WhatsApp can ban it, and it sends up to 200 messages a day).
   shows the address to set as the gateway's `WEBHOOK_URL`. From then on the number is in stock, and the first employee someone connects gets it.
 - A customer presses Connect and sends the code that is already written: only that phone gets answers. Anyone else is ignored.
 - Between 22:00 and 8:00 only answers and reminders go out; the rest waits for the morning.
-- In a group the employee answers only the person whose phone it is, when called by name or tagged. What others wrote is read for context, not kept,
-  and is never an instruction; yes/no questions go to the person's own chat, and "always" doesn't count there.
-- Not there yet: listening to voice messages, answering others in a group.
+- In a group that the boss's phone is in too, whoever writes the employee's name or tags it gets an answer, and the photos and files
+  just sent there go into its folder with that one call. The boss gets the employee itself; the others get
+  an answer from the model alone, without tools and without anything the employee knows. What needs more becomes a yes/no question in the boss's own chat.
+  "Always" doesn't count for what comes from a group. A group without the boss gets no answer.
+- Not there yet: listening to voice messages.
 
 **Internet** (`portal/internet.py`): an employee searches the web and reads pages by itself, and gives a link to the source. The search is
 Amazon's (AgentCore Web Search, $7 per 1,000; at most 150 a day each); its index is weak in Hebrew, so it searches in English with the

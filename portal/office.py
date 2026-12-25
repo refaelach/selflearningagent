@@ -21,7 +21,7 @@ from sleepcycle.config import EMPLOYEE_TEST_MODELS
 
 LOOK_BACK = 14 * 86400             # how far back the night looks for jobs that came up before
 NOTE_EVERY, NOTE_REST = 3600, 120    # seconds: how often it writes down what is new, and how long nobody has written by then
-ALONE = ("mail", "job")            # written while nobody was in the chat: may repeat what strangers wrote, so nothing is learned from it
+ALONE = ("mail", "job", "guest")            # written while nobody was in the chat: may repeat what strangers wrote, so nothing is learned from it
 CARRY = 6                          # messages of the last conversation that the next day starts with
 
 WAITING = 10            # messages that wait for one employee
@@ -595,6 +595,11 @@ class Office:
                 print(f"watch clock: {x!r}", flush=True)
 
     def read_now(self, eid: str, mails) -> None:
+        if isinstance(mails, dict) and "group" in mails:           # someone else in a group asked for it, and the person said yes
+            try:
+                return self.receive(eid, mails["text"], f"group:{mails['group']}") and None
+            except ValueError as x:
+                return print(f"group {eid}: {x}"[:200], flush=True)
         if isinstance(mails, dict):                    # it was a job
             return self.do_job(mails, may_read=True)
         with self.lock(eid):

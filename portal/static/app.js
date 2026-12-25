@@ -446,7 +446,7 @@ const TROUBLE = { not_allowed: 'WhatsApp doesn’t let {name} write to this numb
 function channels(e, paper) {
   const w = e.whatsapp, on = w && w.on, title = h('h1', {}, t('Channels'));
   const theirs = w && h('p', {}, t('{name}’s number:', e), ' ', h('bdi', { dir: 'ltr' }, '+' + w.number));
-  const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), h('p', {}, t('In a group, {name} answers only you, when your message starts with “{name}” or a tag.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
+  const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), h('p', {}, t('In a group that you are in, {name} answers whoever writes “{name}”, also without a tag, and takes in the photos and files that were sent there. Emails, the calendar and files stay closed to others: you are asked first.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
       w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
       h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/whatsapp/off`, {}); await route(); })(); } }, t('Disconnect')))]
     : [h('p', {}, t('The same conversation, from your phone. Press, and send the message that is already written.')),
@@ -526,14 +526,14 @@ function rich(text, whole) {              // whole: text to copy and send keeps 
 // ---- chat ----
 const STARTS = ['What can you take off my plate this week?', 'Write a message to a supplier for me', 'What else do you need to know?'];
 // What {name} wants to do outside. Everything that will go out is on the card; nothing happens before a yes.
-const ASKS = { send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
+const ASKS = { group: ['Do this and answer in the group?', 'Yes'], send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
   delete_event: ['Cancel this meeting?', 'Cancel the meeting'], respond_to_event: ['Send this answer to the invitation?', 'Send'], google: ['Google asks', 'Yes'], read: ['Read what came from outside?', 'Yes'],
   share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
   update_spreadsheet: ['Change this sheet?', 'Change'] };
 const WHAT = { to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
   attendees: 'Invited', addedAttendees: 'Also invited', removedAttendeeEmails: 'No longer invited', location: 'Where', timeZone: 'Time zone', allDay: 'All day',
-  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also' };
+  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also', asker: 'From', phone: 'Phone' };
 const VALUES = { yes: 'Yes', no: 'No', accepted: 'Coming', declined: 'Not coming', tentative: 'Maybe', reader: 'Read', commenter: 'Read and comment', writer: 'Read and change', anyoneWithLink: 'Everyone who has the link' };
 const NUMBERS = { eventId: 1, outside: 'Outside the company', replyThreadId: 'Answers an email in the same conversation' };   // of no use to a person
 const when = x => {                              // as it was written, with a time zone only when it is not the one here

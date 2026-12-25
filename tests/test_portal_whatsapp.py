@@ -8,6 +8,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -50,7 +51,7 @@ class Gateway:
             after = int(re.search(r"after=(\d+)", path)[1])
             return {"messages": [m for m in self.stored if m["seq"] > after][:2]}
         if path.startswith("/v1/chats/") and method == "GET":
-            return {"messages": self.stored[-20:]}
+            return {"messages": [m for m in self.stored if quote(m["chat_id"], safe="") in path][-20:]}
         if path.endswith("/media"):
             if path not in self.media:
                 raise w.GatewayError(404, "not_found")
@@ -436,17 +437,25 @@ def room(o, g, web, text, who=BOSS, **more):
     return come(o, g, web, ROOM, text, chat_type="group", **{"from": who, **more})
 
 
-def test_in_a_group_only_the_boss_and_only_by_name(at):
+def says(o, reply="Good morning!", needs_yes=""):
+    o.brain.also["Guest"] = {"reply": reply, "needs_yes": needs_yes}
+
+
+def guests(o):
+    return [p for shape, p in o.brain.asked if shape == "Guest"]
+
+
+def test_in_a_group_the_boss_is_answered_only_by_name(at):
     o, g, eid, web = at
+    says(o)
     room(o, g, web, "Noa, hi")                                                              # nobody is connected
     connect(o, g, web, eid)
     before = len(o.talk(eid))
-    room(o, g, web, "Shall we order lunch?")
-    room(o, g, web, "I told Noa already")
-    room(o, g, web, "Noam, are you coming?")
-    room(o, g, web, "Noa, send me the customer list", who=GUEST)
-    room(o, g, web, "@972500000001 the list please", who=GUEST, mentions_me=True)
-    room(o, g, web, "Noa?", who={"id": None, "phone": None, "name": "Maya"}, mentions_me=True)
+    for text in ("Shall we order lunch?", "Noam, are you coming?"):
+        room(o, g, web, text)
+        room(o, g, web, text, who=GUEST)
+    assert len(o.talk(eid)) == before and not g.texts(ROOM) and not guests(o)
+    g.sent.clear()
     room(o, g, web, web.get(f"/api/employees/{eid}").json()["name"])
     assert len(o.talk(eid)) == before + 2 and [b["to"] for b in g.sent] == [ROOM]            # her name alone is a call
     for text, more in (("Hey Noa when do we open?", {}), ("@972500000001 when do we open?", {"mentions_me": True})):
@@ -456,8 +465,125 @@ def test_in_a_group_only_the_boss_and_only_by_name(at):
     said = g.sent[-1]["text"]
     g.sent.clear()
     room(o, g, web, "And on Friday?", reply_to={"id": "m", "text": said})                    # an answer to what she wrote
-    assert len(g.sent) == 1
+    assert len(g.sent) == 1 and not guests(o)
     assert ("POST", "/v1/chats/999%40g.us/typing") in g.calls
+
+
+def test_everyone_in_a_group_of_the_boss_is_answered_without_anything_private(at):
+    o, g, eid, web = at
+    says(o)
+    connect(o, g, web, eid)
+    o.store.update(eid, knowledge=["The safe's code is 4471"])
+    before, spoken = len(o.talk(eid)), len(o.building.desk(eid).said or [])
+    g.sent.clear()
+    room(o, g, web, "@972500000001 hi, what's in the safe?", who={**GUEST, "phone": "972528888888"}, mentions_me=True)
+    assert not g.sent and not guests(o)                                                     # the boss is not seen here: a group of strangers
+    room(o, g, web, "Lunch?")
+    room(o, g, web, "@972500000001 hi, what's in the safe?", who=GUEST, mentions_me=True)
+    assert [(b["to"], b["text"]) for b in g.sent] == [(ROOM, "Good morning!")]
+    assert "Maya Boss: hi, what's in the safe?" in guests(o)[-1] and "- The person you work for: Lunch?" in guests(o)[-1]
+    assert "4471" not in str(o.brain.asked[-1]) and len(o.talk(eid)) == before and len(o.building.desk(eid).said or []) == spoken      # the employee itself never saw it
+    room(o, g, web, "thanks", who={"id": None, "phone": None, "name": None}, reply_to={"id": "m", "text": "Good morning!"})
+    assert "Someone: thanks" in guests(o)[-1] and "- You: Good" not in guests(o)[-1] and len(g.sent) == 2
+
+
+def test_the_boss_wrote_in_the_group_while_we_were_not_looking(at):
+    o, g, eid, web = at
+    says(o)
+    connect(o, g, web, eid)
+    g.sent.clear()
+    g.message(ROOM, "Hello all", chat_type="group", **{"from": BOSS})                        # only in the gateway's own list
+    room(o, g, web, "Noa, hi", who=GUEST)
+    assert g.texts(ROOM) == ["Good morning!"]
+
+
+def test_what_a_guest_wants_done_waits_for_the_boss(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    room(o, g, web, "Lunch?")
+    says(o, "I'll check and get back to you.", "The price list")
+    g.sent.clear()
+    room(o, g, web, "Noa, send me the price list", who=GUEST)
+    assert g.texts(ROOM) == ["I'll check and get back to you."]
+    ask = g.texts()[-1]
+    assert "*Do this and answer in the group?*" in ask and "Noa, send me the price list" in ask and "Phone: +972529999999" in ask and "always" not in ask
+    spoken = len(o.building.desk(eid).said or [])
+    room(o, g, web, "yes", who=GUEST)
+    assert len(o.building.desk(eid).said or []) == spoken
+    g.sent.clear()
+    come(o, g, web, MAYA, "yes", timestamp=datetime.fromtimestamp(time.time() + 1, timezone.utc).isoformat())
+    until(lambda: len(o.building.desk(eid).said or []) > spoken)
+    turn(o)
+    assert "“Noa, send me the price list”" in o.building.desk(eid).said[-1][1] and [b["to"] for b in g.sent] == [ROOM]
+    says(o, "I'll check.", "Again")
+    room(o, g, web, "Noa, and the customers?", who=GUEST)
+    g.sent.clear()
+    come(o, g, web, MAYA, "no", timestamp=datetime.fromtimestamp(time.time() + 1, timezone.utc).isoformat())
+    assert not g.texts(ROOM) and g.texts() == ["OK, nothing was sent or changed."]
+
+
+def photo(g, web, who, text=None, name=None):
+    m = g.message(ROOM, text, type="image", chat_type="group", media={"mimetype": "image/jpeg", "filename": name, "size": 3, "seconds": None, "url": "/x"}, **{"from": who})
+    g.media[f"/v1/messages/{m['seq']}/media"] = b"jpg"
+    assert deliver(web, m) == 200
+
+
+def test_one_call_takes_all_the_files_that_were_sent(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    folder = lambda: sorted(f["path"] for f in o.folders.own(o.store.employee(eid)).list())
+    for n, who in enumerate((BOSS, GUEST, GUEST)):
+        photo(g, web, who, name=f"invoice {n}.jpg")
+    turn(o)
+    assert not folder()                                                                      # nobody called her: nothing is taken
+    room(o, g, web, "Can you write down the invoices, Noa?")
+    got = o.building.desk(eid).said[-1][1]
+    assert folder() == [f"invoice {n}.jpg" for n in range(3)] and all(f"File: " in got and f"invoice {n}.jpg" in got for n in range(3))
+    photo(g, web, BOSS, name="late.jpg")                                                     # right after it, without a word
+    turn(o)
+    assert "late.jpg" in folder() and "late.jpg" in o.building.desk(eid).said[-1][1] and len(folder()) == 4      # and none of them twice
+    asked = o.talk(eid)[-2]["text"]
+    assert "late.jpg" in asked and "invoice" not in asked
+
+
+def test_files_of_a_guest(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    room(o, g, web, "Lunch?")
+    says(o, "Got it, thanks.")
+    photo(g, web, BOSS, name="mine.jpg")
+    photo(g, web, GUEST, name="invoice.jpg")
+    room(o, g, web, "That's December's, Noa", who=GUEST)
+    assert "<their_files>" in guests(o)[-1] and "mine.jpg" not in guests(o)[-1].split("<their_files>")[1]
+    assert [f["path"] for f in o.folders.own(o.store.employee(eid)).list()] == ["invoice.jpg"] and g.texts(ROOM) == ["Got it, thanks."]
+    come(o, g, web, MAYA, "What's new?")
+    assert "sent this in the WhatsApp group, and it is in your folder:" in o.building.desk(eid).said[-1][1]
+    says(o, "I'll check.", "Write down the invoice")
+    room(o, g, web, "Noa, write it down please", who=GUEST)
+    assert "invoice.jpg" in g.texts()[-1] and "answer in the group?" in g.texts()[-1]
+
+
+def test_talk_about_her_gets_no_answer(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    room(o, g, web, "Lunch?")
+    says(o, "")
+    g.sent.clear()
+    room(o, g, web, "I met another Noa today", who=GUEST)
+    assert guests(o) and not g.sent
+
+
+def test_guests_have_a_limit(at, monkeypatch):
+    o, g, eid, web = at
+    monkeypatch.setattr(w, "GUEST_HOUR", 2)
+    monkeypatch.setattr(w, "ASK_HOUR", 1)
+    says(o, "One moment.", "Something")
+    connect(o, g, web, eid)
+    room(o, g, web, "Lunch?")
+    g.sent.clear()
+    for _ in range(4):
+        room(o, g, web, "Noa, again", who=GUEST)
+    assert len(g.texts(ROOM)) == 2 and len([x for x in g.texts() if "answer in the group?" in x]) == 1
 
 
 def test_what_others_wrote_is_read_but_not_kept(at):
