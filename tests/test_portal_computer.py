@@ -82,7 +82,7 @@ def test_a_locked_computer(tmp_path, monkeypatch):
         call = lambda name, **args: talk(o, eid, f"CALL {name} {json.dumps(args)}")
         assert call("write_file", path="/tmp/a.py", content=INSIDE.format(data=data))["files"] == []
         out = call("terminal", command="python3 /tmp/a.py")
-        for good in ("CWD /private []", "no network", "link.txt closed", "folders closed", "own closed", "portal.db closed", "docker.sock closed", "KEYS []"):
+        for good in ("CWD התיקייה שלי []", "no network", "link.txt closed", "folders closed", "own closed", "portal.db closed", "docker.sock closed", "KEYS []"):
             assert good in out["text"], (good, out["text"])
         assert sorted(out["files"]) == [f"@{eid}/מכתב.docx", f"@{eid}/סיכום.xlsx"]           # what the page shows under the message
         assert "2470" in call("read_file", path="סיכום.xlsx")["text"]          # the total is in the file, not only its formula
