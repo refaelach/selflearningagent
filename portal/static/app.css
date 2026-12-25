@@ -58,6 +58,10 @@ dialog p{font-size:20px;line-height:1.35;margin-bottom:24px}
 .story .soon{font-size:17px;letter-spacing:0;color:var(--soft);margin-top:-.4em}
 .half form .row{margin-top:clamp(24px,5vh,48px)}
 
+/* who can log in */
+.users{max-width:640px}.users h1+p{margin:14px 0 26px;font-size:19px}.users h2{margin-top:44px}.users .learned{border-bottom:1px solid #e6e6e6}
+.invite{display:grid;gap:14px;max-width:420px}.half .invite .row{margin-top:10px}.users .made bdi{overflow-wrap:anywhere;font-size:16px;color:var(--soft)}.users .made .row{margin-top:14px}
+
 /* choosing who: their colour fills the side */
 .who{background:var(--c);transition:background-color .25s;display:flex;flex-direction:column;align-items:center;height:100dvh;position:sticky;top:0;overflow:hidden}
 .who>img{margin-top:auto;width:min(100%,66dvh);aspect-ratio:1;flex:0 1 auto;object-fit:contain;object-position:bottom}
@@ -242,4 +246,4 @@ form.line textarea{font-size:19px;line-height:1.4}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [dir=rtl] .msg.person{justify-self:start;border-radius:20px;border-end-start-radius:4px}
-.google a.go{color:#fff;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}.phone .row+p{margin-top:18px}
+.google a.go,.users a.go{color:#fff;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}.phone .row+p{margin-top:18px}

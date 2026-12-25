@@ -132,7 +132,15 @@ WhatsApp can ban it, and it sends up to 200 messages a day).
   just sent there go into its folder with that one call. The boss gets the employee itself; the others get
   an answer from the model alone, without tools and without anything the employee knows. What needs more becomes a yes/no question in the boss's own chat.
   "Always" doesn't count for what comes from a group. A group without the boss gets no answer.
-- Not there yet: listening to voice messages.
+- **Conversations in a group** go on without the name: for ten minutes after the employee's last exchange there, the model looks at each new message
+  and decides whether it is meant for it. When people go back to talking among themselves it stays quiet, and later the name opens a new one.
+- **Voice messages** (`portal/voice.py`): Amazon Transcribe's live stream turns them into words, in Hebrew and in English at once; the one it was surer of
+  counts. About 1 to 2 seconds for a short one. $0.024 or less a minute per language, up to 10 minutes each and 60 an hour. Shown with 🎤; the recording isn't kept here.
+  A spoken yes answers a yes/no question, but never "always".
+
+**Users**: whoever opened a company can invite others (`/#/people`): a link that works once, for a week, and they choose a password. Everyone may do the
+same, and all see the same chats; an employee is told who wrote when it isn't the person it works for. The one who opened the company can't be removed.
+Not there yet: a user's own phone on WhatsApp (one phone per employee), a chat of their own, reminders by email to anyone but the first, a forgotten password.
 
 **Internet** (`portal/internet.py`): an employee searches the web and reads pages by itself, and gives a link to the source. The search is
 Amazon's (AgentCore Web Search, $7 per 1,000; at most 150 a day each); its index is weak in Hebrew, so it searches in English with the

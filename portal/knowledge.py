@@ -113,7 +113,7 @@ def handbook(profile: dict, items: list, carry: list = (), shared: list = (), co
                 *[f"- {f['name']}: {f['link']}" for f in made]]
     if carry:
         out += ["", "## How the last conversation ended",
-                *[f"- {'You' if m['who'] == 'employee' else 'They'} said: {' '.join(m['text'].split())[:600]}"
+                *[f"- {'You' if m['who'] == 'employee' else m.get('writer') or 'They'} said: {' '.join(m['text'].split())[:600]}"
                   for m in carry]]
     return "\n".join(out) + "\n"
 
@@ -135,12 +135,18 @@ def write_in(text: str) -> str:
     return "\n\nWrite everything in the language people used above (English if they wrote in English), not in Hebrew."
 
 
-def in_its_language(text: str, before: list) -> str:
+def by(writer: str, text: str) -> str:
+    """The message, with who wrote it when that is not the person the employee works for: more people at the company can write to it."""
+    return f"[From {writer}, who also manages you at the company. A message without such a line is from the person you work for.]\n{text}" if writer else text
+
+
+def in_its_language(text: str, before: list, said: str = "") -> str:
     """The message as the employee gets it. When someone changes language, the instructions alone are not
-    enough: after a few Hebrew lines an English message still got a Hebrew answer. before: the last things either side wrote."""
-    if not re.search(r"[^\W\d_]", text) or all(hebrew(text) == hebrew(b) for b in before):
+    enough: after a few Hebrew lines an English message still got a Hebrew answer. before: the last things either side wrote. said: only what the person wrote, when there is more in the text."""
+    said = said or text
+    if not re.search(r"[^\W\d_]", said) or all(hebrew(said) == hebrew(b) for b in before):
         return text
-    return text + ("\n\n[Answer in Hebrew.]" if hebrew(text) else "\n\n[Answer in the language of this message, not in Hebrew.]")
+    return text + ("\n\n[Answer in Hebrew.]" if hebrew(said) else "\n\n[Answer in the language of this message, not in Hebrew.]")
 
 
 IN_HEAD = ("- Numbers must be right. When a message needs any adding, multiplying, counting or sorting, however "

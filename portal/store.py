@@ -13,7 +13,11 @@ create table if not exists accounts(
   id text primary key, company text not null, email text not null unique, password text not null, created real,
   about text not null default '{}', model text not null default '', shared text not null default '[]');
 create table if not exists ours(name text primary key, value text not null);
-create table if not exists logins(token text primary key, account text not null references accounts(id), expires real);
+create table if not exists logins(token text primary key, account text not null references accounts(id), expires real, person text not null default '');
+create table if not exists people(
+  id text primary key, account text not null references accounts(id), name text not null default '', email text not null unique, password text not null, created real);
+create table if not exists invites(
+  id text primary key, account text not null references accounts(id), name text not null, email text not null, word text not null, expires real, created real, unique(account, email));
 create table if not exists employees(
   id text primary key, account text not null references accounts(id), status text not null, answers text not null,
   profile text not null default '{}', knowledge text not null default '[]', skills text not null default '[]', carry text not null default '[]',
@@ -22,9 +26,9 @@ create table if not exists employees(
 create table if not exists messages(
   id integer primary key autoincrement, employee text not null references employees(id), who text not null,
   text text not null, status text not null default 'done', channel text not null default 'web',
-  did text not null default '[]', files text not null default '[]', created real);
+  did text not null default '[]', files text not null default '[]', created real, writer text not null default '');
 create table if not exists waiting(
-  id integer primary key autoincrement, employee text not null, text text not null, channel text not null, created real);
+  id integer primary key autoincrement, employee text not null, text text not null, channel text not null, created real, writer text not null default '');
 create table if not exists nights(
   id integer primary key autoincrement, employee text not null references employees(id), status text not null,
   report text not null default '{}', before text not null default '{}', started real, ended real);
@@ -88,9 +92,13 @@ class Store:
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
-                                         ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", "")):
+                                         ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
+                                         ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", "")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
+            # Whoever opened a company is its first person, under the company's own id. So were all those from before there were more.
+            self._db.execute("insert or ignore into people(id,account,email,password,created) select id,id,email,password,created from accounts")
+            self._db.execute("update logins set person=account where person=''")
         os.chmod(path, 0o600)
 
     def _all(self, sql: str, *args) -> list:
@@ -111,28 +119,80 @@ class Store:
     # ---- companies and logins ----
 
     def sign_up(self, company: str, email: str, password: str) -> str:
-        aid = secrets.token_hex(8)
+        aid, now, secret = secrets.token_hex(8), time.time(), _hash(password)
         try:
-            self._do("insert into accounts(id,company,email,password,created) values(?,?,?,?,?)", aid, company, email.lower(), _hash(password), time.time())
+            with self._lock, self._db:
+                self._db.execute("insert into accounts(id,company,email,password,created) values(?,?,?,?,?)", (aid, company, email.lower(), secret, now))
+                self._db.execute("insert into people(id,account,email,password,created) values(?,?,?,?,?)", (aid, aid, email.lower(), secret, now))
         except sqlite3.IntegrityError:
             raise ValueError("There is already an account with this email.") from None
         return aid
 
     def check_password(self, email: str, password: str):
-        a = self._one("select * from accounts where email=?", email.lower())
+        a = self._one("select * from people where email=?", email.lower())
         good = a["password"] if a else _hash("x")          # as slow for an unknown email
         same = secrets.compare_digest(_hash(password, bytes.fromhex(good.split(":")[0])), good)
         return a["id"] if a and same else None
 
-    def log_in(self, account: str, days: int = 30) -> str:
+    def log_in(self, person: str, days: int = 30) -> str:
         token = secrets.token_urlsafe(32)
         self._do("delete from logins where expires<?", time.time())
-        self._do("insert into logins values(?,?,?)", hashlib.sha256(token.encode()).hexdigest(), account,
-                 time.time() + days * 86400)
+        self._do("insert into logins(token,account,expires,person) select ?,account,?,id from people where id=?", hashlib.sha256(token.encode()).hexdigest(),
+                 time.time() + days * 86400, person)
         return token
 
+    # ---- the people of a company who can log in: whoever opened it, and those they invited. All may do the same. ----
+
+    def people(self, account: str) -> list:
+        return self._all("select id, name, email, id=account as first, created from people where account=? order by first desc, created", account)
+
+    def name(self, person: str) -> str:
+        """"" for whoever opened the company: that is who its employees work for."""
+        p = self._one("select name from people where id=? and id!=account", person)
+        return p["name"] if p else ""
+
+    def invites(self, account: str) -> list:
+        return self._all("select id, name, email, expires from invites where account=? and expires>? order by created", account, time.time())
+
+    def invite(self, account: str, name: str, email: str, days: int = 7) -> str:
+        """-> the word that opens the invitation, once. Inviting the same address again ends the link before."""
+        if self._one("select id from people where email=?", email.lower()):
+            raise ValueError("There is already an account with this email.")
+        word = secrets.token_urlsafe(32)
+        with self._lock, self._db:
+            self._db.execute("delete from invites where account=? and email=? or expires<?", (account, email.lower(), time.time()))
+            self._db.execute("insert into invites values(?,?,?,?,?,?,?)", (secrets.token_hex(8), account, name, email.lower(), hashlib.sha256(word.encode()).hexdigest(),
+                                                                         time.time() + days * 86400, time.time()))
+        return word
+
+    def invited(self, word: str):
+        return self._one("select i.id, i.account, i.name, i.email, a.company from invites i join accounts a on a.id=i.account where i.word=? and i.expires>?",
+                         hashlib.sha256(word.encode()).hexdigest(), time.time())
+
+    def join(self, word: str, password: str) -> str:
+        """-> the new person, or "" when the invitation has been used or has ended."""
+        secret = _hash(password)
+        with self._lock, self._db:
+            i = self.invited(word)
+            if not i:
+                return ""
+            pid = secrets.token_hex(8)
+            try:
+                self._db.execute("insert into people values(?,?,?,?,?,?)", (pid, i["account"], i["name"], i["email"], secret, time.time()))
+            except sqlite3.IntegrityError:
+                raise ValueError("There is already an account with this email.") from None
+            self._db.execute("delete from invites where email=?", (i["email"],))
+        return pid
+
+    def part(self, account: str, pid: str) -> None:
+        """Someone no longer has access, from this moment; or an invitation ends. Whoever opened the company stays."""
+        with self._lock, self._db:
+            if self._db.execute("delete from people where account=? and id=? and id!=account", (account, pid)).rowcount:
+                self._db.execute("delete from logins where person=?", (pid,))
+            self._db.execute("delete from invites where account=? and id=?", (account, pid))
+
     def account(self, token: str):
-        return self._one("select a.id, a.company, a.email, a.about from logins l join accounts a on a.id=l.account "
+        return self._one("select a.id, a.company, a.about, p.email, p.id as person from logins l join accounts a on a.id=l.account join people p on p.id=l.person "
                          "where l.token=? and l.expires>?",
                          hashlib.sha256((token or "").encode()).hexdigest(), time.time())
 
@@ -475,9 +535,9 @@ class Store:
 
     # ---- the conversation ----
 
-    def say(self, eid: str, who: str, text: str, status: str = "done", channel: str = "web") -> int:
-        return self._do("insert into messages(employee,who,text,status,channel,created) values(?,?,?,?,?,?)",
-                        eid, who, text, status, channel, time.time()).lastrowid
+    def say(self, eid: str, who: str, text: str, status: str = "done", channel: str = "web", writer: str = "") -> int:
+        return self._do("insert into messages(employee,who,text,status,channel,created,writer) values(?,?,?,?,?,?,?)",
+                        eid, who, text, status, channel, time.time(), writer).lastrowid
 
     def finish(self, mid: int, text: str, status: str = "done", did: list = (), files: list = ()) -> None:
         self._do("update messages set text=?, status=?, did=?, files=? where id=?", text, status,
@@ -487,9 +547,9 @@ class Store:
         return self._all("select * from (select * from messages where employee=? and id>? order by id desc limit ?) "
                          "order by id", eid, after, limit)
 
-    def wait(self, eid: str, text: str, channel: str) -> int:
+    def wait(self, eid: str, text: str, channel: str, writer: str = "") -> int:
         """A message for an employee who is still busy with the last one."""
-        return self._do("insert into waiting(employee,text,channel,created) values(?,?,?,?)", eid, text, channel, time.time()).lastrowid
+        return self._do("insert into waiting(employee,text,channel,created,writer) values(?,?,?,?,?)", eid, text, channel, time.time(), writer).lastrowid
 
     def waiting(self, eid: str = "") -> list:
         return self._all("select * from waiting where employee=? or ?='' order by id", eid, eid)

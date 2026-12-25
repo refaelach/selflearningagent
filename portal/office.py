@@ -291,7 +291,7 @@ class Office:
         e = self.store.employee(eid)
         if e["status"] != "working":
             return
-        last = [{"who": m["who"], "text": m["text"]} for m in self.store.messages(eid, limit=CARRY + 10 * bool(before))
+        last = [{"who": m["who"], "text": m["text"], "writer": m["writer"]} for m in self.store.messages(eid, limit=CARRY + 10 * bool(before))
                 if m["status"] == "done" and not (before and m["id"] >= before)][-CARRY:]
         self.store.update(eid, session=e["session"] + 1, carry=last)
         self.building.desk(eid).write(self.store.employee(eid))
@@ -312,26 +312,27 @@ class Office:
                 print(f"wake {eid}: {e}", flush=True)         # the message itself will say what is wrong
         threading.Thread(target=start, daemon=True).start()
 
-    def receive(self, eid: str, text: str, channel: str = "web") -> tuple:
+    def receive(self, eid: str, text: str, channel: str = "web", writer: str = "") -> tuple:
         """A message from a person, from any channel. -> (id of the reply, a queue of its parts). The
-        employee answers whether or not anyone keeps listening. Still busy with the last one? Then it waits: (0, None)."""
+        employee answers whether or not anyone keeps listening. Still busy with the last one? Then it waits: (0, None).
+        writer: the name of whoever wrote it, when that is not the person the employee works for."""
         text = text.strip()
         if not text or len(text) > 8000:
             raise ValueError("Please write a message of up to 8,000 characters.")
         with self.line:
             self.expect(eid, "working")
             if eid not in self.now:
-                return self._begin(eid, [text], channel)
+                return self._begin(eid, [(text, writer)], channel)
             if len(self.store.waiting(eid)) >= WAITING:
                 raise ValueError("Too many messages are waiting already.")
-            self.store.wait(eid, text, channel)
+            self.store.wait(eid, text, channel, writer)
             return 0, None
 
     def _begin(self, eid: str, texts: list, channel: str, early: str = "") -> tuple:
-        asked = [self.store.say(eid, "person", x, channel=channel) for x in texts][0]
+        asked = [self.store.say(eid, "person", x, channel=channel, writer=who) for x, who in texts][0]
         mid, parts = self.store.say(eid, "employee", "", "typing", channel), queue.Queue()
         self.now[eid] = {"id": mid, "text": ""}
-        threading.Thread(target=self._answer, args=(eid, asked, mid, "\n\n".join(texts), parts, early, channel), daemon=True).start()
+        threading.Thread(target=self._answer, args=(eid, asked, mid, texts, parts, early, channel), daemon=True).start()
         if whatsapp.theirs(channel):
             self.whatsapp.follow(eid, mid, parts, channel)
         return mid, parts
@@ -347,21 +348,21 @@ class Office:
             for w in all_:
                 self.store.wait_no_more(eid, w["id"])
             phone = any(w["channel"] == "whatsapp" for w in all_)           # the page shows every answer anyway
-            self._begin(eid, [w["text"] for w in all_], "whatsapp" if phone else all_[-1]["channel"], EARLY)
+            self._begin(eid, [(w["text"], w["writer"]) for w in all_], "whatsapp" if phone else all_[-1]["channel"], EARLY)
 
     def talk(self, eid: str, after: int = 0) -> list:
         """The conversation as it is right now: with what is being written, and at the end what waits."""
         with self.line:
             now = self.now.get(eid, {})
             return [{**m, "text": now["text"]} if m["id"] == now.get("id") else m for m in self.store.messages(eid, after)] + [
-                {"id": w["id"], "who": "person", "text": w["text"], "status": "waiting", "did": [], "files": [], "created": w["created"], "channel": w["channel"]}
+                {"id": w["id"], "who": "person", "text": w["text"], "status": "waiting", "did": [], "files": [], "created": w["created"], "channel": w["channel"], "writer": w["writer"]}
                 for w in self.store.waiting(eid)]
 
     def take_back(self, eid: str, n: int) -> None:
         with self.line:
             self.store.wait_no_more(eid, n)
 
-    def _answer(self, eid: str, asked: int, mid: int, text: str, parts: queue.Queue, early: str = "", channel: str = "web") -> None:
+    def _answer(self, eid: str, asked: int, mid: int, texts: list, parts: queue.Queue, early: str = "", channel: str = "web") -> None:
         did, files, status, final = [], [], "failed", "Something went wrong. Please try again."
         try:
             with self.lock(eid):
@@ -376,7 +377,7 @@ class Office:
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
                 self.google.talking(eid, mid, parts)
                 self.google.overheard(eid, channel.startswith("group:"))
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + self.whatsapp.note(eid, channel) + early + k.in_its_language(text, before)):
+                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + self.whatsapp.note(eid, channel) + early + k.in_its_language("\n\n".join(k.by(who, x) for x, who in texts), before, "\n".join(x for x, _ in texts))):
                     if kind == "done":
                         status, final, u = "done", clock.people(value["text"]), value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)

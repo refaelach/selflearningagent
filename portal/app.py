@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import secrets
 import threading
 import time
@@ -27,6 +28,7 @@ from portal.settings import Settings
 
 STATIC = Path(__file__).with_name("static")
 COOKIE = "portal"
+PEOPLE = 30                         # who can log in to one company
 HEADERS = {"Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data:; "
                                       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
@@ -137,6 +139,37 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise ValueError("The password needs at least 8 characters.")
         return logged_in(store.sign_up(company, email, password))
 
+    def people(request, body, account, e):
+        """Who can log in here. Everyone who can may do the same as whoever opened the company."""
+        if body.get("action") == "remove":
+            if body.get("id") == account["person"]:
+                raise ValueError("You can't remove yourself.")
+            return store.part(account["id"], str(body.get("id")))
+        if body.get("action") == "invite":
+            name = " ".join(re.sub(r"[\[\]<>]", " ", str(body.get("name", ""))).split())
+            email = str(body.get("email", "")).strip()
+            if not name or len(name) > 60 or len(email) > 200 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                raise ValueError("Please fill in a name and an email.")
+            if len(store.people(account["id"])) + len(store.invites(account["id"])) >= PEOPLE:
+                raise ValueError("There are too many people here already.")
+            return {"word": store.invite(account["id"], name, email)}
+        return {"people": [{**p, "me": p["id"] == account["person"]} for p in store.people(account["id"])], "invites": store.invites(account["id"])}
+
+    def join(request, body, account, e):
+        """An invitation: first whose it is, then the password they choose."""
+        word, password = str(body.get("word", ""))[:200], body.get("password")
+        i = store.invited(word)
+        if not i:
+            raise Refused(404, "This invitation has been used, or it has ended. Ask for a new one.")
+        if password is None:
+            return {f: i[f] for f in ("company", "name", "email")}
+        if not 8 <= len(str(password)) <= 200:
+            raise ValueError("The password needs at least 8 characters.")
+        person = store.join(word, str(password))
+        if not person:
+            raise Refused(404, "This invitation has been used, or it has ended. Ask for a new one.")
+        return logged_in(person)
+
     def login(request, body, account, e):
         email = str(body.get("email", "")).strip().lower()[:200]
         tries.check(email)
@@ -153,7 +186,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return r
 
     def me(request, body, account, e):
-        return {"account": account and {f: account[f] for f in ("company", "email", "about")}, "missing": settings.missing(),
+        return {"account": account and {**{f: account[f] for f in ("company", "email", "about")}, "name": store.name(account["person"]),
+                                        "first": store.people(account["id"])[0]["email"]}, "missing": settings.missing(),
                 "computer": bool(settings.computer), "invite": bool(settings.invite), "about": hire.COMPANY, "questions": hire.QUESTIONS, "kinds": KINDS}
 
     def company(request, body, account, e):
@@ -379,14 +413,14 @@ def create(office: Office, watch: bool = True) -> Starlette:
             office.wake(e["id"])
         after = int(after) if after.isdigit() else 0
         asks = store.asks(e["id"], after)
-        return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel")},
+        return [{**{f: m[f] for f in ("id", "who", "text", "status", "did", "files", "created", "channel", "writer")},
                  "asks": [a for a in asks if a["message"] == m["id"] and m["status"] != "waiting"]} for m in office.talk(e["id"], after)]
 
     def take_back(request, body, account, e):
         office.take_back(e["id"], int(body.get("id", 0)))
 
     def chat(request, body, account, e):
-        mid, parts = office.receive(e["id"], str(body.get("text", "")))
+        mid, parts = office.receive(e["id"], str(body.get("text", "")), writer=store.name(account["person"]))
         if not parts:
             return {"waiting": True}
 
@@ -424,6 +458,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/signup", api(signup, public=True), methods=["POST"]),
         Route("/api/login", api(login, public=True), methods=["POST"]),
         Route("/api/logout", api(logout, public=True), methods=["POST"]),
+        Route("/api/people", api(people), methods=["GET", "POST"]),
+        Route("/api/join", api(join, public=True), methods=["POST"]),
         Route("/api/company", api(company), methods=["POST"]),
         Route("/api/company/knowledge", api(company_knows), methods=["GET", "POST"]),
         Route("/api/files", api(company_files), methods=["GET", "POST"]),

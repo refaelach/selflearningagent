@@ -171,7 +171,7 @@ they will tell you when something is off. Under 40 words, plain text, in the lan
 
 
 def day_text(messages: list, name: str) -> str:
-    return "\n".join(f"[{name if m['who'] == 'employee' else 'Person'}] {m['text']}" for m in messages) or "(nothing)"
+    return "\n".join(f"[{name if m['who'] == 'employee' else 'Person' if not m.get('writer') else m['writer'] + ', another manager'}] {m['text']}" for m in messages) or "(nothing)"
 
 
 def listed(items: list) -> str:

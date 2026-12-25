@@ -11,20 +11,20 @@ from urllib.parse import urlencode
 
 RATE = 16000                        # what is heard; Opus is made to be read at any rate
 PIECE = 4096                        # bytes sent at a time
-SPEED = 8                           # times faster than it was spoken
+SPEED = 20                          # times faster than it was spoken
 LONGEST = 600                       # seconds of one message
 LANGUAGES = ("he-IL", "en-US")
-LIKELY = 0.1                        # how much surer it has to be of the language that they don't usually write in
+SURE = 0.7                          # how sure it has to be of the language that they don't usually write in
 
 
 class VoiceError(Exception):
     """It could not be heard."""
 
 
-def wrap(data: bytes) -> bytes:
+def wrap(data: bytes, kind: bytes = b"event") -> bytes:
     """A piece of sound as AWS wants it: lengths, headers, the sound, and a checksum after each half. An empty one says that this was all."""
     headers = b"".join(bytes([len(k)]) + k + b"\x07" + struct.pack(">H", len(v)) + v for k, v in (
-        (b":message-type", b"event"), (b":event-type", b"AudioEvent"), (b":content-type", b"application/octet-stream")))
+        (b":message-type", kind), (b":event-type", b"AudioEvent"), (b":content-type", b"application/octet-stream")))
     head = struct.pack(">II", 16 + len(headers) + len(data), len(headers))
     out = head + struct.pack(">I", zlib.crc32(head)) + headers + data
     return out + struct.pack(">I", zlib.crc32(out))
@@ -61,18 +61,20 @@ def heard(data: bytes, region: str, hebrew: bool, seconds: float = 0, link=addre
         raise VoiceError("too long")
     with ThreadPoolExecutor(len(LANGUAGES)) as both:
         got = [(language, both.submit(listen, data, link, region, language, seconds, speed)) for language in LANGUAGES]
-    best, wrong = ("", -1), None
+    said, wrong = {}, None
     for language, one in got:
         try:
-            text, sure = one.result()
+            said[(language == "he-IL") is hebrew] = one.result()
         except VoiceError as x:
             wrong = x
-            continue
-        if text and sure + LIKELY * ((language == "he-IL") is hebrew) > best[1]:
-            best = text, sure + LIKELY * ((language == "he-IL") is hebrew)
-    if wrong and not best[0]:
+    (likely, sure), (other, surer) = said.get(True, ("", 0)), said.get(False, ("", 0))
+    # The wrong language gives some words too: not sure of them, or one that it is sure of and nothing for the rest.
+    words, more = len(likely.split()), len(other.split())
+    if other and surer > sure and 2 * more >= words and (surer > SURE or more >= 3 * max(1, words)):
+        return other
+    if wrong and not likely:
         raise wrong
-    return best[0]
+    return likely
 
 
 def listen(data: bytes, link, region: str, language: str, seconds: float, speed: float) -> tuple:

@@ -26,6 +26,9 @@ KEY, SECRET, NUMBER = "agent-key-123", "test-secret-test-secret", "972500000001"
 MAYA, OMER = "111@s.whatsapp.net", "222@s.whatsapp.net"
 
 
+SOUND = {"mimetype": "audio/ogg", "filename": None, "size": 9, "seconds": 4, "url": "/x"}
+
+
 class Gateway:
     """What the real one does, without WhatsApp."""
 
@@ -358,7 +361,7 @@ def test_reactions_voice_and_the_rest(at):
     come(o, g, web, MAYA, "👍", type="reaction")
     come(o, g, web, MAYA, type="sticker", media=None)
     assert not g.sent
-    come(o, g, web, MAYA, type="voice", media={"mimetype": "audio/ogg", "filename": None, "size": 9, "seconds": 4, "url": "/x"})
+    come(o, g, web, MAYA, type="voice", media=SOUND)                 # the recording can't be fetched
     come(o, g, web, MAYA, type="location")
     assert ["voice" in g.texts()[0], "not this" in g.texts()[1]] == [True, True] and len(o.talk(eid)) == before
 
@@ -870,3 +873,115 @@ def test_the_same_words_as_on_the_page():
         assert dict(re.findall(r"(\w+): '([^']+)'", part(name))) == ours
     for words in (w.ASKS, w.WHAT, w.VALUES, w.POWERS, w.NOTES):
         assert set(words.values()) <= set(w.HE)
+
+
+# ---- voice messages ----
+
+@pytest.fixture
+def ears(monkeypatch):
+    """What is heard, by what the recording holds. ears.asked: how each was listened to."""
+    class Ears(dict):
+        asked = []
+    ears = Ears()
+    ears.asked = []
+
+    def heard(data, region, hebrew, seconds=0):
+        ears.asked.append((data, hebrew, seconds))
+        if data not in ears:
+            raise w.voice.VoiceError("no")
+        return ears[data]
+    monkeypatch.setattr(w.voice, "heard", heard)
+    return ears
+
+
+def speak(o, g, web, chat, data, who=None, **more):
+    m = g.message(chat, type="voice", media=SOUND, **({"chat_type": "group", "from": who} if who else {}), **more)
+    g.media[f"/v1/messages/{m['seq']}/media"] = data
+    assert deliver(web, m) == 200
+    turn(o)
+    return m
+
+
+def test_a_voice_message_is_answered_like_any_other(at, ears):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    ears[b"one"], ears[b"silence"] = "Remind me to call the bank", ""
+    speak(o, g, web, MAYA, b"one")
+    assert [m["text"] for m in o.talk(eid) if m["who"] == "person"][-1] == "🎤 Remind me to call the bank" and len(g.sent) == 1
+    assert ears.asked == [(b"one", False, 4.0)]
+    before = len(o.talk(eid))
+    for unclear in (b"silence", b"noise"):
+        speak(o, g, web, MAYA, unclear)
+        assert "couldn't make out" in g.texts()[-1]
+    assert len(o.talk(eid)) == before
+
+
+def test_a_stranger_is_not_listened_to(at, ears):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    ears[b"one"] = "Noa, hi"
+    speak(o, g, web, OMER, b"one")
+    speak(o, g, web, ROOM, b"one", GUEST)                               # a group the boss isn't seen in
+    assert not ears.asked and not g.sent
+
+
+def test_a_voice_message_in_the_group(at, ears):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    ears[b"boss"], ears[b"guest"], ears[b"chatter"] = "Noa, what's on today?", "Noa, when do you open?", "I'm running late"
+    speak(o, g, web, ROOM, b"boss", BOSS)
+    assert [m["text"] for m in o.talk(eid) if m["who"] == "person"][-1] == "🎤 Noa, what's on today?" and len(g.texts(ROOM)) == 1
+    says(o, "At nine.")
+    speak(o, g, web, ROOM, b"guest", GUEST)
+    assert g.texts(ROOM)[-1] == "At nine." and "🎤 Noa, what's on today?" in guests(o)[-1]
+    o.whatsapp.talks.clear()
+    speak(o, g, web, ROOM, b"chatter", GUEST)
+    assert len(g.texts(ROOM)) == 2
+
+
+def test_a_spoken_yes_is_yes_once_and_never_always(at):
+    say = lambda text, **more: at[0].whatsapp.said({"type": "voice", "text": text, "spoken": True, **more})
+    assert say("כן.") == "yes" and say("No") == "no" and say("Always") == "yes" and say("yes, and add the invoice") == ""
+    assert at[0].whatsapp.said({"type": "voice", "text": None}) == ""
+
+
+# ---- a conversation goes on without the name ----
+
+def meant(o, yes):
+    o.brain.also["Meant"] = {"for_the_employee": yes}
+
+
+def test_nobody_has_to_say_the_name_again(at):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    asked = lambda: [m["text"] for m in o.talk(eid) if m["who"] == "person"]
+    meant(o, True)
+    room(o, g, web, "Who has the keys?")
+    assert not g.sent                                                   # no conversation yet: not even looked at
+    room(o, g, web, "Noa, what's on today?")
+    room(o, g, web, "And tomorrow?")
+    assert asked()[-1] == "And tomorrow?" and len(g.texts(ROOM)) == 2
+    says(o, "At nine.")
+    room(o, g, web, "And when do we open?", who=GUEST)                  # someone else joins in
+    assert g.texts(ROOM)[-1] == "At nine."
+    meant(o, False)
+    room(o, g, web, "Dana, lunch?")
+    room(o, g, web, "Sure", who=GUEST)
+    assert len(g.texts(ROOM)) == 3 and asked()[-1] == "And tomorrow?"
+    meant(o, True)
+    o.whatsapp.talks = {k: at - w.TALK for k, at in o.whatsapp.talks.items()}
+    room(o, g, web, "And the day after?")
+    assert len(g.texts(ROOM)) == 3
+    room(o, g, web, "Noa, and the day after?")
+    assert len(g.texts(ROOM)) == 4
+
+
+def test_looking_whether_it_is_meant_has_a_limit(at, monkeypatch):
+    monkeypatch.setattr(w, "MEANT_HOUR", 2)
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    meant(o, True)
+    room(o, g, web, "Noa, what's on today?")
+    for n in range(4):
+        room(o, g, web, f"And day {n}?")
+    assert len(g.texts(ROOM)) == 3
