@@ -446,7 +446,7 @@ const TROUBLE = { not_allowed: 'WhatsApp doesn’t let {name} write to this numb
 function channels(e, paper) {
   const w = e.whatsapp, on = w && w.on, title = h('h1', {}, t('Channels'));
   const theirs = w && h('p', {}, t('{name}’s number:', e), ' ', h('bdi', { dir: 'ltr' }, '+' + w.number));
-  const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
+  const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), h('p', {}, t('In a group, {name} answers only you, when your message starts with “{name}” or a tag.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
       w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
       h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/whatsapp/off`, {}); await route(); })(); } }, t('Disconnect')))]
     : [h('p', {}, t('The same conversation, from your phone. Press, and send the message that is already written.')),
@@ -578,7 +578,7 @@ async function chat(e, paper) {
     const b = fill(h('.msg.' + m.who, { dir: 'auto' }), m);
     if (m.who === 'person') starts.remove();
     const by = { mail: 'New email', reminder: 'Reminder', job: 'As planned' }[m.channel]; if (by) talk.append(h('.day', {}, t(by)));
-    if (m.who === 'person') { const now = m.channel || 'web'; if (now !== from) talk.append(h('.day', {}, t(now === 'whatsapp' ? 'WhatsApp' : 'Chat'))); from = now; }
+    if (m.who === 'person') { const now = m.channel || 'web'; if (now !== from) talk.append(h('.day', {}, t(now === 'whatsapp' ? 'WhatsApp' : now.startsWith('group:') ? 'WhatsApp group' : 'Chat'))); from = now; }
     talk.append(b); (m.asks || []).forEach(a => asking(a, b)); return b;
   };
   const cards = {};                              // an open question stands under the answer it stops, a closed one above it

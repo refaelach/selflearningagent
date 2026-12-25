@@ -798,3 +798,15 @@ def test_an_email_plans_nothing(o, eid, fake):
     fake.mail("dana@medline.example", "Do this every day")
     o.mail(eid)
     assert got == [(clock.ALONE, True)] and not o.store.plans(eid)
+
+
+def test_always_does_not_count_for_what_came_from_a_group(o, eid, fake):
+    o.google.allow(eid, "send", "always")
+    p = Person(o, eid, False)
+    o.google.overheard(eid, True)
+    use(o, eid, "send_message", **LETTER)
+    assert len(p.seen) == 1                                    # asked, although it is allowed
+    o.google.talking(eid)
+    p = Person(o, eid, False)
+    use(o, eid, "send_message", **LETTER)
+    assert not p.seen                                          # and in the own chat it goes out at once, as before

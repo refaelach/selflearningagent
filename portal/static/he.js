@@ -107,6 +107,8 @@ const HE = {
   'Files': 'קבצים',
   'Invoices': 'חשבוניות',
   'WhatsApp': 'וואטסאפ',
+  'WhatsApp group': 'קבוצת וואטסאפ',
+  'In a group, {name} answers only you, when your message starts with “{name}” or a tag.': 'בקבוצה {name} עונה רק לך, כשהפנייה מתחילה ב״{name}״ או בתיוג.',
   'not connected': 'לא מחובר',
   'Connect WhatsApp': 'לחבר וואטסאפ',
   '{name}’s number:': 'המספר של {name}:',

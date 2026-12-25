@@ -95,6 +95,7 @@ class Google:
         self.begun, self.tokens, self.lists = {}, {}, {}   # sign-ins under way; keys for an hour; Google's tools
         self.keys, self.talks, self.open = {}, {}, {}      # gate key -> employee; employee -> its answer; questions
         self.looks = {}                                    # employee -> the answer for which it may read, just this once
+        self.heard = set()                                 # employees whose answer now rests on what others wrote in a group
         self.later = {}                                    # employee -> what it prepares while nobody is in the chat
         self.clock = None                                  # its plans (portal/clock.py): the office puts it here
         self.internet = internet.Internet(store, settings)
@@ -263,9 +264,15 @@ class Google:
                 self.talks[eid] = (mid, parts)
                 return
             self.talks.pop(eid, None)
+            self.heard.discard(eid)
             left = [n for n, q in self.open.items() if q[0] == eid]
         for n in left:
             self.decide(eid, n, None)
+
+    def overheard(self, eid: str, group: bool) -> None:
+        """This message came from a group, where anyone can write: "always" does not count until it is answered, a person presses each time."""
+        with self.lock:
+            (self.heard.add if group else self.heard.discard)(eid)
 
     def alone(self, eid: str, work: Alone = None) -> None:
         """The employee works while nobody is in the chat: whatever needs a yes goes into `prepared` and waits there. None: no more."""
@@ -500,7 +507,7 @@ class Google:
         # What came in from outside set this off: then nothing is done at once but reading, and answering whoever wrote.
         asked = work is None or work.asked
         agreed = agreed or asked and await self._at_once(eid, name, args)
-        if not agreed and self.store.may(eid, power) == "always" and (asked or power == "read" or self._an_answer(eid, name, args, work.mails)):
+        if not agreed and self.store.may(eid, power) == "always" and eid not in self.heard and (asked or power == "read" or self._an_answer(eid, name, args, work.mails)):
             agreed = "always"
             if name in FILE and "requests" in args and not readable(args["requests"]):
                 return UNSEEN, True

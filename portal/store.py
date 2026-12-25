@@ -54,6 +54,7 @@ create table if not exists phones(
 create table if not exists lines(
   id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
   employee text not null default '', created real);
+create table if not exists circles(line text not null, chat text not null, employee text not null, created real, primary key(line, chat));
 create table if not exists came(line text not null, seq integer not null, chat text not null, message text not null, at real not null, done integer not null default 0,
   primary key(line, seq));
 create table if not exists going(
@@ -202,7 +203,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
@@ -294,8 +295,19 @@ class Store:
             self._db.execute("insert into phones(employee,line,chat,phone,created) values(?,?,?,?,?)", (eid, line, chat, phone, time.time()))
 
     def drop_phone(self, eid: str) -> None:
-        self._do("delete from phones where employee=?", eid)
-        self._do("delete from going where employee=?", eid)
+        for table in ("phones", "going", "circles"):
+            self._do(f"delete from {table} where employee=?", eid)
+
+    def circle(self, line: str, chat: str, eid: str) -> None:
+        """A group where the person this employee works for has called on them."""
+        self._do("insert or replace into circles values(?,?,?,?)", line, chat, eid, time.time())
+
+    def in_circle(self, line: str, chat: str, eid: str) -> bool:
+        return bool(self._one("select 1 as x from circles where line=? and chat=? and employee=?", line, chat, eid))
+
+    def phone_on(self, line: str):
+        """The phone that is connected to this number, or None."""
+        return self._one("select * from phones where line=?", line)
 
     def asking(self, eid: str, n: int) -> None:
         """The question that is the last thing this phone got; 0 = something else was."""

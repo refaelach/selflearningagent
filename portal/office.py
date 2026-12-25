@@ -332,16 +332,18 @@ class Office:
         mid, parts = self.store.say(eid, "employee", "", "typing", channel), queue.Queue()
         self.now[eid] = {"id": mid, "text": ""}
         threading.Thread(target=self._answer, args=(eid, asked, mid, "\n\n".join(texts), parts, early, channel), daemon=True).start()
-        if channel == "whatsapp":
-            self.whatsapp.follow(eid, mid, parts)
+        if whatsapp.theirs(channel):
+            self.whatsapp.follow(eid, mid, parts, channel)
         return mid, parts
 
     def next(self, eid: str) -> None:
-        """What was written while the employee was busy, all in one go."""
+        """What was written while the employee was busy, all in one go. Only what came from a group is answered apart: others read that answer."""
         with self.line:
             e, all_ = self.store.employee(eid), self.store.waiting(eid)
             if not all_ or eid in self.now or self.closing.is_set() or not e or e["status"] != "working":
                 return
+            where = lambda w: w["channel"] if w["channel"].startswith("group:") else ""
+            all_ = [w for w in all_ if where(w) == where(all_[0])]
             for w in all_:
                 self.store.wait_no_more(eid, w["id"])
             phone = any(w["channel"] == "whatsapp" for w in all_)           # the page shows every answer anyway
@@ -373,7 +375,8 @@ class Office:
                 before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2)
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
                 self.google.talking(eid, mid, parts)
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + whatsapp.NOTE * (channel == "whatsapp") + early + k.in_its_language(text, before)):
+                self.google.overheard(eid, channel.startswith("group:"))
+                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + self.whatsapp.note(eid, channel) + early + k.in_its_language(text, before)):
                     if kind == "done":
                         status, final, u = "done", clock.people(value["text"]), value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
