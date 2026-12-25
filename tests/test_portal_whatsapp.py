@@ -42,7 +42,7 @@ class Gateway:
         if key != KEY:
             raise w.GatewayError(401, "unauthorized")
         if path == "/v1/session":
-            return {"status": "connected"}
+            return {"state": "connected"}
         if path == "/v1/messages" and method == "POST":
             if self.fail:
                 e = self.fail.pop(0)

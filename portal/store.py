@@ -65,6 +65,10 @@ create table if not exists lines(
   id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
   employee text not null default '', created real);
 create table if not exists seen(person text not null, employee text not null, room text not null, last integer not null, primary key(person, employee, room));
+create table if not exists links(
+  id text primary key, word text not null, kind text not null, person text not null default '', company text not null default '', name text not null default '', email text not null default '',
+  expires real, created real);
+create table if not exists house_log(id integer primary key autoincrement, account text not null, at real not null, who text not null, act text not null, whom text not null default '');
 create table if not exists shown(person text not null, employee text not null, since integer not null, primary key(person, employee));
 create table if not exists circles(line text not null, chat text not null, employee text not null, created real, person text not null default '', name text not null default '',
   kind text not null default 'group', phone text not null default '', primary key(line, chat));
@@ -109,7 +113,7 @@ class Store:
             seen = self._db.execute("select 1 from sqlite_master where name='seen'").fetchone()
             shown = self._db.execute("select 1 from sqlite_master where name='shown'").fetchone()
             self._db.executescript(SCHEMA)
-            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "model", ""),
+            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "paused", ""), ("accounts", "model", ""),
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
@@ -216,7 +220,9 @@ class Store:
                          hashlib.sha256(word.encode()).hexdigest(), time.time())
 
     def join(self, word: str, password: str) -> str:
-        """-> the new person, or "" when the invitation has been used or has ended."""
+        """-> the new person, or "" when the invitation has been used or has ended. The links that we make for customers (portal/house.py) are used here too."""
+        if link := self.link(word):
+            return self._use(link, password)
         secret = _hash(password)
         with self._lock, self._db:
             i = self.invited(word)
@@ -233,6 +239,98 @@ class Store:
                 raise ValueError("There is already an account with this email.") from None
             self._db.execute("delete from invites where email=?", (i["email"],))
         return pid
+
+    # ---- for us, who run this business (portal/house.py) ----
+
+    def house(self) -> str:
+        """Our own company: its admins may open the management page."""
+        return (self._one("select value from ours where name='house'") or {"value": ""})["value"]
+
+    def set_house(self, account: str) -> None:
+        self._do("insert or replace into ours values('house',?)", account)
+
+    def link(self, word: str):
+        return self._one("select * from links where word=? and expires>?", hashlib.sha256((word or "").encode()).hexdigest(), time.time())
+
+    def _new_link(self, kind: str, days: int, **of) -> str:
+        word = secrets.token_urlsafe(32)
+        self._do("delete from links where kind=? and email=? or expires<?", kind, of["email"], time.time())        # the one before ends
+        self._do("insert into links(id,word,kind,person,company,name,email,expires,created) values(?,?,?,?,?,?,?,?,?)", secrets.token_hex(8), hashlib.sha256(word.encode()).hexdigest(), kind,
+                 of.get("person", ""), of.get("company", ""), of.get("name", ""), of["email"], time.time() + days * 86400, time.time())
+        return word
+
+    def opening(self, company: str, name: str, email: str) -> str:
+        """-> the word that lets a new customer open their company, once, without the invite code."""
+        if self._one("select id from people where email=?", email.lower()):
+            raise ValueError("There is already an account with this email.")
+        return self._new_link("open", 14, company=company, name=name, email=email.lower())
+
+    def openings(self) -> list:
+        return self._all("select id, company, name, email, expires from links where kind='open' and expires>? order by created desc", time.time())
+
+    def close_opening(self, id: str) -> None:
+        self._do("delete from links where kind='open' and id=?", id)
+
+    def new_password(self, pid: str) -> str:
+        """-> the word that lets somebody choose a new password, once."""
+        p = self._one("select email, name, password, (select company from accounts where id=account) as company from people where id=?", pid)
+        if not p or not p["password"]:
+            raise ValueError("They didn’t open their invitation yet. Their admin can send a new link.")
+        return self._new_link("password", 2, person=pid, company=p["company"], name=p["name"], email=p["email"])
+
+    def _use(self, link: dict, password: str) -> str:
+        if not self._do("delete from links where id=?", link["id"]).rowcount:      # somebody else was a moment faster
+            return ""
+        if link["kind"] == "password":
+            self._do("update people set password=? where id=?", _hash(password), link["person"])
+            self._do("delete from logins where person=?", link["person"])
+            return link["person"] if self.person(link["person"]) else ""
+        pid = self.sign_up(link["company"], link["email"], password)
+        self._do("update accounts set about=? where id=?", json.dumps({"you": link["name"]}, ensure_ascii=False), pid)       # the first question is already filled in
+        return pid
+
+    def companies(self) -> list:
+        return self._all("select id, company, email, paused, created from accounts order by created")
+
+    def paused(self, account: str) -> bool:
+        return bool((self._one("select paused from accounts where id=?", account) or {"paused": ""})["paused"])
+
+    def pause(self, account: str, on: bool) -> None:
+        """Nobody at this company works while it is on hold: everything looks for status working."""
+        with self._lock, self._db:
+            self._db.execute("update accounts set paused=? where id=?", ("1" if on else "", account))
+            self._db.execute("update employees set status=? where account=? and status=?", (*(("paused", account, "working") if on else ("working", account, "paused")),))
+
+    def activity(self, since: float) -> dict:
+        """{employee: how many messages people wrote to it since then, and when the last one was}"""
+        return {r["employee"]: r for r in self._all("select employee, sum(created>=?) as week, max(created) as last from messages where who='person' group by employee", since)}
+
+    def failed(self, eid: str, since: float) -> int:
+        return self._one("select count(*) as n from messages where employee=? and status='failed' and created>=?", eid, since)["n"]
+
+    def tokens(self, eid: str, since: float, but: tuple) -> dict:
+        return self._one(f"select coalesce(sum(tokens_in),0) as i, coalesce(sum(tokens_out),0) as o from usage where employee=? and created>=? and kind not in ({','.join('?' * len(but))})", eid, since, *but)
+
+    def last_seen(self, account: str) -> dict:
+        """{person: when they last logged in or wrote}. A login is good for 30 days."""
+        out = {r["person"]: r["at"] for r in self._all("select person, max(expires)-30*86400 as at from logins where account=? group by person", account)}
+        for r in self._all("select m.room, max(m.created) as at from messages m join people p on p.id=m.room where p.account=? and m.who='person' group by m.room", account):
+            out[r["room"]] = max(r["at"], out.get(r["room"], 0))
+        return out
+
+    def all_lines(self) -> list:
+        return self._all("select id, number, sealed, employee, created from lines order by created")
+
+    def drop_line(self, id: str) -> None:
+        """A number that never started to work: a mistake in it, or its link has ended."""
+        if not self._do("delete from lines where id=? and sealed='' and employee=''", id).rowcount:
+            raise ValueError("Only a number that is still waiting can be removed.")
+
+    def wrote_down(self, account: str, who: str, act: str, whom: str = "") -> None:
+        self._do("insert into house_log(account,at,who,act,whom) values(?,?,?,?,?)", account, time.time(), who, act, whom)
+
+    def did(self, account: str) -> list:
+        return self._all("select at, who, act, whom from house_log where account=? order by id desc limit 20", account)
 
     def free_phone(self, account: str, phone: str, pid: str = "") -> None:
         if self._one("select id from people where account=? and phone=? and id!=?", account, phone, pid):
@@ -363,7 +461,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen", "judged"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen", "judged", "shown"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))

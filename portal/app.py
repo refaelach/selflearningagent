@@ -21,6 +21,7 @@ from portal import hire, whatsapp
 from portal.brain import BrainError
 from portal.folder import MANY, ONE
 from portal.google import GoogleError
+from portal.house import House
 from portal.knowledge import KINDS
 from portal.office import Office
 from portal.runtime import DeskError
@@ -75,10 +76,11 @@ def unquoted(lines: list) -> list:
 
 
 def create(office: Office, watch: bool = True) -> Starlette:
-    store, settings, tries = office.store, office.settings, Tries()
+    store, settings, tries, house = office.store, office.settings, Tries(), House(office)
 
-    def api(fn, public: bool = False, staff: bool = False, upload: int = 0, user: bool = False):
-        """Every request: who is it, is it from our own page, and is this employee theirs. user: also for who is no admin; all the rest is closed to them."""
+    def api(fn, public: bool = False, staff: bool = False, upload: int = 0, user: bool = False, ours: bool = False):
+        """Every request: who is it, is it from our own page, and is this employee theirs. user: also for who is no admin; all the rest is closed to them.
+        ours: only for us, who run this business."""
         async def run(request):
             try:
                 body = {}
@@ -109,6 +111,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
                     raise Refused(401, "Please log in.")
                 if account and account["role"] != "admin" and not (user or public):
                     raise Refused(403, "Only an admin can do this.")
+                if ours and not house.ours(account):
+                    raise Refused(404, "Not found.")
                 e = None
                 if "eid" in request.path_params:
                     e = await run_in_threadpool(store.employee, request.path_params["eid"],
@@ -191,11 +195,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def join(request, body, account, e):
         """An invitation: first whose it is, then the password they choose."""
         word, password = str(body.get("word", ""))[:200], body.get("password")
-        i = store.invited(word)
+        i = store.link(word) or store.invited(word)
         if not i:
             raise Refused(404, "This invitation has been used, or it has ended. Ask for a new one.")
         if password is None:
-            return {f: i[f] for f in ("company", "name", "email")}
+            return {**{f: i[f] for f in ("company", "name", "email")}, **({"kind": i["kind"]} if "kind" in i else {})}
         if not 8 <= len(str(password)) <= 200:
             raise ValueError("The password needs at least 8 characters.")
         person = store.join(word, str(password))
@@ -219,7 +223,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return r
 
     def me(request, body, account, e):
-        return {"account": account and {**{f: account[f] for f in ("company", "email", "about")}, "name": store.name(account["person"]), "admin": account["role"] == "admin",
+        return {"account": account and {**{f: account[f] for f in ("company", "email", "about")}, "name": store.name(account["person"]), "admin": account["role"] == "admin", "ours": house.ours(account), "paused": store.paused(account["id"]),
                                         "first": store.people(account["id"])[0]["email"] if account["role"] == "admin" else ""}, "missing": settings.missing(),
                 "computer": bool(settings.computer), "invite": bool(settings.invite), "about": hire.COMPANY, "questions": hire.QUESTIONS, "kinds": KINDS}
 
@@ -511,6 +515,12 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return [{**{f: n[f] for f in ("id", "status", "started", "ended", "report")}, "can_undo": n["id"] == last}
                 for n in got[:60]]
 
+    def customer(request, body, account, e):
+        got = house.customer(request.path_params["id"])
+        if not got:
+            raise Refused(404, "Not found.")
+        return got
+
     def model(request, body, account, e):
         """Puts one test company on another model, to compare."""
         office.put_on(str(body.get("email", "")), str(body.get("model", "")))
@@ -527,6 +537,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/login", api(login, public=True), methods=["POST"]),
         Route("/api/logout", api(logout, public=True), methods=["POST"]),
         Route("/api/people", api(people), methods=["GET", "POST"]),
+        Route("/api/house", api(lambda r, b, a, e: house.do(a, b) if r.method == "POST" else house.view(), ours=True), methods=["GET", "POST"]),
+        Route("/api/house/{id}", api(customer, ours=True)),
         Route("/api/join", api(join, public=True), methods=["POST"]),
         Route("/api/company", api(company), methods=["POST"]),
         Route("/api/company/knowledge", api(company_knows), methods=["GET", "POST"]),

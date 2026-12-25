@@ -105,14 +105,14 @@ function door(mode = 'signup') {
 }
 
 // ---- the team ----
-const SAYS = { writing: '{name} is getting ready', review: 'I have a question before I start', failed: 'Something went wrong. Press to try again.' };
+const SAYS = { writing: '{name} is getting ready', review: 'I have a question before I start', paused: 'Work here is on hold for now.', failed: 'Something went wrong. Press to try again.' };
 const plain = x => x.replace(/\[([^\]\n]+)\]\(https?:[^\s)]+\)/g, '$1').replace(/https?:\/\/\S+/g, '').replace(/^[-=_*|: ]{3,}$/gm, '').replace(/^#+ |[*`]|^> /gm, '').replace(/\s+/g, ' ').trim();
 let near = '';                                 // the employee we just came from
 async function team() {
   const list = await api('employees');
   if (!list.length && admin()) return hiring(true);
-  show(h('.top', {}, h('b', {}, auto(me.account.company)), h('span.end'), admin() && list.length > 3 && hire(), ...admin() ? [h('button', { onclick: () => go('/people') }, t('Settings'))] : [other(), out()]),
-    list.length ? '' : h('p.top', {}, t('Nobody works here yet.')), me.missing ? h('.top', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')) : '',
+  show(h('.top', {}, h('b', {}, auto(me.account.company)), h('span.end'), admin() && list.length > 3 && hire(), ...admin() ? [me.account.ours && h('button', { onclick: () => go('/manage') }, t('Customers')), h('button', { onclick: () => go('/people') }, t('Settings'))] : [other(), out()]),
+    list.length ? '' : h('p.top', {}, t('Nobody works here yet.')), me.account.paused ? h('p.top', {}, t('Work here is on hold for now.')) : '', me.missing ? h('.top', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')) : '',
     h('.team', {}, list.map(e => h(`button.tile.c${e.face}` + (e.id === near ? '.moving' : ''), { id: 'e' + e.id, onclick: () => go('/e/' + e.id) },
       h('b', {}, auto(e.name)), auto(e.job_title), h('p', {}, SAYS[e.status] ? t(SAYS[e.status], e) : auto(plain(e.last))), face(e.face))),
       admin() && list.length < 4 && h('button.tile.new', { onclick: () => go('/hire') }, h('span', { ariaHidden: 'true' }, '+'), t('Hire'))));
@@ -164,6 +164,8 @@ function joining(first) {
 }
 // Who can log in here, and an invitation for one more: a link that works once.
 const ROLES = { admin: ['Admin', 'Hires, changes settings, and sees all the chats. Not one that another admin made private.'], user: ['User', 'Only a chat of their own with each employee.'] };
+const sendLink = (name, link, words) => h('.made', {}, h('h2', {}, t('A link for {name}', { name })), h('p', {}, t('Send it only to them. Whoever opens it first gets in.')), h('p', { dir: 'ltr' }, h('bdi', {}, link)),
+  h('.row', {}, h('a.go', { href: 'https://wa.me/?text=' + encodeURIComponent(words), target: '_blank', rel: 'noopener' }, t('Send on WhatsApp')), copy(() => link)));
 async function users() {
   const list = h('div'), made = h('div'), name = h('input', { id: 'who', dir: 'auto', required: true, maxLength: 60, placeholder: t('Name'), ariaLabel: t('Name') }),
     role = Object.entries(ROLES).map(([k, [name, about]]) => h('label.as', {}, h('input', { type: 'radio', name: 'role', value: k, checked: k === 'user' }), h('span', {}, t(name), h('small', {}, t(about))))),
@@ -172,8 +174,7 @@ async function users() {
   const invite = async (n, m, as, phone) => {
     const link = `${location.origin}/#/join/${(await api('people', { action: 'invite', name: n, email: m, role: as, phone })).word}`;
     const words = t('Hi {name}, this is your link to {company}’s AI team. It works once, for a week:', { name: n, company: me.account.company }) + '\n' + link;
-    made.replaceChildren(h('.made', {}, h('h2', {}, t('A link for {name}', { name: n })), h('p', {}, t('Send it only to them. Whoever opens it first gets in.')), h('p', { dir: 'ltr' }, h('bdi', {}, link)),
-      h('.row', {}, h('a.go', { href: 'https://wa.me/?text=' + encodeURIComponent(words), target: '_blank', rel: 'noopener' }, t('Send on WhatsApp')), copy(() => link))));
+    made.replaceChildren(sendLink(n, link, words));
     await draw(); made.scrollIntoView({ block: 'nearest' });
   };
   const remove = (x, ask) => act(async () => { if (await sure(ask, t('Remove'))) { await api('people', { action: 'remove', id: x.id }); made.replaceChildren(); await draw(); } });
@@ -192,15 +193,15 @@ async function users() {
   };
   await draw();
   show(h('.half', {}, h('.words', {}, h('.top', {}, home(), h('span.end'), other(), out()), settings('people'),
-    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a chat of their own with each employee. Admins can read them all, except one that another admin made private. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), h('p', {}, t('On WhatsApp, employees know people by the phone that stands here. Anyone else gets help with everyday things only.')), list,
+    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a chat of their own with each employee. Admins can read them all, except one that another admin made private. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), h('p', {}, t('On WhatsApp, employees know people by the phone that stands here. Anyone else gets help with everyday things only.')), me.account.ours && h('p', {}, t('Admins here also see the customers page, and can do everything on it.')), list,
       h('form.invite', { onsubmit: act(async () => { await invite(name.value.trim(), email.value.trim(), document.querySelector('[name=role]:checked').value, tel.value); name.value = email.value = tel.value = ''; }) }, h('h2', {}, t('Invite someone')), name, email, tel, ...role, h('.row', {}, h('button.go', {}, t('Create a link')))), made)), wall()));
 }
 async function joinIn(word) {                    // the page an invitation opens
   const i = await api('join', { word }), box = h('input', { id: 'password', type: 'password', required: true, minLength: 8, dir: 'auto', autocomplete: 'new-password' });
-  show(h('.half.door', {}, h('.words', {}, h('.top', {}, other()), h('section', {}, h('h1', {}, t('Hi {name}', i)), h('p', {}, t('You’re invited to {company}’s AI team. Choose a password and you’re in.', i)),
+  show(h('.half.door', {}, h('.words', {}, h('.top', {}, other()), h('section', {}, h('h1', {}, i.name ? t('Hi {name}', i) : t('Good to see you')), h('p', {}, t({ open: '{company}’s AI team is ready for you. Choose a password and you’re in.', password: 'Choose a new password for {company}.' }[i.kind] || 'You’re invited to {company}’s AI team. Choose a password and you’re in.', i)),
     h('form', { onsubmit: act(async () => { await api('join', { word, password: box.value }); history.replaceState(null, '', '/'); await start(); }) },
       h('label', {}, t('Email'), h('input', { id: 'email', type: 'email', value: i.email, readOnly: true, dir: 'auto', autocomplete: 'username' })), h('label', {}, t('Password'), box),
-      h('.row', {}, h('button.go', {}, t('Join')))))), wall()));
+      h('.row', {}, h('button.go', {}, t(i.kind === 'open' ? 'Let’s start' : i.kind === 'password' ? 'Save' : 'Join')))))), wall()));
 }
 
 // What every employee knows, on the company's own page.
@@ -256,8 +257,8 @@ async function employee(id, tab, room) {
       h('button.go', { onclick: act(async () => { await api(`employees/${id}/again`, {}); route(); }) }, t('Try again')),
       h('button.link', { onclick: act(() => letGo(e)) }, t('Delete'))), face(e.face)));
   }
-  if (!admin() && e.status !== 'working') return go('/');
-  const ready = e.status === 'working', paper = h('.paper'), tabs = Object.entries(TABS).filter(([k]) => admin() || k === 'chat' || k === 'channels');
+  if (!admin() && e.status !== 'working' && e.status !== 'paused') return go('/');
+  const ready = e.status === 'working' || e.status === 'paused', paper = h('.paper'), tabs = Object.entries(TABS).filter(([k]) => admin() || k === 'chat' || k === 'channels');
   if (ready && tab === 'email' && e.google) return signUp(e);
   if (!tabs.some(([k]) => k === tab)) tab = 'chat';
   show(h(`.desk.c${e.face}`, {}, h('.side.moving', {}, home(), h('div', {}, h('.name', {}, auto(e.name)), h('.role', {}, auto(e.job_title))),
@@ -788,7 +789,7 @@ async function route() {
   if (!me.account) return door(kept('known') ? 'login' : 'signup');
   const [a, id, tab, room] = location.hash.slice(2).split('/');
   try {
-    if (!admin() && a !== 'e') await team(); else if (admin() && !me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'people') await users(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab, room); else await team();
+    if (!admin() && a !== 'e') await team(); else if (admin() && !me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'people') await users(); else if (a === 'manage' && me.account.ours) await (id === 'numbers' ? numbers() : id ? customer(id) : customers()); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab, room); else await team();
     renew();                                     // what it just heard from the server may be that this page is out of date
   } catch (x) { toast(x.message); if (me.account && a) go('/'); }
 }

@@ -894,12 +894,12 @@ def test_two_words_count_only_as_a_whole_sentence():
 
 def test_everything_shown_has_a_hebrew_text():
     import re
-    page = (STATIC / "app.js").read_text()
+    page = (STATIC / "app.js").read_text() + (STATIC / "house.js").read_text()
     table = (STATIC / "he.js").read_text()
     pairs = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", table, re.M)
     he = {(a or b).replace("\\'", "'"): c for a, b, c in pairs}
     shown = set(re.findall(r"\b(?:t|fill)\('([^']+)'", page))
-    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS", "POWERS", "DAYS", "TROUBLE"):
+    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS", "POWERS", "DAYS", "TROUBLE", "TROUBLES", "LINES", "DID"):
         shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
     shown |= set(re.findall(r"(?:yes|no|late): '([A-Z][^']+)'", page))
     for q in hire.COMPANY + hire.QUESTIONS:

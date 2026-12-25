@@ -99,6 +99,8 @@ class Office:
 
     def expect(self, eid: str, *status: str) -> dict:
         e = self.store.employee(eid)
+        if e and e["status"] == "paused" and "working" in status:
+            raise ValueError("Work here is on hold for now.")
         if not e or e["status"] not in status:
             raise ValueError("This can't be done right now.")
         return e
@@ -108,6 +110,8 @@ class Office:
     def hire(self, account: str, answers: dict, tz: str = "") -> str:
         if self.settings.missing():
             raise ValueError(self.settings.missing())
+        if self.store.paused(account):
+            raise ValueError("Work here is on hold for now.")
         answers = hire.clean({**self.store.about(account), **answers})
         if not (answers["name"] and answers.get("face")):
             people = hire.suggest(answers, self.store.employees(account))
@@ -165,6 +169,8 @@ class Office:
     def start(self, eid: str) -> None:
         """What the whole company should know goes to everyone. A line nobody said stays here until it is confirmed."""
         e = self.expect(eid, "review")
+        if self.store.paused(e["account"]):
+            raise ValueError("Work here is on hold for now.")
         mine, new = [], []
         for i in e["knowledge"]:
             everyone = i.pop("everyone", False) and i["checked"] and not k.private(i["text"])
@@ -177,6 +183,28 @@ class Office:
         self.building.desk(eid).write(self.store.employee(eid))
         self.store.update(eid, status="working")
         self.store.say(eid, "employee", e["profile"]["first_message"], channel="web")
+
+    def pause(self, account: str, on: bool) -> None:
+        """A whole company on hold, by us (portal/house.py): nobody answers, reads or does anything, and nothing is lost. What was planned for the time in between is skipped."""
+        if not on and self.store.paused(account):
+            mine = {e["id"] for e in self.store.employees(account)}
+            for p in [*self.store.due(False, time.time()), *self.store.due(True, time.time())]:
+                if p["employee"] in mine:
+                    self.clock.take(p, time.time())
+                    self.store.planned_done(p["id"])
+        self.store.pause(account, on)
+        for e in self.store.employees(account):
+            if on:
+                threading.Thread(target=self._put_away, args=(e["id"],), daemon=True).start()
+            elif e["status"] == "working":
+                if self.building.desk(e["id"]).outdated(e):          # a new version of the portal came in the meantime
+                    self.refresh(e["id"])
+                self.next(e["id"])
+
+    def _put_away(self, eid: str) -> None:
+        with self.lock(eid):                       # what it is writing right now is finished first
+            if (e := self.store.employee(eid)) and e["status"] == "paused":
+                self.building.desk(eid).stop()
 
     def let_go(self, eid: str) -> None:
         """Removes the employee and everything it was told."""

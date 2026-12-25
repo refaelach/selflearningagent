@@ -269,3 +269,12 @@ form.line textarea{font-size:19px;line-height:1.4}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [dir=rtl] .msg.person{justify-self:start;border-radius:20px;border-end-start-radius:4px}
 .google a.go,.users a.go{color:#fff;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}.phone .row+p{margin-top:18px}
+
+/* for us: customers and numbers */
+.house{max-width:820px;width:100%;margin-inline:auto}.house .users{max-width:none;padding:clamp(20px,4vh,44px) var(--pad) 64px}.house h1+p{color:var(--soft)}
+.facts{display:flex;flex-wrap:wrap;gap:20px 44px;margin:26px 0 8px}.facts b{display:block;font-size:34px;line-height:1.1;font-weight:500}.facts span{color:var(--soft);font-size:15px}
+.customers{margin-top:28px}.customer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;width:100%;padding:14px 0;border-bottom:1px solid #e6e6e6;align-items:center}
+.customer:hover{background:#f6f6f5;box-shadow:-12px 0 #f6f6f5,12px 0 #f6f6f5}.customer b{font-weight:500;font-size:19px}.customer b small{margin-inline-start:10px;font-weight:400}.customer small,.customer time{color:var(--soft);font-size:15px}.customer time{grid-area:1/2;text-align:end}
+.customer i{justify-self:end;width:10px;height:10px;border-radius:50%;background:var(--ink)}
+.worker{display:flex;gap:16px;align-items:center;padding:12px 0;border-bottom:1px solid #e6e6e6}.worker .pic{background:var(--c);border-radius:50%;width:56px;height:56px;overflow:hidden;flex:none}.worker b{font-weight:500;font-size:19px}.worker small{display:block;color:var(--soft);font-size:15px}
+.house .wrong{color:var(--ink)!important;font-weight:500}.tests{margin-top:56px}.tests summary{cursor:pointer;color:var(--soft);min-height:44px}.hold{margin-top:44px}.hold .link{color:var(--soft)}
