@@ -1,5 +1,5 @@
-"""A company's own files: one folder that all its employees work in and its people see on the Tools page.
-Employees write here from their own computer, so nothing in it is trusted: no link is ever followed, and only
+"""One folder with files: a company's, or an employee's own (portal/folders.py says which there are). People see it on the
+Tools page. Employees write here from their own computer, so nothing in it is trusted: no link is ever followed, and only
 ordinary files are read."""
 import contextlib
 import os
@@ -33,6 +33,12 @@ class Folder:
                     if stat.S_ISREG(s.st_mode) and not n.startswith((".", "~$")):
                         out.append({"path": str(p.relative_to(self.path)), "size": s.st_size, "changed": s.st_mtime})
         return sorted(out, key=lambda f: -f["changed"])
+
+    def dirs(self) -> list:
+        """The folders directly in it, by name."""
+        with contextlib.suppress(OSError), os.scandir(self.path) as all_:
+            return sorted(d.name for d in all_ if d.is_dir(follow_symlinks=False) and not d.name.startswith("."))
+        return []
 
     @contextlib.contextmanager
     def _inside(self, path: str):
@@ -78,7 +84,7 @@ class Folder:
         if not data:
             raise ValueError("This file is empty.")
         if sum(f["size"] for f in self.list()) + len(data) > ALL:
-            raise ValueError("The company's folder is full. Delete something first.")
+            raise ValueError("This folder is full. Delete something first.")
         for n in range(1, 100):
             name = base + (f" ({n})" if n > 1 else "") + end
             with self._inside(name) as (at, _):

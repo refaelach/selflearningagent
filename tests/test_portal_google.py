@@ -186,7 +186,7 @@ def test_reading_needs_nobody(o, eid, fake):
 def test_an_email_goes_out_after_a_yes(o, eid, fake):
     o.folder(o.store.employee(eid)["account"]).add("order.csv", b"gloves,20\n")
     p = Person(o, eid, True)
-    text, bad = use(o, eid, "send_message", **LETTER, files=["order.csv"])
+    text, bad = use(o, eid, "send_message", **LETTER, files=["/workspace/order.csv"])
     assert not bad and "SENT" in text
     assert p.seen[0]["what"] == {"tool": "send_message", "power": "send", "text": LETTER["body"], "lines": [
         ["to", "dana@medline.example"], ["subject", "Order"], ["files", "order.csv"]]}
@@ -439,10 +439,10 @@ def test_nothing_leaves_through_a_web_address(o, eid, fake, name, args):
 def test_files_between_drive_and_the_folder(o, eid, fake):
     import io
     import zipfile
-    folder = o.folder(o.store.employee(eid)["account"])
+    folder = o.folders.own(o.store.employee(eid))                  # what it gets from Drive is its own: a colleague may not be meant to see it
     sheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     text, bad = use(o, eid, "download_file_content", fileId="f1", exportMimeType=sheet)
-    assert (text, bad) == ("Saved in the company's folder as: Price list.xlsx", False)
+    assert (text, bad) == ("Saved in your own folder: /private/Price list.xlsx", False)
     with folder.open("Price list.xlsx") as f:
         assert f.read() == b"gloves,14"
 
@@ -453,7 +453,7 @@ def test_files_between_drive_and_the_folder(o, eid, fake):
         return out.getvalue()
     folder.add("good.xlsx", book("SUM(A1:A3)"))
     folder.add("bad.xlsx", book('IFERROR(DUMMY("IMPORTDATA(&quot;http://x.example&quot;)"),1)'))
-    assert not use(o, eid, "create_file", title="Good", file="good.xlsx")[1]
+    assert not use(o, eid, "create_file", title="Good", file="/private/good.xlsx")[1]
     sent, = fake.did("create_file")
     assert sent["contentMimeType"] == sheet and sent["base64Content"] and "file" not in sent
     assert use(o, eid, "create_file", title="Bad", file="bad.xlsx") == (g.FETCHES, True) and len(fake.did("create_file")) == 1

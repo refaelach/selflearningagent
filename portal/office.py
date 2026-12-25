@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from portal import clock, hire, inbox, knowledge as k, night
 from portal.brain import Brain, BrainError
-from portal.folder import Folder
+from portal.folders import Folders
 from portal.google import Alone, Google
 from portal.hire import works_with_google
 from portal.runtime import Building, DeskError, computers_off
@@ -31,10 +31,11 @@ class Office:
         self.store.after_restart()
         self.brain = brain or Brain(settings, self.store.used, self.settings_of)
         self.building = building or Building(settings, self.settings_of)
-        self.google = self.building.google = Google(self.store, settings, self.folder)
+        self.google = self.building.google = Google(self.store, settings)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
         self.not_before = {}               # when to look for new email again after something went wrong
         self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later)
+        self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.has_computer = set()          # new employees whose computer was started and answered
 
     def refresh_all(self) -> None:
@@ -102,9 +103,9 @@ class Office:
 
     def set_up(self, eid: str) -> None:
         """The computer of someone new, tried before the first day. The page shows it when it is really there."""
-        account = self.store.employee(eid)["account"]
-        self.folder(account).make()                  # before Docker does: it would make it as root, and lock us out
-        if self.building.computer_works(eid, account):
+        e = self.store.employee(eid)
+        self.folders.make(e)
+        if self.building.computer_works(eid, e["account"]):
             self.has_computer.add(eid)
 
     def write(self, eid: str, answers: dict, tz: str) -> None:
@@ -162,8 +163,10 @@ class Office:
         self.google.disconnect(eid)
         self.google.disconnect(eid, person=True)
         with self.lock(eid):
+            e = self.store.employee(eid)
             self.building.close_desk(eid)
             self.store.remove(eid)
+            self.folders.gone(e)
 
     # ---- what the employee knows ----
 
@@ -317,14 +320,16 @@ class Office:
         try:
             with self.lock(eid):
                 e = self.store.employee(eid)
-                had = self.stamps(e["account"])
+                self.building.desk(eid).reopen(e)
+                same = lambda f: (f[0].split("/")[-1], *f[1:])            # a folder that is shared now has another place
+                had = {same(f) for f in self.stamps(e)}
                 if self.building.desk(eid).outdated(e):     # the company knows something new since the last message
                     self.refresh(eid, before=asked)
                     e = self.store.employee(eid)
                 before = [m["text"] for m in self.store.messages(eid, limit=CARRY + 2)
                           if m["status"] == "done" and m["id"] < asked and re.search(r"[^\W\d_]", m["text"])]
                 self.google.talking(eid, mid, parts)
-                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + k.in_its_language(text, before)):
+                for kind, value in self.building.desk(eid).chat(f"day-{e['session']}", self.pressed(eid, asked) + self.reminded(eid, asked) + self.told(eid) + k.in_its_language(text, before)):
                     if kind == "done":
                         status, final, u = "done", value["text"], value["usage"]
                         self.store.used(eid, "chat", u.get("input_tokens") or 0, u.get("output_tokens") or 0)
@@ -332,7 +337,7 @@ class Office:
                         if kind == "doing" and value and value not in did:
                             did.append(value)
                         parts.put({kind: value})
-                files = [f for f in self.stamps(e["account"]) if f not in had][:6]
+                files = [f for f in self.stamps(self.store.employee(eid)) if same(f) not in had][:6]
                 self.quietly(eid, made=e["made"])
         except DeskError as e:
             final = str(e)
@@ -425,6 +430,7 @@ class Office:
         if self.building.desk(eid).outdated(self.store.employee(eid)):
             self.refresh(eid)
         e, final, did = self.store.employee(eid), "", []
+        self.building.desk(eid).reopen(e)
         before = [m["text"] for m in self.store.messages(eid, limit=CARRY) if m["status"] == "done" and re.search(r"[^\W\d_]", m["text"])]
         hebrew = k.hebrew(before[-1] if before else e["profile"]["job_title"])
         self.google.alone(eid, work)
@@ -602,13 +608,27 @@ class Office:
                 self.refresh(eid)
         threading.Thread(target=later, daemon=True).start()
 
-    # ---- the company's folder ----
+    # ---- folders ----
 
-    def folder(self, account: str) -> Folder:
-        return Folder(self.settings.data / "companies" / account / "files")
+    def folder(self, account: str):
+        return self.folders.company(account)
 
-    def stamps(self, account: str) -> list:
-        return [(f["path"], f["size"], f["changed"]) for f in self.folder(account).list()] if self.settings.computer else []
+    def stamps(self, e: dict) -> list:
+        return self.folders.stamps(e) if self.settings.computer else []
+
+    def reopen(self, eids: list) -> None:
+        """Their computers open the folders they have now, as soon as nobody is in the middle of an answer. Whoever lost one must not keep it open."""
+        def later(eid):
+            with self.lock(eid):
+                if not self.closing.is_set() and (e := self.store.employee(eid)) and e["status"] == "working":
+                    self.building.desk(eid).reopen(e)
+        for eid in eids:
+            threading.Thread(target=later, args=(eid,), daemon=True).start()
+
+    def told(self, eid: str) -> str:
+        """What happened to its folders since the last message."""
+        news = self.store.told(eid)
+        return "".join(f"[From the page: {t}]\n" for t in news) + "\n" * bool(news)
 
     # ---- sleeping ----
 

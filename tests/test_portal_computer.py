@@ -17,13 +17,13 @@ from portal.office import Office
 from portal.settings import Settings
 from tests import portal_script as story
 from tests.fake_bedrock import FakeBedrock
-from tests.test_portal import hired, talk
+from tests.test_portal import hired, talk, until
 
 INSIDE = """import os, socket
 print("CWD", os.getcwd(), sorted(os.listdir(".")))
 try: socket.create_connection(("1.1.1.1", 80), 3); print("NETWORK")
 except OSError as e: print("no network")
-for p in ("link.txt", "{data}/portal.db", "/var/run/docker.sock"):
+for p in ("/workspace/link.txt", "/folders", "/private/../own", "{data}/portal.db", "/var/run/docker.sock"):
     print(p.split("/")[-1], "OPEN" if os.path.exists(p) else "closed")
 print("KEYS", [k for k in os.environ if k != "GPG_KEY" and any(w in k for w in ("AWS", "KEY", "SECRET", "TOKEN"))])
 import sys; sys.path.insert(0, "/root/.hermes/skills/office-files/scripts")
@@ -59,6 +59,7 @@ def reply(body):
     if isinstance(last, list) and any(b["type"] == "tool_result" for b in last):
         return "RESULT " + json.dumps([b["content"] for b in last if b["type"] == "tool_result"], ensure_ascii=False)
     said = last if isinstance(last, str) else "\n".join(b.get("text", "") for b in last if b["type"] == "text")
+    said = "\n".join(x for x in said.split("\n") if x and not x.startswith("[From the page:"))       # what happened to its folders comes first
     if said.startswith("CALL "):
         name, _, args = said[5:].partition(" ")
         return [{"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": name, "input": json.JSONDecoder().raw_decode(args)[0]}]    # the site may add a line about the language
@@ -81,12 +82,12 @@ def test_a_locked_computer(tmp_path, monkeypatch):
         call = lambda name, **args: talk(o, eid, f"CALL {name} {json.dumps(args)}")
         assert call("write_file", path="/tmp/a.py", content=INSIDE.format(data=data))["files"] == []
         out = call("terminal", command="python3 /tmp/a.py")
-        for good in ("CWD /workspace", "prices.txt", "no network", "link.txt closed", "portal.db closed", "docker.sock closed", "KEYS []"):
+        for good in ("CWD /private []", "no network", "link.txt closed", "folders closed", "own closed", "portal.db closed", "docker.sock closed", "KEYS []"):
             assert good in out["text"], (good, out["text"])
-        assert sorted(out["files"]) == ["מכתב.docx", "סיכום.xlsx"]           # what the page shows under the message
+        assert sorted(out["files"]) == [f"@{eid}/מכתב.docx", f"@{eid}/סיכום.xlsx"]           # what the page shows under the message
         assert "2470" in call("read_file", path="סיכום.xlsx")["text"]          # the total is in the file, not only its formula
-        assert "gloves 12" in call("read_file", path="prices.txt")["text"]
-        for path in (str(data / "portal.db"), "/etc/portal.env", "link.txt"):
+        assert "gloves 12" in call("read_file", path="/workspace/prices.txt")["text"]
+        for path in (str(data / "portal.db"), "/etc/portal.env", "/workspace/link.txt"):
             assert "SQLite" not in (got := call("read_file", path=path)["text"]) and "rror" in got
         picture = data / "employees" / "x.png"
         picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 50)
@@ -99,7 +100,7 @@ def test_a_locked_computer(tmp_path, monkeypatch):
             assert side <= 1568 and red > 200 > blue                     # the picture itself, not a text about it
         outside = data / "employees" / "secret.png"
         outside.write_bytes(photo("PNG", 40))
-        for closed in (str(outside), "http://127.0.0.1:9/x.png", "https://example.com/a.png?data=secret", "prices.txt"):
+        for closed in (str(outside), "http://127.0.0.1:9/x.png", "https://example.com/a.png?data=secret", "/workspace/prices.txt"):
             call("vision_analyze", image_url=closed, question="?")
             assert not pictures(fake), closed
         chats = [r for r in fake.requests if r.get("tools")]
@@ -107,9 +108,42 @@ def test_a_locked_computer(tmp_path, monkeypatch):
         assert "- office-files: Making a file" in system and "closes at 18:00" in system and "Terminal backend" not in system
         assert {t["name"] for t in chats[0]["tools"]} == {
             "memory", "session_search", "todo_list", "skill_view", "skills_list", "read_file", "write_file", "patch",
-            "search_files", "terminal", "process_manage", "vision_analyze", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan"}
+            "search_files", "terminal", "process_manage", "vision_analyze", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
+            "mcp__folders__folders", "mcp__folders__share_folder"}
     finally:
         o.close()
         fake.close()
     left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=portal={eid}"], capture_output=True, text=True)
     assert left.stdout == ""                              # the computer goes with its employee
+
+
+def test_own_folders_and_sharing(tmp_path, monkeypatch):
+    """Two employees on two real computers: what one keeps, what the other can open, and what is left after both were off."""
+    fake = FakeBedrock(reply)
+    for name, value in {"AWS_ACCESS_KEY_ID": "fake", "AWS_SECRET_ACCESS_KEY": "fake", "AWS_ENDPOINT_URL": fake.url,
+                        "ANTHROPIC_BEDROCK_BASE_URL": fake.url, "NO_PROXY": "127.0.0.1"}.items():
+        monkeypatch.setenv(name, value)
+    o = Office(Settings(data=Path(tmp_path), hermes_python=os.environ["HERMES_PYTHON"], computer=os.environ["PORTAL_COMPUTER"]))
+    try:
+        noa = hired(o)
+        dana = o.hire(o.store.employee(noa)["account"], {**story.ANSWERS, "name": "Dana", "face": 2}, "Asia/Jerusalem")
+        until(lambda: o.store.employee(dana)["status"] == "review", 30)
+        o.store.update(dana, profile={**o.store.employee(dana)["profile"], "name": "Dana"})
+        o.start(dana)
+        run = lambda eid, command: talk(o, eid, f"CALL terminal {json.dumps({'command': command}, ensure_ascii=False)}")["text"]
+        share = lambda can: talk(o, noa, f"CALL mcp__folders__share_folder {json.dumps({'folder': 'חוזים 2027', 'colleague': 'Dana', 'can': can}, ensure_ascii=False)}")["text"]
+        run(noa, "mkdir '/private/חוזים 2027' && echo lease-10 > '/private/חוזים 2027/a.txt' && echo secret-7 > /private/pay.txt && echo gone > /tmp/x")
+        assert "lease-10" not in run(dana, "ls -la /private /folders; cat /private/*/* /folders/*/*") and o.building.desk(dana).running()
+        assert "Done. Dana can open" in share("see")
+        look = run(dana, "cat '/folders/חוזים 2027/a.txt'; echo no > '/folders/חוזים 2027/a.txt'; echo b > '/folders/חוזים 2027/b.txt'; cat /private/pay.txt")
+        assert "lease-10" in look and "Read-only file system" in look and "secret-7" not in look
+        mine = run(noa, "cat '/folders/חוזים 2027/a.txt' /private/pay.txt; ls /tmp/x; echo two >> '/folders/חוזים 2027/a.txt'")
+        assert "lease-10" in mine and "secret-7" in mine and "cannot access" in mine     # hers stays when the computer goes, the rest doesn't
+        assert "open and change" in share("change")
+        assert "three" in run(dana, "echo three >> '/folders/חוזים 2027/a.txt' && cat '/folders/חוזים 2027/a.txt'")
+        assert "can't open" in share("nothing")
+        until(lambda: not o.building.desk(dana).running(), 30)                          # closed also for the computer that was still on
+        assert "three" not in run(dana, "cat /folders/*/*") and "three" in run(noa, "cat /folders/*/*")
+    finally:
+        o.close()
+        fake.close()

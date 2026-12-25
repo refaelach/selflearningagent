@@ -75,9 +75,9 @@ ABOUT = {
     "create_file": "Makes a new file in Google Drive. It is private until it is shared. For a Google Doc send textContent with "
                    "contentMimeType text/markdown (or text/html); for a Google Sheet send text/csv. An empty Doc, Sheet, presentation or "
                    "folder: only contentMimeType, such as application/vnd.google-apps.document.",
-    "download_file_content": "Copies a file from Google Drive into the company's folder, where you can work on it with your computer. "
+    "download_file_content": "Copies a file from Google Drive into your own folder, where you can work on it with your computer. "
                              "exportMimeType: for a Google Doc, Sheet or presentation, what to turn it into, such as "
-                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet. Everyone in the company sees that folder.",
+                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.",
     "search_contacts": "Looks for a person in the contacts: name, email, phone. More than one that fits: ask which.",
     "search_directory_people": "Looks for a colleague in the company's Google directory. More than one that fits: ask which.",
     "share_file": "Gives one person access to a file in Google Drive, by their email address. After that the file's link works for them. "
@@ -199,6 +199,8 @@ def card(tool: str, args: dict, about: dict = None) -> dict:
             lines += [["also", more]] if more else []
         elif name in ("body", "description") and isinstance(v, str):
             text += ("\n\n" if text else "") + v
+        elif name in ("files", "file"):
+            lines.append([name, ", ".join(str(f).split("/")[-1] for f in (v if isinstance(v, list) else [v]))])        # where it is on the computer means nothing to people
         else:
             lines.append([name, plain(v)])
     return {"tool": tool, "lines": lines, "text": text, **({"about": about} if about else {})}

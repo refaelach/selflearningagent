@@ -28,7 +28,7 @@ A web page where a company tells about itself once (three questions), then hires
 
 1. **Hire**: the model writes who they are, the job and what they know. Every line carries the words it
    came from; a line nobody said is marked before anyone starts. Meanwhile the page shows a first day: getting a
-   computer, opening the company's folder, getting to know the company. A step is ticked when it has happened: the
+   computer, opening the folders, getting to know the company. A step is ticked when it has happened: the
    computer is really started once and has to answer.
 2. **Chat** in the browser. Each employee is its own full Hermes: own folder, port, key and memory. What it is
    told, it writes down at once, and the person sees it under "New from your chats", to correct or delete; the night
@@ -67,9 +67,9 @@ A web page where a company tells about itself once (three questions), then hires
    - Cost: about $0.013 a night to look for how-tos and $0.07 to $0.10 for each one tried: roughly $0.50 more a month.
      A night with one takes about two minutes, like before.
 6. **A computer** (`portal/folder.py`, `deploy/computer/`): each employee has a command line with Python in its own
-   locked container: no network, no keys, 1 CPU, 768 MB, and only the company's folder in it. The ready-made skill
-   `portal/skills/office-files` makes Excel, CSV, Word and PDF files, right to left in Hebrew. The folder is one for the
-   whole company, on the Tools page and by "+" in the chat; files made during an answer show under it. It has a limit
+   locked container: no network, no keys, 1 CPU, 768 MB, and only the folders it may open in it (`portal/folders.py`): its own, the company's, and what a colleague shared. The ready-made skill
+   `portal/skills/office-files` makes Excel, CSV, Word and PDF files, right to left in Hebrew. People add files on the
+   Tools page and by "+" in the chat; files made during an answer show under it. It has a limit
    of 25 MB a file, checked on upload, not a hard limit for the employee. Payroll and invoices are shown
    as coming soon.
    Checked live on 24 Dec with one real employee per language (`experiments/models/files.py`): from an uploaded list of
@@ -117,7 +117,13 @@ whoever wrote goes out alone; everything else waits.
 employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
 the message until someone presses yes, for days if need be. Newsletters and notices are left out. At most 40 times a day, so strangers can't run up the bill.
 
-**Pictures**: an employee with a computer sees the photos, screenshots and scans in the company's folder (Hermes's `vision_analyze`; HEIC from iPhones too,
+**Folders** (`portal/folders.py`): the computer is a container that goes when the employee is idle; what it saves stays, in
+its own folder (`/private`, where it works by default; no colleague can open it), the company's (`/workspace`, for everyone) or a
+folder shared with a colleague (`/folders/<name>`, to look at or to change). The boss shares on the Tools page or by asking in the
+chat, and takes it back the same way: the colleague's computer is switched off at once and starts again without it. An employee
+never shares by itself while an email or its clock woke it. Letting an employee go deletes its own files, also the shared ones.
+
+**Pictures**: an employee with a computer sees the photos, screenshots and scans in its folders (Hermes's `vision_analyze`; HEIC from iPhones too,
 large ones made smaller). It opens files only, no web addresses: its computer has no internet, and an address could carry something out.
 
 **At a set time** (`portal/clock.py`): people ask in the chat for a reminder, or for a job every day, week or month. The employee plans it with a

@@ -73,9 +73,11 @@ def first_time(at, in_minutes, now: datetime) -> str:
 
 
 def people(text: str) -> str:
-    """People read this. The company's folder is where the employee already is, so a file's name is enough for both."""
-    ours = "תיקיית החברה" if re.search("[א-ת]", text) else "the company's folder"
-    return re.sub(r"-?/workspace\b/?", ours, re.sub(r"/workspace/(?=[^\s.,;:)])", "", text))
+    """People read this: a file's name is enough for both, and a folder has a name."""
+    hebrew = bool(re.search("[א-ת]", text))
+    text = re.sub(r"/(workspace|private|folders)/(?=[^\s.,;:)])", "", text)
+    text = re.sub(r"-?/workspace\b/?", "תיקיית החברה" if hebrew else "the company's folder", text)
+    return re.sub(r"-?/private\b/?", "התיקייה שלי" if hebrew else "my folder", text)
 
 
 class Clock:

@@ -5,7 +5,7 @@ description: "Making a file someone can open, send or print: Excel, CSV, Word, P
 # Making office files
 
 A helper on your computer does the design, the right-to-left layout for Hebrew, and the encoding. Write a short
-script in /tmp, run it with python3, and save the file in /workspace.
+script in /tmp, run it with python3, and save the file in /private, your own folder.
 
 ```python
 import sys; sys.path.insert(0, "/root/.hermes/skills/office-files/scripts")
@@ -14,15 +14,15 @@ from office import excel, csv, word, pdf
 
 # Excel. The first row is the headings. Numbers are numbers and dates are datetime.date, not text.
 # total: the columns to add up at the bottom, with a real formula.
-excel("/workspace/Open invoices.xlsx", {"Invoices": [
+excel("/private/Open invoices.xlsx", {"Invoices": [
     ["Supplier", "Invoice", "Amount", "Due", "Status"],
     ["Medline", "10234", 1850, date(2026, 12, 25), "Paid"]]}, total=["Amount"], money="₪")
 
-csv("/workspace/Open invoices.csv", rows)          # the same rows; opens right in Excel, also in Hebrew
+csv("/private/Open invoices.csv", rows)          # the same rows; opens right in Excel, also in Hebrew
 
 # Word and PDF take the same text: # and ## headings, - and 1. lists, | tables |, **bold**, empty line = new paragraph.
-word("/workspace/Letter to Medline.docx", text)
-pdf("/workspace/Letter to Medline.pdf", text)
+word("/private/Letter to Medline.docx", text)
+pdf("/private/Letter to Medline.pdf", text)
 ```
 
 ## Steps

@@ -159,25 +159,46 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return store.shared(account["id"])
         office.company_knows(account["id"], *(str(body.get(f, "")) for f in ("action", "item", "kind", "text")))
 
-    # ---- the company's folder ----
+    # ---- folders ----
 
     def folder(account):
         if not settings.computer:
             raise Refused(404, "Not found.")
         return office.folder(account["id"])
 
+    def place(account, ref: str) -> tuple:
+        folder(account)
+        return office.folders.place(account["id"], ref)
+
     def company_files(request, body, account, e):
         if request.method == "GET":
             return folder(account).list()[:MANY]
-        folder(account).remove(str(body.get("path", "")))
+        at, path = place(account, str(body.get("path", "")))
+        at.remove(path)
 
     def upload(request, body, account, e):
-        return {"path": folder(account).add(request.query_params.get("name", ""), body["file"])}
+        """to: whose own folder, or which shared one. Without it, the company's."""
+        to = request.query_params.get("to", "")
+        at, _ = place(account, f"@{to}/" if to else "")
+        return {"path": (f"@{to}/" if to else "") + at.add(request.query_params.get("name", ""), body["file"])}
+
+    def own_folders(request, body, account, e):
+        folder(account)
+        if request.method == "GET":
+            return office.folders.view(e)
+        name = str(body.get("folder", ""))
+        if body.get("action") == "remove":
+            return office.folders.remove(e, name)
+        other = store.employee(str(body.get("to", "")), account["id"])
+        if not other:
+            raise Refused(404, "Not found.")
+        office.folders.share(e, name, other, str(body.get("can", "")), by_person=True)
 
     def download(request, body, account, e):
         """Always saved, never shown as a page: what is in it may come from anyone."""
         path = request.query_params.get("path", "")
-        f = folder(account).open(path)
+        at, inside = place(account, path)
+        f = at.open(inside)
 
         def parts():
             with f:
@@ -351,6 +372,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/names", api(names), methods=["POST"]),
         Route(one, api(employee), methods=["GET", "DELETE"]),
         Route(one + "/files", api(files)),
+        Route(one + "/folders", api(own_folders), methods=["GET", "POST"]),
         Route(one + "/edit", api(lambda r, b, a, e: office.edit(e["id"], b)), methods=["POST"]),
         Route(one + "/again", api(lambda r, b, a, e: office.again(e["id"])), methods=["POST"]),
         Route(one + "/start", api(lambda r, b, a, e: office.start(e["id"])), methods=["POST"]),

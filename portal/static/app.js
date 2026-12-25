@@ -237,7 +237,7 @@ function firstDay(e) {
   });
 }
 async function letGo(e) {
-  if (!await sure(t('Let {name} go? The chat and everything they know will be deleted, and it can’t be undone.', e), t('Let {name} go', e))) return;
+  if (!await sure(t(me.computer ? 'Let {name} go? The chat, everything they know and their own folder will be deleted, and it can’t be undone. Company files stay.' : 'Let {name} go? The chat and everything they know will be deleted, and it can’t be undone.', e), t('Let {name} go', e))) return;
   await api('employees/' + e.id, null, 'DELETE'); near = ''; go('/');
 }
 
@@ -367,24 +367,25 @@ function signUp(e) {
 }
 const CHANNELS = ['Chat', 'WhatsApp'];
 const big = (list, on) => h('ul.big', {}, list.map(n => { const is = [on].flat().includes(n); return h('li' + (is ? '' : '.soon'), {}, t(n), h('small', {}, is ? t('on') : t('soon'))); }));
-const link = f => h('a', { href: `/api/files/get?path=${encodeURIComponent(f)}`, download: f.split('/').pop() }, h('bdi', {}, f));
+const inside = f => f.replace(/^@[^/]*\//, '');      // a file's name for people: without whose folder it is in
+const link = (f, name = inside(f)) => h('a', { href: `/api/files/get?path=${encodeURIComponent(f)}`, download: f.split('/').pop() }, h('bdi', {}, name));
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
-// Puts the files someone picked in the company's folder. -> the names they got there
-async function put(files) {
+// Puts the files someone picked in a folder: an employee's own, one that was shared, or (without `to`) the company's. -> what they are called there
+async function put(files, to = '') {
   const names = [];
   for (const f of files) {
     if (f.size > 25e6) throw Error(t('This file is too big. Up to 25 MB.'));
     let r;
-    try { r = await fetch(`/api/files/add?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f }); } catch { throw Error(t('No connection. Try again.')); }
+    try { r = await fetch(`/api/files/add?name=${encodeURIComponent(f.name)}&to=${encodeURIComponent(to)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f }); } catch { throw Error(t('No connection. Try again.')); }
     const d = await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
     if (!r.ok) throw Error(t(d.error));
     names.push(d.path);
   }
   return names;
 }
-const picker = then => h('input', { type: 'file', multiple: true, hidden: true, onchange: async ev => {
+const picker = (then, to) => h('input', { type: 'file', multiple: true, hidden: true, onchange: async ev => {
   const input = ev.currentTarget;
-  try { if (input.files.length) await then(await put(input.files)); } catch (x) { toast(x.message); }
+  try { if (input.files.length) await then(await put(input.files, to)); } catch (x) { toast(x.message); }
   input.value = '';
 } });
 async function tools(e, paper) {
@@ -392,21 +393,38 @@ async function tools(e, paper) {
   const google = () => e.google ? googling(e, route) : [];
   if (!me.computer) return paper.append(h('.sheet', {}, h('h1', {}, t('Tools')),
     ...planned(e, route), e.google ? google() : h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(soon)));
-  const list = h('ul.files'), more = h('button.link', {}, t('Show all'));
-  let all = false;
-  const draw = async () => {
-    const files = await api('files');
-    list.replaceChildren(...(all ? files : files.slice(0, 8)).map(f => h('li', {}, link(f.path), h('small', {}, h('bdi', { dir: 'ltr' }, size(f.size)), ' · ', h('bdi', {}, new Date(f.changed * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' }))),
-      h('button.link', { ariaLabel: `${t('Delete')} ${f.path}`, onclick: async () => { if (await sure(t('Delete “{file}”? No one will be able to open it any more.', { file: f.path }), t('Delete'))) act(async () => { await api('files', { path: f.path }); await draw(); })(); } }, t('Delete')))));
-    if (!files.length) list.replaceChildren(h('li', {}, t('The folder is empty.')));
-    more.hidden = all || files.length <= 8;
+  const files = (fs, redraw, empty, top = '') => {            // a list of files; the first eight, until someone wants all
+    const list = h('ul.files'), row = f => h('li', {}, link(f.path, inside(f.path).slice(top.length)), h('small', {}, h('bdi', { dir: 'ltr' }, size(f.size)), ' · ', h('bdi', {}, new Date(f.changed * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' }))),
+      h('button.link', { ariaLabel: `${t('Delete')} ${inside(f.path)}`, onclick: async () => { if (await sure(t('Delete “{file}”? No one will be able to open it any more.', { file: inside(f.path) }), t('Delete'))) act(async () => { await api('files', { path: f.path }); await redraw(); })(); } }, t('Delete')));
+    list.append(...fs.slice(0, 8).map(row)); if (!fs.length && empty) list.append(h('li', {}, t(empty)));
+    const more = fs.length > 8 && h('button.link', { onclick: () => { list.append(...fs.slice(8).map(row)); more.remove(); } }, t('Show all'));
+    return [list, more];
   };
-  more.onclick = () => { all = true; draw(); };
-  const pick = picker(draw);
+  const CAN = { '': 'Can’t open it', see: 'Can open it', change: 'Can open and change it' }, open = new Set();
+  const folder = (f, team, redraw) => {                       // one of theirs, or one that a colleague shared with them
+    const who = f.from ? [t(f.can === 'change' ? 'From {from}, to open and change' : 'From {from}, to open', { from: f.from })]
+      : team.filter(c => f.with[c.id]).map(c => t(f.with[c.id] === 'change' ? '{colleague} can change it' : '{colleague} can open it', { colleague: c.name }));
+    const share = f.from ? [] : team.map(c => h('label.lets', {}, h('span', { dir: 'auto' }, c.name), h('select', { onchange: ev => act(async () => { await api(`employees/${e.id}/folders`, { action: 'share', folder: f.id, to: c.id, can: ev.target.value }); await redraw(f.name); })() },
+      Object.entries(CAN).map(([v, text]) => h('option', { value: v, selected: v === (f.with[c.id] || '') }, t(text))))));
+    const empty = !f.files.length && !f.from && h('button.link', { onclick: act(async () => { await api(`employees/${e.id}/folders`, { action: 'remove', folder: f.id }); await redraw(); }) }, t('Delete folder'));
+    const box = h('details.how.drawer', { open: open.has(f.name), ontoggle: () => open[box.open ? 'add' : 'delete'](f.name) },
+      h('summary.line', {}, h('b', { dir: 'auto' }, f.name), h('small', { dir: lang === 'he' ? 'rtl' : 'ltr' }, who.join(', ') || t('Private'))),
+      share.length > 0 && h('.lets-all', {}, h('p', {}, t('Who else can open this folder?')), share), ...files(f.files, redraw, 'The folder is empty.', f.id[0] === '/' ? f.name + '/' : ''), empty);
+    return box;
+  };
+  const own = h('.drawers'), all = h('div');
+  const draw = async was => {
+    const [mine, company] = await Promise.all([api(`employees/${e.id}/folders`), api('files')]);
+    if (typeof was === 'string') open.add(was);
+    own.replaceChildren(...mine.folders.map(f => folder(f, mine.team, draw)), ...files(mine.files, draw, mine.folders.length ? '' : 'The folder is empty.').filter(Boolean));
+    all.replaceChildren(...files(company, draw, 'The folder is empty.').filter(Boolean));
+  };
+  const add = to => { const pick = picker(() => draw(), to); return h('.row', {}, h('button.go', { onclick: () => pick.click() }, t('Add files')), pick); };
   paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), big(['Computer'], 'Computer'),
     h('p', {}, t('{name} opens your files, looks at photos and scans, makes Word, Excel and PDF files, and works out the numbers. The computer has no internet: nothing leaves the company from it.', e)),
-    h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')),
-    h('.row', {}, h('button.go', { onclick: () => pick.click() }, t('Add files')), pick), list, more, ...planned(e, route), ...google(), big(soon.filter(x => x !== 'Files'))));
+    h('h2', {}, t('{name}’s folder', e)), h('p', {}, t('Only you and {name} can open it. What you add in the chat is here too.', e), !e.alone && ' ' + t('Open a folder in it to share it with a colleague.')), add(e.id), own,
+    h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')), add(''), all,
+    ...planned(e, route), ...google(), big(soon.filter(x => x !== 'Files'))));
   await draw();
 }
 const DAYS = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
@@ -516,8 +534,8 @@ async function chat(e, paper) {
   const talk = h('.talk', { role: 'log' }), body = h('.scroll', {}, talk), starts = h('.starts');
   const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Write to {name}', e), ariaLabel: t('Write to {name}', e), maxLength: 8000 });
   const send = h('button.go', {}, t('Send')), added = h('.added'); let names = [];
-  const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${n} ×`)));
-  const pick = picker(got => { names.push(...got); showAdded(); box.focus(); });
+  const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${inside(n)} ×`)));
+  const pick = picker(got => { names.push(...got); showAdded(); box.focus(); }, e.id);
   const form = h('form.write', {}, me.computer && h('button.plus', { type: 'button', ariaLabel: t('Add files'), title: t('Add files'), onclick: () => pick.click() }, '+'), pick, box, send);
   paper.append(body, added, form);
   let last = 0, day = '', busy = false;
@@ -558,7 +576,7 @@ async function chat(e, paper) {
   });
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
-    const wrote = box.value.trim(), with_ = names, text = [wrote, ...names.map(n => t('File: {file}', { file: n }))].filter(Boolean).join('\n');
+    const wrote = box.value.trim(), with_ = names, text = [wrote, ...names.map(n => t('File: {file}', { file: inside(n) }))].filter(Boolean).join('\n');
     if (!text || busy) return;
     busy = send.disabled = true; box.value = ''; names = []; showAdded(); fit();
     const now = Date.now() / 1000, mine = bubble({ who: 'person', text, created: now });

@@ -745,7 +745,7 @@ def test_another_company_sees_nothing(web):
             assert two.request(m, path, **kw).status_code == 404, (m, path)
             assert stranger.request(m, path, **kw).status_code == 401, (m, path)
             seen += 1
-    assert seen == 13 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+    assert seen == 15 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
 
 
 def test_company_lines_over_the_web(web):
@@ -1019,7 +1019,7 @@ def test_files_made_during_an_answer_are_shown_under_it(tmp_path, monkeypatch):
     home = tmp_path / "employees" / eid
     settings = json.loads((home / "config.yaml").read_text())
     assert settings["terminal"]["backend"] == "docker" and settings["terminal"]["docker_network"] is False
-    assert settings["terminal"]["docker_volumes"] == [f"{folder.path}:/workspace"]
+    assert settings["terminal"]["docker_volumes"] == [f"{folder.path}:/workspace", f"{o.folders.own(o.store.employee(eid)).path}:/private"]
     assert (home / "skills/office-files/SKILL.md").exists() and "# Your computer" in (home / "SOUL.md").read_text()
 
 
@@ -1039,7 +1039,7 @@ def test_a_new_employee_gets_a_computer_only_if_it_works(tmp_path):
 
 
 def test_people_never_see_where_the_folder_is():
-    assert "never write /workspace" in k.soul({"name": "Noa", "job_title": "Office manager", "company": "Carmel", "job": "x", "character": "x"}, True)
+    assert "never write /private, /workspace or any other path" in k.soul({"name": "Noa", "job_title": "Office manager", "company": "Carmel", "job": "x", "character": "x"}, True)
 
 
 # ---- writing things down during the day ----

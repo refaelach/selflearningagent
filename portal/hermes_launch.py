@@ -63,7 +63,7 @@ def only_files() -> None:
     getattr(image_source, "_http_block_reason")                  # fails loudly when Hermes does this somewhere else now
     image_source._http_block_reason = lambda url: "You have no internet. You can only look at a file on your computer."
     v = vision_tools.VISION_ANALYZE_SCHEMA["parameters"]["properties"]["image_url"]
-    v["description"] = "The path of the picture on your computer, like /workspace/receipt.jpg."
+    v["description"] = "The path of the picture on your computer, like /private/receipt.jpg."
 
 
 def run() -> None:

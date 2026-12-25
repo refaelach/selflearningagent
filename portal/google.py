@@ -26,7 +26,7 @@ from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from portal import clock
+from portal import clock, folders
 from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, WHERE, card, file_reaches_out,
                                 note, plain, power_of, question, reaches_out, readable)
 
@@ -88,8 +88,8 @@ class Alone:
 
 
 class Google:
-    def __init__(self, store, settings, folder):
-        self.store, self.settings, self.folder = store, settings, folder
+    def __init__(self, store, settings):
+        self.store, self.settings, self.folders = store, settings, None              # portal/folders.py: the office puts it here
         self.box = Fernet(base64.urlsafe_b64encode(hashlib.sha256(settings.key.encode()).digest())) if settings.key else None
         self.lock = threading.Lock()
         self.begun, self.tokens, self.lists = {}, {}, {}   # sign-ins under way; keys for an hour; Google's tools
@@ -450,9 +450,9 @@ class Google:
             schema["$defs"] = used
         if files and self.settings.computer:
             props["files"] = {"type": "array", "items": {"type": "string"},
-                              "description": "Names of files in the company's folder to send along."}
+                              "description": "Files to send along, with their path, like /private/offer.pdf."}
         if tool.name == "create_file" and self.settings.computer:
-            props["file"] = {"type": "string", "description": "Instead of textContent: the name of a file in the company's folder to put "
+            props["file"] = {"type": "string", "description": "Instead of textContent: the path of a file on your computer, like /private/list.xlsx, to put "
                              "in Drive. Word, Excel and PowerPoint files become Google files, unless disableConversionToGoogleType is true."}
         if whose:
             props["whose"] = {"type": "string", "enum": whose, "description": "Whose calendar. " + " ".join(
@@ -661,7 +661,7 @@ class Google:
         return CLOSED, False
 
     def _keep(self, eid: str, got: dict) -> tuple:
-        """A file from Drive goes into the company's folder; what is in it would only fill the employee's head."""
+        """A file from Drive goes into the employee's own folder; what is in it would only fill the employee's head."""
         try:
             data = base64.b64decode(got["content"], validate=True)
         except (KeyError, TypeError, ValueError):
@@ -671,7 +671,7 @@ class Google:
         name, kind = str(got.get("title") or "file"), str(got.get("mimeType") or "")
         end = OFFICE.get(kind) or mimetypes.guess_extension(kind) or ""
         name += "" if not end or name.lower().endswith(end) or mimetypes.guess_type(name)[0] == kind else end
-        return f"Saved in the company's folder as: {self.folder(self.store.employee(eid)['account']).add(name, data)}", False
+        return f"Saved in your own folder: /private/{self.folders.own(self.store.employee(eid)).add(name, data)}", False
 
     @staticmethod
     def _event(text: str) -> dict:
@@ -686,9 +686,10 @@ class Google:
         return {f: v for f, v in got.items() if v} or {"summary": text[:300]}
 
     def _files(self, eid: str, names: list) -> list:
-        folder, out, size = self.folder(self.store.employee(eid)["account"]), [], 0
+        out, size = [], 0
         for n in names[:10]:
-            with folder.open(str(n)) as f:
+            folder, path = self.folders.find(eid, str(n))
+            with folder.open(path) as f:
                 data = f.read(18_000_001 - size)
             size += len(data)
             if size > 18_000_000:                  # Google takes 25 MB, and sending makes files a third bigger
@@ -724,20 +725,23 @@ class Google:
             from mcp.server.lowlevel import Server
             from mcp_types import CallToolResult, ListToolsResult, TextContent, Tool
 
-            def plans(ctx) -> bool:
-                """The same gate has two counters: Google, for who is connected, and the clock, for everyone."""
-                return ctx.request.headers.get("counter") == "clock"
+            def counter(ctx) -> str:
+                """The same gate has three counters: Google, for who is connected, and the clock and the folders, for everyone."""
+                return ctx.request.headers.get("counter") or "google"
+            ours = {"clock": clock.TOOLS, "folders": folders.TOOLS}
 
             async def listed(ctx, params):
-                if self._who(ctx) and plans(ctx):
+                if self._who(ctx) and counter(ctx) in ours:
                     return ListToolsResult(tools=[Tool(name=n, description=about, input_schema={"type": "object", "properties": props, "required": need})
-                                                  for n, about, props, need in clock.TOOLS])
+                                                  for n, about, props, need in ours[counter(ctx)]])
                 return ListToolsResult(tools=[t for _, t in (await self.tools(self._who(ctx))).values()])
 
             async def called(ctx, params):
                 eid = self._who(ctx)
                 try:
-                    if plans(ctx):
+                    if counter(ctx) == "folders":
+                        text, bad = self.folders.use(eid, params.name, params.arguments or {})
+                    elif counter(ctx) == "clock":
                         text, bad = self.clock.use(eid, params.name, params.arguments or {}, time.time())
                     else:
                         text, bad = await self.use(eid, params.name, params.arguments or {})

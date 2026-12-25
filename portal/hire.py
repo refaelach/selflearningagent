@@ -5,6 +5,7 @@ from pathlib import Path
 
 from portal import howto, knowledge as k
 from portal.brain import Shape
+from portal.folders import mounts
 
 # Asked once, when the company joins.
 COMPANY = [
@@ -164,7 +165,7 @@ def files(e: dict, settings, work: str) -> dict:
                                     works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", [])),
         **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
-        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e))),
+        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e)), e.get("folders", [])),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
     }
 
@@ -174,15 +175,15 @@ CHAT = ("You are writing in the chat on the company's own page. It shows paragra
         "\"> \": the page puts a copy button on it. Most answers need no formatting at all.")
 
 
-def computer(settings, eid: str, account: str) -> dict:
+def computer(settings, eid: str, account: str, folders: list = ()) -> dict:
     """Commands and files of an employee happen in its own Docker container, never on this server: no network, no
-    keys, not root, and of all our folders only its company's. Hermes itself recommends this for a server. The
-    container goes when the employee is switched off; the company's folder stays."""
+    keys, not root, and of all our folders only those it may open (portal/folders.py). Hermes itself recommends this for a
+    server. The container goes when the employee is switched off; the folders stay."""
     return {
         "backend": "docker", "docker_image": settings.computer, "docker_network": False,
         "docker_run_as_host_user": True, "docker_forward_env": [], "env_passthrough": [],
-        "docker_volumes": [f"{settings.data / 'companies' / account / 'files'}:/workspace"],
-        "cwd": "/workspace",           # Hermes still finds the handbook: it was started in the employee's own folder
+        "docker_volumes": mounts(settings.data, eid, account, folders),
+        "cwd": "/private",             # Hermes still finds the handbook: it was started in the employee's own folder
         "docker_mount_cwd_to_workspace": False, "docker_persist_across_processes": False,
         "container_persistent": True, "container_cpu": 1, "container_memory": 768, "container_disk": 0,
         "docker_extra_args": ["--label", f"portal={eid}", "--pull", "never", "--ulimit", "fsize=200000000",
@@ -211,7 +212,7 @@ def address(name: str, email: str) -> str:
     return f"{latin}@{email.split('@')[-1]}" if re.fullmatch("[a-z]+", latin) and not ANYONES.search(email) else ""
 
 
-def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", google: bool = False) -> str:
+def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", google: bool = False, folders: list = ()) -> str:
     """Hermes settings, as JSON (which is also YAML). Everything not named here is Hermes's default."""
     return json.dumps({
         "model": {"default": settings.model_id, "provider": "bedrock", "context_length": settings.window,
@@ -229,7 +230,7 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         "prompt_caching": {"cache_ttl": "1h"},
         "curator": {"enabled": False},         # it files away skills nobody used for a month; ours are kept by the night
         "timezone": tz,
-        "terminal": {"cwd": work, **(computer(settings, eid, account) if settings.computer else {})},
+        "terminal": {"cwd": work, **(computer(settings, eid, account, folders) if settings.computer else {})},
         # What an employee may use: remember, look up old conversations, keep a to-do list, open its
         # skills (written at night, never by itself during the day: hermes_launch.py), and work on its computer.
         # No browser or web.
@@ -238,11 +239,11 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         "approvals": {"mode": "off"},
         "platform_toolsets": {"api_server": ["memory", "session_search", "todo", "skills",
                                              *(["file", "terminal"] + ["vision"] * settings.claude if settings.computer else []),
-                                             "clock", *(["google"] if google else [])]},
-        # Only our own gate (portal/google.py): the clock, and Google. It holds the keys, and it waits for a person before anything goes out.
+                                             "clock", *(["folders"] if settings.computer else []), *(["google"] if google else [])]},
+        # Only our own gate (portal/google.py): the clock, the folders, and Google. It holds the keys, and it waits for a person before anything goes out.
         "mcp_servers": {name: {"url": "http://127.0.0.1:${PORTAL_GATE}/mcp", "timeout": 900, "connect_timeout": 30,
                                "headers": {"Authorization": "Bearer ${PORTAL_GATE_KEY}", "Counter": name},
-                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock"] + ["google"] * google},
+                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock"] + ["folders"] * bool(settings.computer) + ["google"] * google},
         # The list of skills shows whole descriptions: at the usual 60 letters it can't be told when to use one.
         "skills": {"creation_nudge_interval": 0, "index_desc_limit": 1024, "disabled": ["hermes-agent"]},
         "tools": {"tool_search": {"enabled": "off"}},

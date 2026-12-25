@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from portal import hire, howto
-from portal.folder import Folder
+from portal.folders import Folders
 from portal.settings import Settings
 
 LAUNCH = Path(__file__).with_name("hermes_launch.py")
@@ -40,14 +40,14 @@ def computers_off(label: str) -> None:
 
 
 def computer_works(settings, eid: str, account: str) -> bool:
-    """Starts the computer a new employee is going to get, the way Hermes will, and opens the company's folder on it."""
+    """Starts the computer a new employee is going to get, the way Hermes will, and opens its folders on it."""
     c = hire.computer(settings, eid, account)
-    source, _, target = c["docker_volumes"][0].rpartition(":")
+    open_ = [x for v in c["docker_volumes"] for s, _, t in [v.rpartition(":")] for x in ("--mount", f"type=bind,source={s},target={t}")]
     try:
         got = subprocess.run(
             ["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
              "--user", f"{os.getuid()}:{os.getgid()}", "--cpus", str(c["container_cpu"]), "--memory", f"{c['container_memory']}m",
-             *c["docker_extra_args"], "--mount", f"type=bind,source={source},target={target}", "-w", c["cwd"], c["docker_image"],
+             *c["docker_extra_args"], *open_, "-w", c["cwd"], c["docker_image"],
              "python3", "-c", "import os, docx, openpyxl, xlsxwriter; os.listdir('.')"],
             capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -63,7 +63,7 @@ class Desk:
 
     def __init__(self, home: Path, settings: Settings, google=None):
         self.home, self.settings, self.key, self.google = home, settings, secrets.token_urlsafe(32), google
-        self.process, self.port, self.used, self.lock = None, 0, time.time(), threading.RLock()
+        self.process, self.port, self.used, self.lock, self.opened = None, 0, time.time(), threading.RLock(), None
 
     def write(self, e: dict) -> None:
         work = self.home / "work"
@@ -71,7 +71,7 @@ class Desk:
             d.mkdir(parents=True, exist_ok=True)
         os.chmod(self.home, 0o700)
         if self.settings.computer:
-            self.folder(e["account"]).make()
+            Folders(None, self.settings.data).make(e)
         for path, text in hire.files(e, self.settings, str(work)).items():
             (self.home / path).parent.mkdir(parents=True, exist_ok=True)
             tmp = self.home / (path + ".new")
@@ -86,8 +86,17 @@ class Desk:
         if not user.exists():
             user.write_text(SEP.join(e["profile"].get("boss", [])), encoding="utf-8")
 
-    def folder(self, account: str) -> Folder:
-        return Folder(self.settings.data / "companies" / account / "files")
+    def reopen(self, e: dict) -> None:
+        """Does its computer open other folders than it may now? Then off: its next start opens the right ones, and the conversation goes on."""
+        new, at = hire.files(e, self.settings, str(self.home / "work"))["config.yaml"], self.home / "config.yaml"
+        if self.running() and self.opened != json.loads(new)["terminal"].get("docker_volumes"):
+            self.stop()
+        if at.exists() and at.read_text(encoding="utf-8") != new:
+            if self.settings.computer:
+                Folders(None, self.settings.data).make(e)
+            tmp = at.with_name("config.yaml.new")
+            tmp.write_text(new, encoding="utf-8")
+            os.replace(tmp, at)                        # whoever reads it now gets the old one or the new one, never half
 
     def outdated(self, e: dict) -> bool:
         """Would this version write this employee other instructions than the ones it has?"""
@@ -147,6 +156,7 @@ class Desk:
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 self.port = s.getsockname()[1]
+            self.opened = json.loads((self.home / "config.yaml").read_text(encoding="utf-8"))["terminal"].get("docker_volumes")
             with open(self.home / "hermes.log", "ab") as log:
                 self.process = subprocess.Popen(
                     [self.settings.hermes_python, str(LAUNCH), "run"], env=self.env(), cwd=self.home / "work",

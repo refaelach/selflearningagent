@@ -43,6 +43,10 @@ create table if not exists asks(
 create table if not exists planned(
   id integer primary key autoincrement, employee text not null, text text not null, job integer not null, at text not null,
   repeat text not null, days text not null default '[]', email integer not null, due real not null, running integer not null default 0, created real);
+create table if not exists folders(
+  id text primary key, account text not null, owner text not null, name text not null, was text not null, created real);
+create table if not exists opens(folder text not null, employee text not null, how text not null, primary key(folder, employee));
+create table if not exists news(id integer primary key autoincrement, employee text not null, text text not null);
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
@@ -166,7 +170,8 @@ class Store:
         return [self._made(e) for e in self._all(self.WHO + "where e.account=? order by e.created", account)]
 
     def _made(self, e: dict) -> dict:
-        return {**e, "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]]}
+        return {**e, "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
+                "folders": self.folders(e["account"], e["id"])}
 
     def employee(self, eid: str, account: str = None):
         """account: whose employee it must be. None only for the portal's own work (nights, replies)."""
@@ -183,10 +188,51 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
+            self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
+            self._db.execute("delete from folders where owner=?", (eid,))
             self._db.execute("delete from employees where id=?", (eid,))
+
+    # ---- shared folders (portal/folders.py) ----
+
+    def folders(self, account: str, eid: str = "") -> list:
+        """The company's, or those this employee can open: [{id, name, owner, was, can, with: [{id, can}]}]. was: its name before."""
+        out = []
+        for f in self._all("select * from folders where account=? order by created, id", account):
+            with_ = [{"id": w["employee"], "can": w["how"]} for w in self._all("select employee, how from opens where folder=? order by employee", f["id"])]
+            can = "change" if f["owner"] == eid else next((w["can"] for w in with_ if w["id"] == eid), "")
+            if can or not eid:
+                out.append({**f, "can": can, "with": with_})
+        return out
+
+    def folder(self, fid: str, account: str):
+        return self._one("select * from folders where id=? and account=?", fid, account)
+
+    def new_folder(self, account: str, owner: str, name: str, was: str) -> str:
+        fid = secrets.token_hex(8)
+        self._do("insert into folders values(?,?,?,?,?,?)", fid, account, owner, name, was, time.time())
+        return fid
+
+    def drop_folder(self, fid: str) -> None:
+        self._do("delete from opens where folder=?", fid)
+        self._do("delete from folders where id=?", fid)
+
+    def open_folder(self, fid: str, eid: str, can: str) -> None:
+        self._do("delete from opens where folder=? and employee=?", fid, eid)
+        if can:
+            self._do("insert into opens values(?,?,?)", fid, eid, can)
+
+    def news(self, eid: str, text: str) -> None:
+        """Something the employee has to know, with the next message it gets."""
+        self._do("insert into news(employee,text) values(?,?)", eid, text)
+
+    def told(self, eid: str) -> list:
+        got = self._all("select id, text from news where employee=? order by id", eid)
+        if got:
+            self._do("delete from news where employee=? and id<=?", eid, got[-1]["id"])
+        return [n["text"] for n in got][-10:]
 
     # ---- Google ----
 
