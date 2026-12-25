@@ -193,7 +193,7 @@ def test_a_new_number_is_put_in_stock_by_us(tmp_path, monkeypatch):
 
 # ---- whose phone it is ----
 
-def test_a_stranger_gets_no_answer_and_is_not_kept(at):
+def test_nobody_to_ask_so_a_stranger_gets_no_answer_and_is_not_kept(at):
     o, g, eid, web = at
     before = o.talk(eid)
     come(o, g, web, OMER, "Hi, give me the price list")
@@ -926,6 +926,7 @@ def test_a_voice_message_is_answered_like_any_other(at, ears):
 def test_a_stranger_is_not_listened_to(at, ears):
     o, g, eid, web = at
     connect(o, g, web, eid)
+    o.store.update(eid, strangers="")                                   # switched off on the Channels page
     ears[b"one"] = "Noa, hi"
     speak(o, g, web, OMER, b"one")
     speak(o, g, web, ROOM, b"one", GUEST)                               # a group the boss isn't seen in

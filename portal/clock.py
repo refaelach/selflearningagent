@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from portal import hire
+from portal.store import chat_of
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 REPEAT = ("once", "day", "week", "month")
@@ -21,6 +22,12 @@ NO_TIME = "Say when: either `at` or `in_minutes`. It was NOT planned."
 NOT_A_TIME = "`at` is a time like 13:00, or a date and time like 2027-01-31T13:00. It was NOT planned."
 NOT_THERE = "There is no such plan. Look at `plans`."
 HERE = "Nothing was sent: there is no other chat to write to from here. Write it in your answer."
+UNASKED = "Nobody asked you to. Tell the person in your message what you would write there, and let them say yes."
+NOT_FROM_HERE = "This works only from somebody's private chat. What you write in this conversation reaches the people in it."
+MANAGERS = "Only someone who manages you can ask for it. Tell them that in one line."
+NO_ONE = "Nobody from outside wrote to you yet."
+NO_ONE_YET = "You can write only to somebody who wrote to you on WhatsApp before, and nobody did yet. Tell them so."
+NO_PHONE = "WhatsApp is not connected any more. They can connect it on the Channels page."
 NOTHING = "Nothing like that was said in this conversation."
 NO_MESSAGE = "There is no message to put it on: nobody is writing with you now."
 ONE_EMOJI = "Only one emoji. Nothing was put there."
@@ -59,6 +66,14 @@ TOOLS = [
      {"text": {"type": "string", "description": "The whole message, as the group will read it, in the group's language. Nothing private from this chat is in it that they didn't ask you to write."},
       "group": {"type": "string", "description": "Only when you are in more than one: its number, as the answer of this tool lists them."},
       "files": {"type": "array", "items": {"type": "string"}, "description": "Files to send with it, as you call them, at most 5."}}, ["text"]),
+    ("outside_chats", "Only from the private chat with someone who manages you: who from outside the company wrote to you on WhatsApp, and what was said. For when they ask who wrote to you, or what "
+     "somebody wanted.",
+     {"who": {"type": "string", "description": "A name or a phone number: the conversation with this one. Empty: all who wrote, with the last line of each."}}, []),
+    ("write_outside", "Only from the private chat with someone who manages you, or in a job they planned there: writes on WhatsApp to somebody from outside who wrote to you before, at once. For when they "
+     "ask you to tell, answer or send something to that person. What you write in your answer reaches only the person you are talking with.",
+     {"who": {"type": "string", "description": "Their name or phone number, as outside_chats shows it."},
+      "text": {"type": "string", "description": "The whole message, as that person will read it, in their language. Nothing private from this chat is in it that you weren't asked to write."},
+      "files": {"type": "array", "items": {"type": "string"}, "description": "Files to send with it, as you call them, at most 5."}}, ["who", "text"]),
     ("cancel_plan", "Cancels one of your plans. To change one, cancel it and plan it again.",
      {"id": {"type": "integer", "description": "Its number in `plans`."}}, ["id"])]
 
@@ -109,11 +124,13 @@ def people(text: str) -> str:
 
 
 class Clock:
-    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None):
+    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None, outside=None, write_outside=None):
         """room: the conversation the employee is in now: what is planned there is of no concern to the others. leave: messages of these channels it never gets back.
         aside(employee, text): writes to somebody in a group privately -> whether that was possible. elsewhere(employee, text, group, files): writes in a group -> (what to
-        tell the employee, did it go wrong). react(employee, emoji): the same for an emoji on the message it is answering"""
+        tell the employee, did it go wrong). react(employee, emoji): the same for an emoji on the message it is answering.
+        outside(employee, who), write_outside(employee, who, text, files): the same for conversations with people from outside"""
         self.store, self.busy_alone, self.room, self.leave, self.aside, self.elsewhere, self.react = store, busy_alone, room, leave, aside, elsewhere, react
+        self.outside, self.write_outside = outside, write_outside
 
     def zone(self, eid: str) -> ZoneInfo:
         return ZoneInfo(self.store.employee(eid)["profile"].get("tz") or "UTC")
@@ -132,13 +149,20 @@ class Clock:
         if name == "earlier":
             words = list(dict.fromkeys(re.findall(r"\w{2,}", str(args.get("words") or ""))))[:12]
             found = self.store.look_for(eid, room, words, self.leave) if words else []
-            they = hire.boss(self.store.employee(eid)) if room.startswith("group:") else "they"
+            they = hire.boss(self.store.employee(eid)) if chat_of(room) else "they"
             return "\n".join(f"[{self.says(m['created'], tz)}, {'you' if m['who'] == 'employee' else m['writer'] or they}] {' '.join(m['text'].split())[:700]}" for m in found) or NOTHING, False
         if name == "cancel_plan":
             n = int(args.get("id") or 0)
             return ("Cancelled.", False) if n in [p["id"] for p in here] and self.store.unplan(eid, n) else (NOT_THERE, True)
         if name == "react":
             return self.react(eid, str(args.get("emoji") or "").strip())
+        if name == "outside_chats":
+            return self.outside(eid, str(args.get("who") or "").strip())
+        if name == "write_outside":
+            text = people(str(args.get("text") or "").strip())
+            if not text or len(text) > 4000:
+                return "`text` is 1 to 4000 letters. Nothing was sent.", True
+            return self.write_outside(eid, str(args.get("who") or "").strip(), text, [str(f) for f in args.get("files") or []][:5])
         if name == "write_in_group":
             text = people(str(args.get("text") or "").strip())
             if not text or len(text) > 4000:

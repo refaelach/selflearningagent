@@ -1,6 +1,7 @@
 """One SQLite file. Every read and write of an employee's things names the company it belongs to.
 
-A room is one conversation with an employee: the id of a person is their private one, on the page and on their phone; "group:<chat>" is a WhatsApp group."""
+A room is one conversation with an employee: the id of a person is their private one, on the page and on their phone; "group:<chat>" is a WhatsApp group,
+"guest:<chat>" somebody from outside who writes to the employee on WhatsApp."""
 import hashlib
 import json
 import os
@@ -24,7 +25,7 @@ create table if not exists employees(
   id text primary key, account text not null references accounts(id), status text not null, answers text not null,
   profile text not null default '{}', knowledge text not null default '[]', skills text not null default '[]',
   session integer not null default 1, nights_on integer not null default 1, slept_to integer not null default 0,
-  error text not null default '', created real);
+  error text not null default '', created real, strangers text not null default '1');
 create table if not exists messages(
   id integer primary key autoincrement, employee text not null references employees(id), who text not null,
   text text not null, status text not null default 'done', channel text not null default 'web',
@@ -64,7 +65,8 @@ create table if not exists lines(
   id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
   employee text not null default '', created real);
 create table if not exists seen(person text not null, employee text not null, room text not null, last integer not null, primary key(person, employee, room));
-create table if not exists circles(line text not null, chat text not null, employee text not null, created real, person text not null default '', name text not null default '', primary key(line, chat));
+create table if not exists circles(line text not null, chat text not null, employee text not null, created real, person text not null default '', name text not null default '',
+  kind text not null default 'group', phone text not null default '', primary key(line, chat));
 create table if not exists kept(line text not null, seq integer not null, employee text not null, name text not null, primary key(line, seq));
 create table if not exists came(line text not null, seq integer not null, chat text not null, message text not null, at real not null, done integer not null default 0,
   primary key(line, seq));
@@ -72,6 +74,7 @@ create table if not exists going(
   id integer primary key autoincrement, line text not null, chat text not null, employee text not null, text text not null, file text not null, ask integer not null,
   key text not null, due real not null, created real not null);
 create table if not exists news(id integer primary key autoincrement, employee text not null, text text not null, room text not null default '');
+create table if not exists judged(employee text not null, line text not null, ok integer not null, primary key(employee, line));
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
@@ -85,6 +88,11 @@ def _row(r) -> dict:
 def _hash(password: str, salt: bytes = None) -> str:
     salt = salt or os.urandom(16)
     return salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1).hex()
+
+
+def chat_of(room: str) -> str:
+    """The WhatsApp chat behind a group or somebody from outside; "" for a person's own conversation."""
+    return room.partition(":")[2] if room.startswith(("group:", "guest:")) else ""
 
 
 class Store:
@@ -103,7 +111,7 @@ class Store:
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
-                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("news", "room", ""), ("people", "role", "admin"),
+                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("people", "role", "admin"),
                                          ("invites", "role", "admin"), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
@@ -289,7 +297,7 @@ class Store:
 
     def update(self, eid: str, **values) -> None:
         cols = [k for k in values if k in {"status", "answers", "profile", "knowledge", "session",
-                                           "nights_on", "slept_to", "error", "skills"}]
+                                           "nights_on", "slept_to", "error", "skills", "strangers"}]
         if len(cols) != len(values):
             raise KeyError(sorted(set(values) - set(cols)))
         self._do(f"update employees set {', '.join(c + '=?' for c in cols)} where id=?",
@@ -297,7 +305,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen", "judged"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
@@ -401,12 +409,42 @@ class Store:
                 self._db.execute("delete from going where line=? and chat=?", tuple(p))
             self._db.execute("delete from phones where employee=? and person=?", (eid, person))
             for table in ("going", "circles"):                         # and the groups, when it was the last one
-                self._db.execute(f"delete from {table} where employee=? and not exists(select 1 from phones where employee=?)", (eid, eid))
+                self._db.execute(f"delete from {table} where employee=? and not exists(select 1 from phones where employee=?)" + " and kind='group'" * (table == "circles"), (eid, eid))
 
     def circle(self, line: str, chat: str, eid: str, person: str) -> None:
         """A group where someone this employee works for writes too. person: the last of them who did."""
         self._do("insert into circles(line,chat,employee,created,person) values(?,?,?,?,?) on conflict(line,chat) do update set employee=excluded.employee,person=excluded.person",
                  line, chat, eid, time.time(), person)
+
+    def guest(self, line: str, chat: str, eid: str, person: str, name: str, phone: str) -> None:
+        """Somebody from outside who writes to the employee. person: who is asked when they need something."""
+        self._do("insert into circles(line,chat,employee,created,person,name,kind,phone) values(?,?,?,?,?,?,'guest',?) on conflict(line,chat) do update set employee=excluded.employee,"
+                 "person=excluded.person,name=excluded.name,phone=excluded.phone", line, chat, eid, time.time(), person, name, phone)
+
+    def guests(self, eid: str) -> list:
+        """Everybody from outside who wrote, the last one first: [{id, name, phone, line}]"""
+        return self._all("select 'guest:'||c.chat as id, c.name, c.phone, c.line from circles c join (select room, max(id) as last from messages where employee=? and room like 'guest:%' group by room) m "
+                         "on m.room='guest:'||c.chat where c.employee=? and c.kind='guest' order by m.last desc limit 200", eid, eid)
+
+    def judged(self, eid: str) -> dict:
+        """Which lines may be told to people from outside, as far as somebody looked: {line: yes or no}"""
+        return {r["line"]: bool(r["ok"]) for r in self._all("select line, ok from judged where employee=?", eid)}
+
+    def judge(self, eid: str, lines: dict) -> None:
+        for line, ok in lines.items():
+            self._do("insert or replace into judged values(?,?,?)", eid, line, int(ok))
+
+    def room_at(self, eid: str, chat: str) -> str:
+        """The room of a WhatsApp chat that is nobody's own."""
+        return f"{(self._one('select kind from circles where employee=? and chat=?', eid, chat) or {'kind': 'group'})['kind']}:{chat}"
+
+    def line_owner(self, line: str) -> str:
+        return (self._one("select employee from lines where id=?", line) or {"employee": ""})["employee"]
+
+    def guest_answers(self, eid: str, room: str = "") -> int:
+        """How often people from outside got an answer in the last 24 hours: in this conversation, or all of them."""
+        return self._one("select count(*) as n from messages where employee=? and who='employee' and created>? and " + ("room=?" if room else "room like 'guest:%'"),
+                         eid, time.time() - 86400, *([room] if room else []))["n"]
 
     def called(self, line: str, chat: str, name: str) -> None:
         """What the group is called on WhatsApp. It can change there at any time."""
@@ -424,7 +462,7 @@ class Store:
                 for r in self._all("select room, max(id) as last from messages where employee=? and room like 'group:%' group by room order by last desc limit 20", eid)]
 
     def circles(self, eid: str) -> list:
-        return self._all("select line,chat,name from circles where employee=? order by created", eid)
+        return self._all("select line,chat,name from circles where employee=? and kind='group' order by created", eid)
 
     def in_circle(self, line: str, chat: str, eid: str) -> bool:
         return bool(self._one("select 1 as x from circles where line=? and chat=? and employee=?", line, chat, eid))
@@ -599,6 +637,10 @@ class Store:
 
     def asks(self, eid: str, after: int = 0) -> list:
         return self._all(self.ASKED + "and message>? order by id", eid, after)
+
+    def open_for(self, eid: str, room: str) -> list:
+        """The open questions about what somebody in this conversation asked for."""
+        return [r["id"] for r in self._all("select id, call from asks where employee=? and status='open' and call!=''", eid) if (json.loads(r["call"])[1] or {}).get("room") == room]
 
     def answer(self, n: int, status: str) -> None:
         self._do("update asks set status=?, answered=? where id=? and status='open'", status, time.time(), n)

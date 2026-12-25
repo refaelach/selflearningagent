@@ -487,6 +487,8 @@ function channels(e, paper) {
   const w = e.whatsapp, on = w && w.on, title = h('h1', {}, t('Channels'));
   const theirs = w && h('p', {}, t('{name}’s number:', e), ' ', h('bdi', { dir: 'ltr' }, '+' + w.number));
   const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), admin() && h('p', {}, t('In a group that you are in, {name} answers whoever writes “{name}”, also without a tag, and takes in the photos and files that were sent there. Emails, the calendar and files stay closed to others: you are asked first.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
+      admin() && h('button.power', { role: 'switch', ariaChecked: String(e.strangers), onclick: act(async () => { await api(`employees/${e.id}/whatsapp/strangers`, { on: !e.strangers }); await route(); }) }, h('span', {}, t('{name} answers anyone who writes to this number', e)), h('i')),
+      admin() && h('p', {}, t('Customers, suppliers, anyone. {name} tells them only what every customer may know, and asks you about the rest. You see these chats under Chats.', e)),
       w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
       h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/whatsapp/off`, {}); await route(); })(); } }, t('Disconnect')))]
     : [h('p', {}, t('Your private chat, from your phone. Press, and send the message that is already written.')),
@@ -566,7 +568,7 @@ function rich(text, whole) {              // whole: text to copy and send keeps 
 // ---- chat ----
 const STARTS = ['What can you take off my plate this week?', 'Write a message to a supplier for me', 'What else do you need to know?'];
 // What {name} wants to do outside. Everything that will go out is on the card; nothing happens before a yes.
-const ASKS = { group: ['Do this and answer in the group?', 'Yes'], send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
+const ASKS = { group: ['Do this and answer in the group?', 'Yes'], guest: ['Help with this and answer them?', 'Yes'], send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
   delete_event: ['Cancel this meeting?', 'Cancel the meeting'], respond_to_event: ['Send this answer to the invitation?', 'Send'], google: ['Google asks', 'Yes'], read: ['Read what came from outside?', 'Yes'],
   share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
@@ -587,7 +589,7 @@ function askCard(e, a, then) {
   const [title, yes] = ASKS[a.what.tool] || ['Do this?', 'Yes'], open = a.status === 'open';
   const say = (ok, always) => act(async () => { then(await api(`employees/${e.id}/answer`, { id: a.id, yes: ok, always })); if (always) toast(t('From now on without asking. You can change it on the Tools page.')); });
   const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] && !(k === 'outside' && a.what.tool === 'read') ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
-  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: 'You said yes, but Google refused. Nothing was sent or changed.' }[a.status];
+  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }) }[a.status];
   return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(said))),
     h('dl', {}, a.what.about && Object.entries(a.what.about).filter(([, v]) => v).map(([k, v]) => row(k, v)), a.what.lines.map(([k, v]) => row(k, v))),
     a.what.text && h('.letter', { dir: 'auto' }, a.what.text),
@@ -595,6 +597,7 @@ function askCard(e, a, then) {
       : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
 }
 const called = r => r.kind === 'own' ? t('My chat') : r.kind === 'group' ? r.name || [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0];       // until the gateway tells what a group is called: who is in it
+const phoneOf = r => r.kind === 'guest' && r.phone && !r.name.startsWith('+') && h('small', {}, h('bdi', { dir: 'ltr' }, '+' + r.phone));      // two people can have the same name
 const roomOf = (e, r) => `#/e/${e.id}/chat/${r.kind === 'own' ? 'me' : encodeURIComponent(r.id)}`;
 const lately = s => {                            // as short as it can be said: the hour today, the day this week, the date before that
   const d = new Date(s * 1000), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
@@ -608,7 +611,7 @@ function chatList(e, open, shown) {              // open: the one beside it; sho
     const held = [...list.children].indexOf(document.activeElement);
     list.replaceChildren(...all.map(r => {
       const m = r.last, fresh = r.new && !(r.id === open.id && shown()), text = m && m.text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|`|^[#>*-]+ /gm, '').replace(/\s+/g, ' ');
-      const by = !m ? '' : m.who === 'employee' ? r.kind === 'own' ? '' : e.name : r.kind === 'own' || m.writer === me.account.name ? t('Me') : r.kind === 'group' ? m.writer || me.account.first : '';
+      const by = !m ? '' : m.who === 'employee' ? r.kind === 'own' ? '' : e.name : r.kind === 'own' || m.writer === me.account.name ? t('Me') : r.kind === 'group' ? m.writer || me.account.first : r.kind === 'guest' && m.writer !== r.name ? m.writer || me.account.first : '';
       return h('a' + (r.id === open.id ? '.on' : '') + (fresh ? '.fresh' : ''), { href: roomOf(e, r), ariaCurrent: r.id === open.id ? 'true' : null },
         h('b', { dir: side(called(r)) }, called(r)), m && h('time', {}, lately(m.created)), h('p', {}, by && h('span', {}, h('bdi', {}, by), ':'), h('span', { dir: side(text || t('Nothing here yet.')) }, text || t('Nothing here yet.'))), fresh && h('i', { role: 'img', ariaLabel: t('New') }));
     }));
@@ -621,7 +624,7 @@ function chatList(e, open, shown) {              // open: the one beside it; sho
 async function chat(e, paper, picked = '') {
   const found = e.rooms.find(r => r.kind === 'own' ? picked === 'me' : r.id === decodeURIComponent(picked)), room = found || e.rooms[0], own = room.kind === 'own', at = after => `employees/${e.id}/messages?after=${after}&room=${encodeURIComponent(room.id)}`;
   if (e.rooms.length > 1) {                      // the list with a conversation beside it; on a phone one of the two, as the address says
-    const thread = h('.thread', {}, h('.over', {}, h('a.back', { href: `#/e/${e.id}/chat`, ariaLabel: t('Chats') }, lang === 'he' ? '→' : '←'), h('b', { dir: 'auto' }, called(room)), face(e.face)));
+    const thread = h('.thread', {}, h('.over', {}, h('a.back', { href: `#/e/${e.id}/chat`, ariaLabel: t('Chats') }, lang === 'he' ? '→' : '←'), h('b', { dir: 'auto' }, called(room), phoneOf(room)), face(e.face)));
     paper.classList.add('two'); if (found) { paper.classList.add('picked'); paper.parentNode.classList.add('reading'); }
     paper.append(thread); thread.before(chatList(e, room, () => thread.offsetParent)); paper = thread;
   }
@@ -631,7 +634,7 @@ async function chat(e, paper, picked = '') {
   const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${inside(n)} ×`)));
   const pick = picker(got => { names.push(...got); showAdded(); box.focus(); }, e.id);
   const form = h('form.write', {}, me.computer && h('button.plus', { type: 'button', ariaLabel: t('Add files'), title: t('Add files'), onclick: () => pick.click() }, '+'), pick, box, send);
-  if (own) paper.append(body, added, form); else paper.append(body, h('p.elsewhere', {}, t(room.kind === 'group' ? 'This group is on WhatsApp. You write there.' : 'This is {who}’s chat. You can only read it.', { who: room.with[0] })));
+  if (own) paper.append(body, added, form); else paper.append(body, h('p.elsewhere', {}, t(room.kind === 'group' ? 'This group is on WhatsApp. You write there.' : room.kind === 'guest' ? 'Someone from outside, on WhatsApp. To answer, tell {name} in your own chat.' : 'This is {who}’s chat. You can only read it.', { ...e, who: room.with[0] })));
   let last = 0, day = '', busy = false, posting = false;      // busy: this page hears the answer as it is written; posting: not yet known where a message went
   const down = () => { body.scrollTop = body.scrollHeight; };
   const fill = (b, m) => {

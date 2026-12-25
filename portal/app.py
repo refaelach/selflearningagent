@@ -308,14 +308,14 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return {**card(e), **mine, "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
                 "knowledge": unquoted(office.fresh(e) + e["knowledge"] + e["shared"]),
                  "how_tos": e["skills"], "made": e["made"],
-                "internet": e["internet"],
+                "internet": e["internet"], "strangers": bool(e["strangers"]),
                 "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in planned(e, person)],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
                 "google": google_of(e) if office.google.client() else None}
 
     def planned(e: dict, person: str) -> list:
         """What somebody planned in a conversation of their own is nobody else's business."""
-        return [p for p in store.plans(e["id"]) if p["room"] == person or p["room"].startswith("group:")]
+        return [p for p in store.plans(e["id"]) if p["room"] == person or p["room"].startswith(("group:", "guest:"))]
 
     def cancel_plan(request, body, account, e):
         if not (body.get("id") in [p["id"] for p in planned(e, account["person"])] and store.unplan(e["id"], body["id"])):
@@ -365,6 +365,10 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def phone(request, body, account, e):
         office.whatsapp.disconnect(e["id"], account["person"])
+
+    def strangers(request, body, account, e):
+        """Does the employee answer people from outside who write to its number?"""
+        store.update(e["id"], strangers="1" if body.get("on") is True else "")
 
     # ---- Google ----
 
@@ -520,6 +524,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/internet", api(internet), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),
         Route(one + "/whatsapp/off", api(phone, user=True), methods=["POST"]),
+        Route(one + "/whatsapp/strangers", api(strangers), methods=["POST"]),
         Route("/api/whatsapp/setup", api(whatsapp_setup, public=True), methods=["POST"]),
         Route("/api/whatsapp/{line}", webhook, methods=["POST"]),
         Route("/staff/whatsapp", api(whatsapp_line, staff=True), methods=["POST"]),
