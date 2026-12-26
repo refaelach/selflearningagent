@@ -903,7 +903,7 @@ def test_everything_shown_has_a_hebrew_text():
     pairs = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", table, re.M)
     he = {(a or b).replace("\\'", "'"): c for a, b, c in pairs}
     shown = set(re.findall(r"\b(?:t|fill)\('([^']+)'", page))
-    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS", "POWERS", "DAYS", "TROUBLE", "TROUBLES", "LINES", "DID"):
+    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS", "POWERS", "DAYS", "TROUBLE", "TROUBLES", "LINES", "DID", "LATER", "GROUPS"):
         shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
     shown |= set(re.findall(r"(?:yes|no|late): '([A-Z][^']+)'", page))
     for q in hire.COMPANY + hire.QUESTIONS:

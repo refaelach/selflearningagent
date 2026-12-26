@@ -129,7 +129,6 @@ form.line textarea{font-size:19px;line-height:1.4}
 
 /* the first minute, and when something went wrong */
 .full{flex:1;background:var(--c);display:flex;flex-direction:column;align-items:center;text-align:center;padding:clamp(28px,8vh,88px) 20px 0;gap:14px;min-height:100dvh;overflow:hidden}
-.big.apps{margin-top:14px;font-size:clamp(21px,1.9vw,26px);display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:0 24px}.big.apps small{font-size:16px}
 .steps.two{gap:26px;margin-top:18px;max-width:36em}.steps.two li{align-items:flex-start}.steps.two .mark{font-size:22px;line-height:1.35}.steps.two li:not(.done) .mark::before{content:"○"}
 .steps.two b{font-size:22px}.steps.two p{margin-top:4px;font-size:18px}.steps.two .row{margin-top:14px}.steps.two a,.google a,.msg a,.line a{color:var(--ink);text-underline-offset:4px}
 .sheet .big+p{margin-top:6px;font-size:19px;max-width:32em}
@@ -176,8 +175,30 @@ form.line textarea{font-size:19px;line-height:1.4}
 .dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
 @keyframes dot{50%{opacity:.15}}
 
-/* Google, on the Tools page */
-.google .row{margin-top:18px}.google form{display:grid;gap:16px;max-width:380px;margin-top:18px}.google form .go{justify-self:start}.google p+p{margin-top:6px}.google .apps~p{font-size:18px;color:inherit}.row[hidden]{display:none}.google .failed{color:#a32020}
+/* Tools: a short list that says how each is doing, and a page for each */
+.kit{margin-top:36px}.sheet .kit h2{margin:0 0 6px;font-size:16px;color:var(--soft)}.kit ul{list-style:none;padding:0}.kit li{border-bottom:1px solid #e4e4e1}
+.kit a{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:0 16px;align-items:center;padding:14px 0;color:var(--ink);text-decoration:none}
+.kit a:hover{background:#f6f6f5;box-shadow:-12px 0 #f6f6f5,12px 0 #f6f6f5}.kit a::after{content:"›";font-size:24px;line-height:1;color:var(--soft)}[dir=rtl] .kit a::after{content:"‹"}
+.icon{display:grid;place-items:center;width:48px;height:48px;border-radius:12px;background:var(--c);flex:none}.icon img{width:26px;height:26px}.kit .add .icon{background:#f0f0ee}
+.kit b{display:block;font-weight:500;font-size:19px;line-height:1.35;overflow-wrap:anywhere}.kit small{display:block;color:var(--soft);font-size:15px;line-height:1.4}
+.word{font-size:16px;color:var(--soft);text-align:end;max-width:12em}.add .word,.needs .word{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}.needs .word{font-weight:500}
+.later{margin-top:28px;color:var(--soft);font-size:16px!important}
+.side nav .mark{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ink);margin-inline-start:8px;vertical-align:middle}
+.up{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);text-decoration:none}.up:hover{text-decoration:underline;text-underline-offset:4px}
+.head{display:flex;align-items:center;gap:16px;margin:6px 0 18px}.tool h1{font-size:clamp(26px,2.8vw,38px)}.tool>p{max-width:36em;font-size:18px}.tool>p+p{margin-top:10px}.tool>.row+p{margin-top:16px}.sheet.tool{padding-top:clamp(12px,4vh,44px)}.tool a:not(.up){color:var(--ink);text-underline-offset:4px}
+.tool>.row{margin-top:20px}.tool>.row.last{margin-top:40px}.tool .last .link{color:var(--soft)}
+.apps{display:grid;gap:6px;margin:20px 0;font-size:18px}.apps div{display:flex;gap:0 16px}.apps dt{flex:none;min-width:6.8em;color:var(--soft)}
+.may{display:flex;align-items:center;justify-content:space-between;gap:10px 24px;padding:12px 0;border-bottom:1px solid #e4e4e1;font-size:18px}.tool .may+p{margin-top:16px;color:var(--soft);font-size:16px}
+.pair{display:grid;grid-template-columns:1fr 1fr;flex:none;border:2px solid var(--ink);border-radius:10px;overflow:hidden}.pair label{position:relative;cursor:pointer;min-width:max-content}.pair input{position:absolute;inset:0;width:100%;height:100%;min-height:0;opacity:0;cursor:pointer;margin:0}
+.pair label>span{display:grid;place-items:center;min-height:44px;padding:0 16px;font-size:16px;color:var(--ink);white-space:nowrap}.pair input:checked+span{background:var(--ink);color:#fff}.pair input:focus-visible+span{outline:2px solid var(--c);outline-offset:-5px}
+.two-steps{padding:0;list-style:none;counter-reset:n;display:grid;gap:26px;margin-top:28px}.two-steps li{counter-increment:n;display:grid;grid-template-columns:34px minmax(0,1fr);gap:0 14px}
+.two-steps li::before{content:counter(n);width:34px;height:34px;border-radius:50%;background:var(--c);display:grid;place-items:center;font-weight:500;grid-row:1/9}.two-steps li>*{grid-column:2}.two-steps b{font-weight:500;font-size:19px;line-height:34px}
+.two-steps form{display:grid;gap:16px;max-width:380px;margin-top:10px}.two-steps form .go{justify-self:start}.two-steps form p{font-size:15px}
+.tries{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}.tries button{border:2px solid var(--c);border-radius:20px;padding:7px 18px}.tries button:hover{background:var(--c)}
+@media(max-width:700px){.sheet.tool{padding-top:10px}.apps dt{min-width:5.4em}.may{display:grid}.kit a{gap:0 12px}.word{max-width:6.2em;font-size:15px;line-height:1.3}}
+
+/* WhatsApp, on the Channels page */
+.google .row{margin-top:18px}.google p+p{margin-top:6px}.row[hidden]{display:none}.failed{color:#a32020}
 .power{display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;max-width:34em;min-height:52px;font-size:20px}.google p+.power{margin-top:12px}.google .power+p{margin-top:12px}
 .power i{flex:none;width:46px;height:26px;border:2px solid var(--ink);border-radius:13px;position:relative}.power i::after{content:"";position:absolute;inset-block:3px;inset-inline-start:3px;width:16px;border-radius:50%;background:var(--ink);transition:.15s}
 .power[aria-checked=true] i{background:var(--ink)}.power[aria-checked=true] i::after{inset-inline-start:23px;background:#fff}

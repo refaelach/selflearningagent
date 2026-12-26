@@ -111,7 +111,11 @@ email and calendar were used in a chat; an employee's own account with all eight
 each app answered, and a sheet was made and shared. **Writing in Docs, Slides and Tasks has not been tried with real Google yet.** Not there
 yet: Google Chat.
 
-**Without asking**: the first card of a kind has "Yes, always". Then it is done at once from there on, and the Tools page has a switch for each kind
+**Tools page**: a short list, first what needs the person (a connection that ended, a missing permission), then what is in use, then what can be added; the tab has a mark
+while something needs them. Every tool has a page of its own (`#/e/<employee>/tools/<tool>`) to connect it, choose what the employee may do alone, disconnect it, and try it:
+an example goes to the chat box and is sent only when the person presses send.
+
+**Without asking**: the first card of a kind has "Yes, always". Then it is done at once from there on, and the tool's page has a choice for each kind: “Ask me first” or “Just do it”
 (reading what came from outside, sending email, meetings, cancelling, sharing, changing files of others). Google asks a question of its own too, also
 before reading what someone outside the company sent. We answer it with Google's own "always" (it keeps that for up to 90 days), only for what the person
 allowed. Where a company's administrator allows no "always", every single one is still asked. When an email that came in sets it off, only an answer to

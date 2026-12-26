@@ -229,8 +229,7 @@ async function hiring(first) {
     hire.textContent = t('Hire {name}', v);
   };
   b.name.addEventListener('input', () => { hire.textContent = t('Hire {name}', { name: saved.name || t('New employee') }); });
-  const big = h('img', { alt: '', src: `/static/faces/${saved.face}.svg` });
-  side.append(faces(people, saved.face, p => {
+    side.append(faces(people, saved.face, p => {
     if (!saved.name || people.some(x => x.name === saved.name)) b.name.textContent = saved.name = p.name;
     saved.face = p.face; big.src = `/static/faces/${p.face}.svg`; keep(); draw();
   }), big);
@@ -263,7 +262,7 @@ async function employee(id, tab, room) {
   if (ready && tab === 'email' && e.google) return signUp(e);
   if (!tabs.some(([k]) => k === tab)) tab = 'chat';
   show(h(`.desk.c${e.face}`, {}, h('.side.moving', {}, home(), h('div', {}, h('.name', {}, auto(e.name)), h('.role', {}, auto(e.job_title))),
-    ready && h('nav', {}, tabs.map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e)))),
+    ready && h('nav', {}, tabs.map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e), k === 'tools' && standing(e).some(x => x.group === 'needs') && h('i.mark', { role: 'img', ariaLabel: t('Needs you') })))),
     face(e.face)), paper));
   await (ready ? { chat, know, tools, channels }[tab] : review)(e, paper, room);
 }
@@ -372,56 +371,83 @@ const know = (first, paper) => redraw(first, paper, (e, reload) => {
     guesses(e, reload), madeBy(e), howTos(e, reload), lines(e, reload), about(e)));
 });
 
-const TOOLS = ['Email', 'Calendar', 'Files', 'Payroll', 'Invoices'];
+// Every tool: its name, what it is for, and something to ask for that shows it.
+const TOOLS = {
+  google: ['{name}’s email and Google', 'Email, calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts', 'What came in by email today?', 'Make a Google sheet for our petty cash'],
+  calendar: ['Your calendar', 'Sees your meetings and arranges new ones', 'What do I have this week?', 'Find me a free hour on Tuesday'],
+  books: ['iFreelance', 'Invoices, receipts and expenses', 'Who hasn’t paid yet?', 'Make a price quote for a customer'],
+  files: ['Files', 'Opens yours, and makes Word, Excel and PDF files', 'Make an Excel file for tracking expenses', 'Go over the last file I added and tell me what matters'],
+  internet: ['Internet', 'Prices, exchange rates, laws and opening hours', 'What is the dollar rate today?'],
+  reminders: ['Reminders', 'At the time you say, once or every week', 'Remind me every Sunday at 9:00 to check who hasn’t paid'],
+};
+const LATER = ['Email', 'Calendar', 'Files', 'Invoices', 'Payroll'];
 // Tools are what they work with; channels are where people talk to them.
 const GOOGLE = { mail: 'Email', calendar: 'Calendar', drive: 'Drive', docs: 'Docs', sheets: 'Sheets', slides: 'Slides', tasks: 'Tasks', contacts: 'Contacts' };
+const GOOGLE_APPS = Object.keys(GOOGLE);
 const POWERS = { read: 'Read emails and files from outside the company', send: 'Send emails', meet: 'Add and change meetings, and answer invitations', cancel: 'Cancel meetings', share: 'Share files, or stop sharing them', change: 'Change files that others can open too',
   bill: 'Issue invoices, receipts and quotes', expense: 'Record expenses', post: 'Send documents to customers' };
 const toGoogle = (e, whose, then, label, quiet) => h('button.' + (quiet ? 'link' : 'go'), { onclick: act(async () => { location.href = (await api(`employees/${e.id}/google`, { action: 'connect', whose, then })).go; }) }, label);
 const unlink = (e, whose, question, reload) => h('button.link', { onclick: async () => { if (await sure(question, t('Disconnect'))) act(async () => { await api(`employees/${e.id}/google`, { action: 'disconnect', whose }); reload(); })(); } }, t('Disconnect'));
 const newAddress = e => h('p', {}, t('Add {name} in Google Admin, like any new employee, then sign in to Google as {name}.', e), ' ', e.google.like && [t('For example:'), ' ', h('bdi', {}, e.google.like), '. '],
   h('a', { href: 'https://admin.google.com/ac/users', target: '_blank', rel: 'noopener' }, t('Open Google Admin')));
-const switches = (e, powers, where, reload) => Object.entries(powers).map(([k, how]) => { const yes = how === 'always';
-  return h('button.power', { role: 'switch', ariaChecked: String(yes), onclick: act(async () => { await api(`employees/${e.id}/${where}`, { action: 'allow', power: k, how: yes ? 'ask' : 'always' }); reload(); }) }, h('span', {}, t(POWERS[k])), h('i')); });
-// Their own Google account with every app in it, and the calendar of the person they work for.
-function googling(e, reload) {
-  const g = e.google, on = g.status === 'on', part = (...x) => h('section.google', {}, ...x); let hers;
-  const refused = g.trouble && !g.checking && h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(g.trouble)));
-  if (on) {
-    const state = k => !g.can.includes(k) ? 'no permission' : g.down.includes(k) ? (g.checking ? 'checking' : 'not yet') : 'on', missing = Object.keys(GOOGLE).some(k => !g.can.includes(k));
-    hers = part(h('h2', {}, t('{name}’s own Google account', e)), g.email && h('p', {}, h('bdi', {}, g.email)),
+// Two answers in plain words for everything that others can see: it waits for a yes, or it is simply done.
+const choices = (e, powers, where, ...more) => Object.keys(powers).length > 0 && [h('h2', {}, t('What may {name} do alone?', e)), h('p', {}, t('“Ask me first” means it waits in the chat until you press yes.', e)),
+  Object.entries(powers).map(([k, how]) => h('.may', { role: 'radiogroup', ariaLabel: t(POWERS[k]) }, h('span', {}, t(POWERS[k])), h('.pair', {}, [['ask', 'Ask me first'], ['always', 'Just do it']].map(([v, text]) =>
+    h('label', {}, h('input', { type: 'radio', name: k, value: v, checked: v === how, onchange: async ev => {
+      const pair = ev.target.closest('.pair');
+      try { await api(`employees/${e.id}/${where}`, { action: 'allow', power: k, how: v }); how = v; } catch (x) { pair.querySelector(`[value=${how}]`).checked = true; toast(x.message); }
+    } }), h('span', {}, t(text, e))))))), more];
+// How every tool is doing: needs = only a person can put it right; on; add = there to be connected.
+const lacks = g => GOOGLE_APPS.filter(k => !g.can.includes(k));
+function standing(e) {
+  const g = e.google, b = e.books, broken = g && !g.checking ? g.down : [], busy = g?.checking && 'Checking';
+  const state = (id, status, wrong, word) => ({ id, group: status === 'ended' || wrong ? 'needs' : status === 'on' ? 'on' : 'add', word: status === 'ended' ? 'Connect again' : wrong || word || (status === 'on' ? 'On' : 'Connect') });
+  return [g && state('google', g.status, g.status === 'on' && (g.yours ? 'Wrong address' : lacks(g).length ? 'Something is missing' : broken.some(x => x !== 'theirs') && 'Google says no'), g.status === 'on' && busy),
+    g && state('calendar', g.theirs.status, g.theirs.status === 'on' && broken.includes('theirs') && 'Google says no', g.theirs.status === 'on' && busy),
+    b && state('books', b.status), me.computer && state('files', 'on'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'),
+    state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
+}
+const refused = e => h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(e.google.trouble)));
+const PAGES = {
+  google(e) {                                    // their own account, with every app in it
+    const g = e.google, missing = lacks(g), bad = GOOGLE_APPS.filter(k => g.can.includes(k) && g.down.includes(k)), fine = GOOGLE_APPS.filter(k => g.can.includes(k) && !bad.includes(k)), names = x => x.flatMap((k, n) => [n ? ', ' : '', h('bdi', {}, t(GOOGLE[k]))]);
+    if (g.status !== 'on') return [h('p', {}, t(g.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : 'An address of their own, with a calendar, Drive and Docs, like everyone at the company.', e)),
+      g.status !== 'ended' && newAddress(e), h('.row', {}, toGoogle(e, 'own', 'tools', t('Connect {name}’s email', e)))];
+    return [g.email && h('p', {}, h('bdi', {}, g.email)),
       g.yours && [h('p', {}, notHers(e)), h('.row', {}, toGoogle(e, 'own', 'tools', t('Connect {name}’s email', e)))],
-      h('ul.big.apps', {}, Object.entries(GOOGLE).map(([k, n]) => h('li' + (state(k) === 'on' ? '' : '.soon'), {}, t(n), h('small', {}, t(state(k)))))),
-      missing && !g.yours && h('p', {}, t('Google gave permission for only part of it. Connect again and tick everything.')), g.down.some(x => x !== 'theirs') && refused,
+      missing.length > 0 && !g.yours && [h('p', {}, t('Google gave permission for only part of it. Connect again and tick everything.')), h('.row', {}, toGoogle(e, 'own', 'tools', t('Add what’s missing')))],
+      g.trouble && !g.checking && bad.length > 0 && refused(e),
+      h('dl.apps', {}, [['Works', fine], [g.checking ? 'Checking' : 'Not yet', bad], ['No permission', missing]].map(([what, x]) => x.length > 0 && h('div', {}, h('dt', {}, t(what)), h('dd', {}, names(x)))).filter(Boolean)),
       g.can.includes('mail') && h('p', {}, t('New email: {name} looks every minute, and writes to you in the chat when something needs you.', e)),
-      h('.row', {}, missing && !g.yours && toGoogle(e, 'own', 'tools', t('Add what’s missing')), unlink(e, 'own', t('Disconnect Google? {name} will no longer have email, files or a calendar.', e), reload)));
-  } else hers = part(h('h2', {}, t('{name}’s own email', e)), h('p', {}, t(g.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : 'An address of their own, with a calendar, Drive and Docs, like everyone at the company.', e)),
-    g.status !== 'ended' && newAddress(e), h('.row', {}, toGoogle(e, 'own', 'tools', t('Connect {name}’s email', e))));
-  const mine = g.theirs, kept = mine.status === 'on';
-  const yours = part(h('h2', {}, t('Your calendar')), h('p', {}, kept ? [t('{name} looks after it:', e), ' ', h('bdi', {}, mine.email)] : t(mine.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : '{name} keeps it for you, like a personal assistant. Only the calendar: your email stays yours.', e)),
-    kept && g.down.includes('theirs') && refused,
-    h('.row', {}, kept ? unlink(e, 'theirs', t('Disconnect your calendar? {name} will no longer see it.', e), reload) : toGoogle(e, 'theirs', 'tools', t('Connect my calendar'), !on)));
-  const own = Object.keys(g.powers).length > 0 && part(h('h2', {}, t('What {name} does without asking', e)),
-    h('p', {}, t('Off: you see it in the chat first and press yes. On: {name} just does it.', e)),
-    switches(e, g.powers, 'google', reload),
-    g.powers.send && h('p', {}, t('When it starts with an email that came in, only an answer to whoever wrote goes out alone. Anything else waits for your yes.')));
-  if (g.said) toast(t(g.said));
-  if (g.checking) every(2500, async () => { if (!(await api('employees/' + e.id)).google.checking) { reload(); return false; } });
-  return [hers, own, yours];
-}
-// The company's books: connected once, for everyone who works here. The key goes in and never comes out again.
-function bookkeeping(e, reload) {
-  const b = e.books, on = b.status === 'on', part = (...x) => h('section.google', {}, ...x);
-  const email = h('input', { type: 'email', required: true, autocomplete: 'off', dir: 'ltr', value: b.email }), key = h('input', { type: 'password', required: true, autocomplete: 'off', dir: 'ltr' });
-  const form = h('form', { onsubmit: act(async () => { await api(`employees/${e.id}/books`, { action: 'connect', email: email.value, key: key.value }); toast(t('iFreelance is connected.')); reload(); }) },
-    h('label', {}, t('The email you use at iFreelance'), email), h('label', {}, t('API key'), key), h('button.go', {}, t('Connect iFreelance')));
-  if (!on) return [part(h('h2', {}, t('Invoices and expenses')), h('p', {}, t(b.status === 'ended' ? 'iFreelance no longer accepts the key. Connect again to go on.' : '{name} works in your iFreelance: finds who hasn’t paid, issues invoices and receipts, and records expenses from a photo. You see it first and press yes.', e)),
-    !e.alone && h('p', {}, t('Connect once, and everyone who works for you here can use it.')), h('p', {}, h('a', { href: 'https://pwa.ifreelance.co.il/api', target: '_blank', rel: 'noopener' }, t('Get the key at iFreelance'))), form)];
-  return [part(h('h2', {}, t('Invoices and expenses')), h('p', {}, 'iFreelance · ', h('bdi', {}, b.email)), !e.alone && h('p', {}, t('Everyone who works for you here uses it.')),
-    h('p', {}, t('Try: “Who hasn’t paid yet?”')),
-    h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect iFreelance? No one who works for you here will reach the invoices any more.'), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/books`, { action: 'disconnect' }); reload(); })(); } }, t('Disconnect')))),
-  part(h('h2', {}, t('What {name} does in the books without asking', e)), h('p', {}, t('Off: you see it in the chat first and press yes. On: {name} just does it.', e)), switches(e, b.powers, 'books', reload))];
-}
+      choices(e, g.powers, 'google', g.powers.send && h('p', {}, t('When it starts with an email that came in, only an answer to whoever wrote goes out alone. Anything else waits for your yes.'))),
+      h('.row.last', {}, unlink(e, 'own', t('Disconnect Google? {name} will no longer have email, files or a calendar.', e), route))];
+  },
+  calendar(e) {                                  // the calendar of the person they work for
+    const g = e.google, mine = g.theirs, { meet, cancel } = g.powers;
+    if (mine.status !== 'on') return [h('p', {}, t(mine.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : '{name} keeps it for you, like a personal assistant. Only the calendar: your email stays yours.', e)),
+      h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect my calendar')))];
+    return [h('p', {}, h('bdi', {}, mine.email)), g.trouble && !g.checking && g.down.includes('theirs') && refused(e), choices(e, meet ? { meet, cancel } : {}, 'google'),
+      h('.row.last', {}, unlink(e, 'theirs', t('Disconnect your calendar? {name} will no longer see it.', e), route))];
+  },
+  books(e) {                                     // connected once, for everyone who works here. The key goes in and never comes out again
+    const b = e.books, send = body => api(`employees/${e.id}/books`, body);
+    if (b.status === 'on') return [h('p', {}, h('bdi', {}, b.email), !e.alone && [' · ', t('Everyone who works for you here uses it.')]), choices(e, b.powers, 'books'),
+      h('.row.last', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect iFreelance? No one who works for you here will reach the invoices any more.'), t('Disconnect'))) act(async () => { await send({ action: 'disconnect' }); await route(); })(); } }, t('Disconnect')))];
+    const email = h('input', { type: 'email', required: true, autocomplete: 'off', dir: 'ltr', value: b.email }), key = h('input', { type: 'password', required: true, autocomplete: 'off', dir: 'ltr' });
+    return [h('p', {}, t(b.status === 'ended' ? 'iFreelance no longer accepts the key. Connect again to go on.' : '{name} finds who hasn’t paid, issues invoices and receipts, and records expenses from a photo.', e), !e.alone && [' ', t('Connect once, and everyone who works for you here can use it.')]),
+      h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Copy your key')), h('p', {}, h('a', { href: 'https://pwa.ifreelance.co.il/api', target: '_blank', rel: 'noopener' }, t('Open the key page at iFreelance')))),
+        h('li', {}, h('b', {}, t('Paste it here')), h('form', { onsubmit: act(async () => { await send({ action: 'connect', email: email.value, key: key.value }); await route(); toast(t('iFreelance is connected.')); }) },
+          h('label', {}, t('The email you use at iFreelance'), email), h('label', {}, t('API key'), key), h('p.soft', {}, t('The key stays locked here. Nobody sees it again, {name} included.', e)), h('button.go', {}, t('Connect iFreelance')))))];
+  },
+  files: folders,
+  internet: e => [h('p', {}, t('{name} looks up what changes, such as exchange rates, prices, laws and opening hours, and gives a link to the source.', e)),
+    h('button.power', { role: 'switch', ariaChecked: String(e.internet), onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); await route(); }) }, h('span', {}, t('{name} may look things up online', e)), h('i'))],
+  // What they will do or write at a set time, by themselves.
+  reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
+    e.plans.length > 0 && [h('h2', {}, t('What is planned')), h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text),
+      h('small', {}, [often(p), new Date(p.due * 1000).toLocaleString(lang, { ...(p.repeat !== 'day' && { weekday: p.repeat === 'week' ? undefined : 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })].filter(Boolean).join(' · ')),
+      h('button.link', { ariaLabel: `${t('Cancel')}: ${p.text}`, onclick: act(async () => { await api(`employees/${e.id}/plans`, { id: p.id }); await route(); }) }, t('Cancel')))))]],
+};
 const notHers = e => t('This is your own address. {name} needs a separate one: at Google, choose “Use another account” and sign in as {name}.', e);
 // Right after hiring: an email address of their own, then your calendar. Both can wait.
 function signUp(e) {
@@ -434,7 +460,6 @@ function signUp(e) {
   if (g.said) toast(t(g.said));
 }
 const CHANNELS = ['Chat', 'WhatsApp'];
-const big = (list, on) => h('ul.big', {}, list.map(n => { const is = [on].flat().includes(n); return h('li' + (is ? '' : '.soon'), {}, t(n), h('small', {}, is ? t('on') : t('soon'))); }));
 const inside = f => f.replace(/^@[^/]*\//, '');      // a file's name for people: without whose folder it is in
 const link = (f, name = inside(f)) => h('a', { href: `/api/files/get?path=${encodeURIComponent(f)}`, download: f.split('/').pop() }, h('bdi', {}, name));
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
@@ -456,11 +481,27 @@ const picker = (then, to) => h('input', { type: 'file', multiple: true, hidden: 
   try { if (input.files.length) await then(await put(input.files, to)); } catch (x) { toast(x.message); }
   input.value = '';
 } });
-async function tools(e, paper) {
-  const soon = TOOLS.filter(x => !(e.google && Object.values(GOOGLE).includes(x)) && !(e.books && x === 'Invoices'));
-  const google = () => [...(e.books ? bookkeeping(e, route) : []), ...(e.google ? googling(e, route) : [])];
-  if (!me.computer) return paper.append(h('.sheet', {}, h('h1', {}, t('Tools')),
-    ...online(e, route), ...planned(e, route), ...google(), !e.google && h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(soon)));
+const GROUPS = { needs: 'Needs you', on: 'In use', add: 'You can add' };
+const icon = id => h('span.icon', { ariaHidden: 'true' }, h('img', { src: `/static/tools/${id}.svg`, alt: '' }));
+let draft = '';                                  // what to write, brought to the chat from another page
+async function tools(e, paper, which) {
+  const g = e.google, all = standing(e), one = all.find(x => x.id === which), back = `#/e/${e.id}/tools`, title = id => t(TOOLS[id][0], e);
+  if (g?.said) toast(t(g.said));
+  if (g?.checking) every(2500, async () => { if (!(await api('employees/' + e.id)).google.checking) { route(); return false; } });
+  if (one) {
+    const [, , ...tries] = TOOLS[which];
+    const parts = (await PAGES[which](e)).flat(9).filter(Boolean), end = parts.at(-1).matches('.last') ? parts.pop() : '';
+    return paper.append(h('.sheet.tool', {}, h('a.up', { href: back }, lang === 'he' ? '→ ' : '← ', t('Tools')), h('.head', {}, icon(which), h('h1', {}, title(which))), parts,
+      one.group === 'on' && [h('h2', {}, t('Try it')), h('.tries', {}, tries.map(x => h('button', { onclick: () => { draft = t(x, e); go(`/e/${e.id}/chat/me`); } }, t(x, e))))], end));
+  }
+  const later = LATER.filter(x => !({ Email: g, Calendar: g, Invoices: e.books, Files: me.computer })[x]);
+  paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), Object.entries(GROUPS).map(([group, name]) => { const some = all.filter(x => x.group === group);
+    return some.length > 0 && h('section.kit', {}, h('h2', {}, t(name)), h('ul', {}, some.map(x => h('li', {}, h('a.' + group, { href: `${back}/${x.id}` }, icon(x.id),
+      h('span.what', {}, h('b', {}, title(x.id)), h('small', {}, t(TOOLS[x.id][1], e))), h('span.word', {}, t(x.word, { n: e.plans.length }))))))); }),
+    h('p.later', {}, t('Coming later:'), ' ', later.map(x => t(x)).join(', '))));
+}
+// Their own folder and the company's, on the computer.
+async function folders(e) {
   const files = (fs, redraw, empty, top = '') => {            // a list of files; the first eight, until someone wants all
     const list = h('ul.files'), row = f => h('li', {}, link(f.path, inside(f.path).slice(top.length)), h('small', {}, h('bdi', { dir: 'ltr' }, size(f.size)), ' · ', h('bdi', {}, new Date(f.changed * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' }))),
       h('button.link', { ariaLabel: `${t('Delete')} ${inside(f.path)}`, onclick: async () => { if (await sure(t('Delete “{file}”? No one will be able to open it any more.', { file: inside(f.path) }), t('Delete'))) act(async () => { await api('files', { path: f.path }); await redraw(); })(); } }, t('Delete')));
@@ -488,23 +529,13 @@ async function tools(e, paper) {
     all.replaceChildren(...files(company, draw, 'The folder is empty.').filter(Boolean));
   };
   const add = to => { const pick = picker(() => draw(), to); return h('.row', {}, h('button.go', { onclick: () => pick.click() }, t('Add files')), pick); };
-  paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), big(['Computer'], 'Computer'),
-    h('p', {}, t('{name} opens your files, looks at photos and scans, makes Word, Excel and PDF files, and works out the numbers. The computer itself is offline: no file leaves the company from it.', e)),
-    h('h2', {}, t('{name}’s folder', e)), h('p', {}, t('Only you and {name} can open it. What you add in the chat is here too.', e), !e.alone && ' ' + t('Open a folder in it to share it with a colleague.')), add(e.id), own,
-    h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')), add('company'), all,
-    ...online(e, route), ...planned(e, route), ...google(), big(soon.filter(x => x !== 'Files'))));
   await draw();
+  return [h('p', {}, t('{name} opens your files, looks at photos and scans, makes Word, Excel and PDF files, and works out the numbers. The computer itself is offline: no file leaves the company from it.', e)),
+    h('h2', {}, t('{name}’s folder', e)), h('p', {}, t('Only you and {name} can open it. What you add in the chat is here too.', e), !e.alone && ' ' + t('Open a folder in it to share it with a colleague.')), add(e.id), own,
+    h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')), add('company'), all];
 }
 const DAYS = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
 const often = p => p.repeat === 'day' ? t('Every day') : p.repeat === 'month' ? t('Every month') : p.repeat === 'week' ? (p.days.length ? Object.keys(DAYS).filter(d => p.days.includes(d)).map(d => t(DAYS[d])).join(', ') : t('Every week')) : '';
-const online = (e, reload) => [h('ul.big', {}, h('li' + (e.internet ? '' : '.soon'), {}, t('Internet'), h('small', {}, t(e.internet ? 'on' : 'off')))),
-  h('p', {}, t('{name} looks up what changes, such as exchange rates, prices, laws and opening hours, and gives a link to the source.', e), ' ',
-    h('button.link', { onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); reload(); }) }, t(e.internet ? 'Turn off' : 'Turn on')))];
-// What they will do or write at a set time, by themselves.
-const planned = (e, reload) => [big(['Reminders'], 'Reminders'), h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
-  e.plans.length > 0 && h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text),
-    h('small', {}, [often(p), new Date(p.due * 1000).toLocaleString(lang, { ...(p.repeat !== 'day' && { weekday: p.repeat === 'week' ? undefined : 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })].filter(Boolean).join(' · ')),
-    h('button.link', { ariaLabel: `${t('Cancel')}: ${p.text}`, onclick: act(async () => { await api(`employees/${e.id}/plans`, { id: p.id }); reload(); }) }, t('Cancel')))))];
 const TROUBLE = { not_allowed: 'WhatsApp doesn’t let {name} write to this number yet. We have to add it first.', limit: 'Today’s limit for WhatsApp messages was reached. It goes on tomorrow.', failed: 'The last message didn’t reach your phone. It’s here in the chat.' };
 function channels(e, paper) {
   const w = e.whatsapp, on = w && w.on, title = h('h1', {}, t('Channels'));
@@ -656,6 +687,8 @@ async function chat(e, paper, picked = '') {
   }
   let from = 'web', writer = me.account.name; const talk = h('.talk', { role: 'log' }), waits = h('.waits'), body = h('.scroll', {}, talk, waits), starts = h('.starts');
   const box = h('textarea', { id: 'say', rows: 1, dir: 'auto', placeholder: t('Write to {name}', e), ariaLabel: t('Write to {name}', e), maxLength: 8000 });
+  if (own && draft) { box.value = draft; setTimeout(() => box.focus()); }
+  draft = '';
   const send = h('button.go', {}, t('Send')), added = h('.added'); let names = [];
   const showAdded = () => added.replaceChildren(...names.map(n => h('button', { type: 'button', title: t('Remove'), dir: 'auto', onclick: () => { names = names.filter(x => x !== n); showAdded(); } }, `${inside(n)} ×`)));
   const pick = picker(got => { names.push(...got); showAdded(); box.focus(); }, e.id);
