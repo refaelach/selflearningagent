@@ -190,7 +190,7 @@ WhatsApp can ban it, and it sends up to 200 messages a day).
 JavaScript are drawn by our own browser. One call of the model turns them into lines, and code checks each one: its quote has to stand on the site word for word, and so does every number. Bank details are left out.
 - **What always stands in the handbook** (`AGENTS.md`): up to 14 short lines, in a paragraph of their own that says where they came from and that they can be out of date.
 - **What is opened only when needed**: prices, services and common questions, as the skill `company-website`. Only its name and topics are in the context.
-- What people wrote or taught wins over the website. A line that somebody deleted or changed does not come back. The last reading can be undone. Ten readings a day for each company. Not for pages on social networks. Many websites refuse a server like ours (26 Dec: 8 of 12 that we tried): then people fill it in by hand.
+- What people wrote or taught wins over the website. A line that somebody deleted or changed does not come back. The last reading can be undone. Ten readings a day for each company. Not for pages on social networks. Many websites refuse a server like ours (26 Dec: 8 of the 14 that answered): then people fill it in by hand.
 
 **Users** (Settings → Users): an admin invites others with a link that works once, for a week, and they choose a password. An **admin** does
 everything, and can read all the chats, but not one that another admin made private (a line under your own chat). What was written while it was
