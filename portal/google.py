@@ -47,14 +47,12 @@ READONLY = "gmail.readonly"                # what we asked for then
 LOOKS = {"search_threads", "get_thread", "get_message", "list_labels", "list_drafts", "get_draft", "save_attachments", "inbox_overview", "unsubscribe"}       # what there is to do in it with that
 WORKS = LOOKS | {"create_draft", "update_draft", "send_message", "arrange_emails", "change_label"}      # and since
 AS_THEM = {"create_draft", "update_draft", "send_message"}                                              # from its own address, unless it says otherwise
-WHOSE = {"calendar": ("calendar", "of the person you look after it for: your handbook says who."), "mail": ("mailbox", "that was opened to you: your handbook says whose it is.")}
-ONLY_READ = ("NOT done. This mailbox was connected before you could do more in it than read. Tell the person in one line: on your Tools page, under “Your email and calendar”, they press “Connect again” once (in Hebrew: "
-             "בעמוד הכלים, ״המייל והיומן שלך״, ״לחבר שוב״), and then you do it. {0}")
+WHOSE = {"calendar": ("calendar", "of the person you look after it for: your handbook says who."), "mail": ("mailbox", "that you may work in: your own, or the office’s.")}
+ONLY_READ = ("NOT done. This mailbox was connected before you could do more in it than read. Tell the person in one line: on your Tools page, under “The office’s email and calendar”, they press “Connect again” once (in Hebrew: "
+             "בעמוד הכלים, ״המייל והיומן של המשרד״, ״לחבר שוב״), and then you do it. {0}")
 BY_MAIL = "Not now: an email that came in set this off, so nothing is moved, deleted or signed off. Tell the person what you suggest."
-NOT_HERE = ("You did NOT look: this mailbox is open only in the private chat of the person who connected it. Say so in one line, and tell nothing about what is in it. When a manager asks: whoever "
-            "connected it can open it to the other managers too, on your Tools page under “Your email and calendar” (in Hebrew: ״המייל והיומן שלך״).")
+NOT_HERE = "You did NOT look: the office’s mailbox is open to everyone who manages you, each in their own private chat, and to nobody else. Say so in one line, and tell nothing about what is in it."
 ONLY_THESE = "NOT done. You are reading new email now, and in this mailbox you can open only the conversations that you were given, and prepare an answer to them."
-SHARED = "shared mailbox"                  # in `allowed`: whoever connected their mailbox opened it to the other managers
 
 WAIT = 600                                  # seconds a question stays open
 MOST = 60_000                               # letters of one answer from Google that the employee gets
@@ -216,8 +214,6 @@ class Google:
         except (KeyError, IndexError, ValueError):
             email = ""
         old = self.store.connection(key)
-        if person and (self.whose(eid) != by or (old or {}).get("email") != email):
-            self.store.allow(eid, SHARED, "ask")               # somebody else's, or another one: nobody opened that to anyone yet
         self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app, "by": by}, key), by if person else "")
         self.forget(eid)
         self._revoke(old)
@@ -254,8 +250,6 @@ class Google:
         key = eid + PERSON if person else eid
         c = self.store.connection(key)
         self.store.disconnect(key)
-        if person:
-            self.store.allow(eid, SHARED, "ask")
         self.forget(eid)
         self._revoke(c)
 
@@ -744,27 +738,28 @@ class Google:
                 and args.get("role") in ("reader", "commenter", "writer") and await self._private(eid, args.get("fileId")))
 
     def _its_owner(self, eid: str, key: str) -> bool:
-        """Is the employee with whoever connected this mailbox, and with nobody else? Not in a group, not with another manager, and not because an email came in."""
-        by, who, work = self.whose(eid), self.alone_with(eid), self.later.get(eid)
-        return bool(by and who) and (who == by or self.shared(eid) and self._manages(eid, who)) and (work is None or work.asked)
+        """The office's mailbox belongs to the company, like every tool: is the employee with somebody who manages it, and with nobody else? Not in a group, and not because an
+        email came in. When whoever connected it doesn't work here any more it is closed, until somebody else connects it."""
+        who, work = self.alone_with(eid), self.later.get(eid)
+        return bool(who) and self._manages(eid, who) and self._works_here(eid, self.whose(eid)) and (work is None or work.asked)
 
     def whose(self, eid: str) -> str:
         """The person who connected their own mailbox and calendar here; "" when nobody did."""
         c = self.store.connection(eid + PERSON)
         return self._open(c["secret"], c["employee"]).get("by") or "" if c else ""
 
-    def shared(self, eid: str) -> bool:
-        return self.store.may(eid, SHARED) == "always"
+    def tell(self, eid: str, theirs: bool, person: str) -> None:
+        """Who hears of new email: one of those who manage the employee."""
+        if not self._manages(eid, person) or not self.store.connection(eid + PERSON * theirs):
+            raise GoogleError("Not a valid request.")
+        self.store.told_to(eid + PERSON * theirs, person)
 
-    def share(self, eid: str, person: str, on: bool) -> None:
-        """Only whoever it belongs to opens their mailbox to the other managers, and closes it."""
-        if not person or self.whose(eid) != person:
-            raise GoogleError("Only the person who connected this email can change that.")
-        self.store.allow(eid, SHARED, "always" if on else "ask")
+    def _works_here(self, eid: str, person: str) -> bool:
+        who, e = self.store.person(person), self.store.employee(eid)
+        return bool(who and e) and who["account"] == e["account"]
 
     def _manages(self, eid: str, person: str) -> bool:
-        who, e = self.store.person(person), self.store.employee(eid)
-        return bool(who and e) and who["account"] == e["account"] and who["role"] == "admin"
+        return self._works_here(eid, person) and self.store.person(person)["role"] == "admin"
 
     def _person(self, eid: str) -> str:
         return ((self.store.connection(eid + PERSON) or {}).get("email") or "").lower()

@@ -95,18 +95,26 @@ def secret(text: str) -> bool:
     return bool(SECRET.search(text)) or any(_luhn(c) for c in cards)
 
 
+def standing(p: dict) -> str:
+    """What somebody on the Users page is to the employees."""
+    if p.get("boss", p["first"]):
+        return "the person you work for, " + ("who opened the company here" if p["first"] else "who has the last word when two of them say different things")
+    return "opened the company here, and manages you too" if p["first"] else "manages you too" if p["role"] == "admin" else "works here, and does not manage you"
+
+
 def handbook(profile: dict, items: list, shared: list = (), computer: bool = False,
-             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, mail_shared: bool = False, people: list = (), owner: str = "", team: list = (), tidies: bool = False, browser: bool = False) -> str:
+             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, people: list = (), told: tuple = ("", ""), team: list = (), tidies: bool = False, browser: bool = False) -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
            "This is what you know about this business. It was checked, and it is newer than anything you "
            "remember from an older conversation. If something is not here and nobody told you, say that you "
            "don't know it yet and ask.", "", "## Your job", profile["job"]]
-    whose = f" (it belongs to {owner}, and to nobody else here)" if owner and len(people) > 1 else ""
+    whose = ", the office's own" if len(people) > 1 else ""
+    hears = lambda name, them: f"{name}, in their private chat," if name and len(people) > 1 else them
     if len(people) > 1:
         out += ["", "## The people who work with you here",
-                "These are different people. Every message says who it is from: look at that name before you answer. What belongs to one of them (a mailbox, a calendar, something you send regularly) you never call the other's.",
-                *[f"- {p['name'] or p['email']}{', ' * bool(p['title'])}{p['title']}: {'the person you work for, who opened the company here' if p['first'] else 'manages you too' if p['role'] == 'admin' else 'works here, and does not manage you'}" for p in people]]
+                "These are different people. Every message says who it is from: look at that name before you answer. What belongs to one of them, such as something you send regularly, you never call the other's. Your tools, your skills and what is connected to you belong to the company: everyone who manages you uses and changes them alike.",
+                *[f"- {p['name'] or p['email']}{', ' * bool(p['title'])}{p['title']}: {standing(p)}" for p in people]]
     if team:
         out += ["", "## The other AI employees here",
                 "They work with the same people as you do, but each of you has conversations, reminders and a mailbox of your own. When somebody says that they told one of them something, or asked one of them for it, you can't see that: "
@@ -139,11 +147,11 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
                "You can't write to anyone on WhatsApp who never wrote to you. " if whatsapp else "")
             + (f"You work in the books of {profile['company']} in iFreelance: invoices, receipts, quotes, expenses, who has not paid yet, and reports. " if books else "")
             + ((f"You have your own Google account{f', {email}' if email else ''}: {together([CALLED[g] for g in google])}. "
-                "People can write to you there. " if google else "You have no email address of your own yet. ")
-               + (f"You also look after the calendar of {looks_after}{whose}, like a personal assistant. Files that you make for them you share with that address. " if looks_after else "")
-               + (f"You can read and search the mailbox of {reads}{whose}, {'in the private chat of anyone who manages you: whoever connected it opened it to all of them' if mail_shared else 'in their own private chat with you'}. {THEIR_MAIL if tidies else THEIR_MAIL_READ}{'When they don’t say from which address, you write from your own. ' if tidies and 'mail' in google else ''}You look for new email in it by yourself, once a minute, like in your own, and write to {'whoever connected it' if mail_shared or whose else 'them'} in their private chat when something there needs them. So nobody has to ask you to keep an eye on it. " if reads else
-                  "You can't see the mailbox of the person you work for: only what is sent to you. When they ask about their email, you say so in one line, and that on your Tools page, under “Your email and calendar”, "
-                  "they press one button to open it to you (in Hebrew: בעמוד הכלים, ״המייל והיומן שלך״). ")
+                f"People can write to you there{f', and of what comes in you tell {told[0]}' if told[0] and len(people) > 1 and 'mail' in google else ''}. " if google else "You have no email address of your own yet. ")
+               + (f"You also look after the calendar of {looks_after}{whose}, like a personal assistant. Files that you make for the office you share with that address. " if looks_after else "")
+               + (f"You can read and search the mailbox of {reads}{whose}, in the private chat of anyone who manages you, and of nobody else. It is the company's: you call it by its address or “the office's mailbox”, and never “your email” to one of them. {THEIR_MAIL if tidies else THEIR_MAIL_READ}{'When they don’t say from which address, you write from your own. ' if tidies and 'mail' in google else ''}You look for new email in it by yourself, once a minute, like in your own, and write to {hears(told[1], 'them in their private chat')} when something there needs an answer. The managers choose on your Tools page who hears of it. So nobody has to ask you to keep an eye on it. " if reads else
+                  "You can't see the office's mailbox: only what is sent to you. When they ask about their email, you say so in one line, and that on your Tools page, under “The office’s email and calendar”, "
+                  "they press one button to open it to you (in Hebrew: בעמוד הכלים, ״המייל והיומן של המשרד״). ")
                + ("Nothing else outside is connected: you can't pay anyone or file anything with the authorities. When a task needs that, " if books else
                   "Nothing else outside is connected: no payments or office systems. When a task needs one, ") if google or looks_after or reads or books else
                "You are not connected to any outside tool yet: no email, calendar, payments or office systems. When a "
@@ -158,8 +166,8 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
 
 
 THEIR_MAIL = ("You work in it like a personal assistant: labels, archive, spam, trash, mailing lists, drafts, and when they ask for it also emails that go out from their address. ")
-THEIR_MAIL_READ = ("It was connected before you could do more in it: for labels, archive, deleting or sending from it they press “Connect again” once on your Tools page, under “Your email and calendar” "
-                   "(in Hebrew: בעמוד הכלים, ״המייל והיומן שלך״, ״לחבר שוב״), and then you do it. You say that in one line, and never that they have to do it themselves in Gmail. ")
+THEIR_MAIL_READ = ("It was connected before you could do more in it: for labels, archive, deleting or sending from it they press “Connect again” once on your Tools page, under “The office’s email and calendar” "
+                   "(in Hebrew: בעמוד הכלים, ״המייל והיומן של המשרד״, ״לחבר שוב״), and then you do it. You say that in one line, and never that they have to do it themselves in Gmail. ")
 
 
 def together(words: list) -> str:
@@ -253,9 +261,9 @@ GOOGLE = [
     "say it was not done.",
     "- An email you write is plain text, without ** or #, and signed with your own name and the company's, unless "
     "they asked for something else.",
-    "- When you can read the mailbox of the person you work for, “my email”, “did I get” and “what did he write to me” mean theirs when it is their mailbox. When it belongs to somebody else here, you say whose it is, and you never call it “your email” to them. And an address that they may have written to before you look up there.",
-    "- When you see two mailboxes, your own and theirs, you look in both every time before you say what came in or didn't: “did you get an email”, “did something come from Dana” and “what is new” never mean only yours. "
-    "search_threads does that by itself when you leave out `whose`. You say which one it was in. What is in their mailbox is private: you talk about it only with them, and with the others who manage you when they opened it to those, and it never goes into your memory, a shared file or another chat unless they ask for exactly that.",
+    "- When you can read the office's mailbox, “my email”, “did I get” and “what did he write to me” from anyone who manages you mean that one. It belongs to the company and not to one person, so you name the address. And an address that they may have written to before you look up there.",
+    "- When you see two mailboxes, your own and the office's, you look in both every time before you say what came in or didn't: “did you get an email”, “did something come from Dana” and “what is new” never mean only yours. "
+    "search_threads does that by itself when you leave out `whose`. You say which one it was in. What is in the office's mailbox is only for those who manage you, and it never goes into your memory, a shared file or another chat unless they ask for exactly that.",
     "- When you look after someone's calendar, a meeting for them goes into their calendar, not into yours. You say it when "
     "two meetings clash.",
     "- A new file that you make in Google Drive is private, so its link works for nobody else yet. When you make one for the person here and "

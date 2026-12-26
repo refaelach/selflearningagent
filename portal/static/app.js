@@ -188,12 +188,18 @@ async function users() {
   const rename = (p, row) => {
     const n = h('input', { maxLength: 60, required: true, dir: 'auto', value: p.name, placeholder: t('Name'), ariaLabel: t('Name') }),
       what = h('input', { maxLength: 80, dir: 'auto', value: p.title, placeholder: t('What they do here, like “the owner”'), ariaLabel: t('What they do here, like “the owner”') });
-    row.replaceWith(h('form.learned.tel.who', { onsubmit: act(async () => { await api('people', { action: 'name', id: p.id, name: n.value, title: what.value }); await draw(); }) }, n, what, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); n.focus();
+    row.replaceWith(h('form.learned.tel.both', { onsubmit: act(async () => { await api('people', { action: 'name', id: p.id, name: n.value, title: what.value }); await draw(); }) }, n, what, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); n.focus();
+  };
+  const move = (p, row) => {                      // the email they log in with: only their own, with the password once more
+    const to = h('input', { type: 'email', required: true, dir: 'ltr', autocomplete: 'off', placeholder: t('New email'), ariaLabel: t('New login email') }), pass = h('input', { type: 'password', required: true, dir: 'auto', autocomplete: 'current-password', placeholder: t('Your password'), ariaLabel: t('Your password') });
+    row.replaceWith(h('form.learned.tel.both', { onsubmit: act(async () => { await api('people', { action: 'email', email: to.value.trim(), password: pass.value }); toast(t('From now on you log in with {email}', { email: to.value.trim() })); await draw(); }) }, to, pass, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); to.focus();
   };
   const draw = async () => {
     const all = await api('people');
-    list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.title && [auto(p.title), ' · '], p.name && h('bdi', {}, p.email), p.name && ' ', p.me ? t('This is you') : p.first ? t('Opened the company') : t(ROLES[p.role][0]), !p.joined && ' · ' + t('Invitation open'), p.phone && [' · ', h('bdi', { dir: 'ltr' }, '+' + p.phone)])),
+    list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.title && [auto(p.title), ' · '], p.name && h('bdi', {}, p.email), p.name && ' ', !!p.boss && all.people.length > 1 && t('The boss') + ' · ', p.me ? t('This is you') : p.first ? t('Opened the company') : t(ROLES[p.role][0]), !p.joined && ' · ' + t('Invitation open'), p.phone && [' · ', h('bdi', { dir: 'ltr' }, '+' + p.phone)])),
       h('button.link', { onclick: ev => rename(p, ev.currentTarget.closest('.learned')) }, t('Name and role')),
+      p.me && h('button.link', { onclick: ev => move(p, ev.currentTarget.closest('.learned')) }, t('Change login email')),
+      !p.boss && p.role === 'admin' && p.joined && h('button.link', { onclick: act(async () => { if (await sure(t('Make {name} the boss? When two of you say different things, {name} has the last word. Everyone keeps full access.', { name: p.name || p.email }), t('Change'))) { await api('people', { action: 'boss', id: p.id }); await draw(); } }) }, t('Make the boss')),
       h('button.link', { onclick: ev => phone(p, ev.currentTarget.closest('.learned')) }, t(p.phone ? 'Change phone' : 'Add phone')), !p.joined && h('button.link', { onclick: act(() => invite(p.name, p.email, p.role)) }, t('New link')),
       !p.me && !p.first && h('button.link', { onclick: act(async () => { const to = p.role === 'admin' ? 'user' : 'admin'; if (await sure(t(to === 'admin' ? 'Make {name} an admin? They will be able to do everything here.' : 'Make {name} a user? They will only have a chat of their own.', { name: p.name }), t('Change'))) { await api('people', { action: 'role', id: p.id, role: to }); await draw(); } }) }, t(p.role === 'admin' ? 'Make user' : 'Make admin')),
       !p.me && !p.first && h('button.link', { onclick: remove(p, t('Remove {name}? They will be logged out right away.', { name: p.name })) }, t('Remove')))),
@@ -393,7 +399,7 @@ const know = (first, paper) => redraw(first, paper, (e, reload) => {
 // Every tool: its name, what it is for, and something to ask for that shows it.
 const TOOLS = {
   google: ['{name}’s email and Google', 'Email, calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts', 'What came in by email today?', 'Make a Google sheet for our petty cash'],
-  calendar: ['Your email and calendar', 'Finds things in your email, keeps it in order, and arranges your meetings', 'Which emails are waiting for my answer?', 'What do I have this week?'],
+  calendar: ['The office’s email and calendar', 'Finds things in the email, keeps it in order, and arranges meetings', 'Which emails are waiting for an answer?', 'What do I have this week?'],
   books: ['iFreelance', 'Invoices, receipts and expenses', 'Who hasn’t paid yet?', 'Make a price quote for a customer'],
   files: ['Files', 'Opens yours, and makes Word, Excel and PDF files', 'Make an Excel file for tracking expenses', 'Go over the last file I added and tell me what matters'],
   signing: ['Sign documents', 'Signs PDF files for you, after your yes', 'I have a PDF to sign. What do you need from me?'],
@@ -405,7 +411,7 @@ const LATER = ['Email', 'Calendar', 'Files', 'Invoices', 'Payroll'];
 // Tools are what they work with; channels are where people talk to them.
 const GOOGLE = { mail: 'Email', calendar: 'Calendar', drive: 'Drive', docs: 'Docs', sheets: 'Sheets', slides: 'Slides', tasks: 'Tasks', contacts: 'Contacts' };
 const GOOGLE_APPS = Object.keys(GOOGLE);
-const POWERS = { read: 'Read emails and files from outside the company', send: 'Send emails', meet: 'Add and change meetings, and answer invitations', cancel: 'Cancel meetings', speak: 'Send emails from your address', tidy: 'Delete emails, or mark them as spam', share: 'Share files, or stop sharing them', change: 'Change files that others can open too',
+const POWERS = { read: 'Read emails and files from outside the company', send: 'Send emails', meet: 'Add and change meetings, and answer invitations', cancel: 'Cancel meetings', speak: 'Send emails from the office’s address', tidy: 'Delete emails, or mark them as spam', share: 'Share files, or stop sharing them', change: 'Change files that others can open too',
   bill: 'Issue invoices, receipts and quotes', expense: 'Record expenses', post: 'Send documents to customers', web: 'Send forms on websites' };
 const toGoogle = (e, whose, then, label, quiet) => h('button.' + (quiet ? 'link' : 'go'), { onclick: act(async () => { location.href = (await api(`employees/${e.id}/google`, { action: 'connect', whose, then })).go; }) }, label);
 const unlink = (e, whose, question, reload) => h('button.link', { onclick: async () => { if (await sure(question, t('Disconnect'))) act(async () => { await api(`employees/${e.id}/google`, { action: 'disconnect', whose }); reload(); })(); } }, t('Disconnect'));
@@ -431,6 +437,9 @@ function standing(e) {
     state('skills', 'on', '', '{n} skills'), state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
 }
 const refused = e => h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(e.google.trouble)));
+const hears = (e, whose, told) => [h('p', {}, t('{name} looks for new email every minute, and writes in the chat when something needs an answer.', e)),       // one person hears of it, whoever looks at this page
+  e.google.managers.length > 1 && h('label.lets.hears', {}, h('span', {}, t('Who hears of it?')), h('select', { onchange: ev => act(async () => { await api(`employees/${e.id}/google`, { action: 'tell', whose, to: ev.target.value }); toast(t('Saved')); })() },
+    e.google.managers.map(m => h('option', { value: m.id, selected: m.id === told }, m.name))))];
 const PAGES = {
   google(e) {                                    // their own account, with every app in it
     const g = e.google, missing = lacks(g), bad = GOOGLE_APPS.filter(k => g.can.includes(k) && g.down.includes(k)), fine = GOOGLE_APPS.filter(k => g.can.includes(k) && !bad.includes(k)), names = x => x.flatMap((k, n) => [n ? ', ' : '', h('bdi', {}, t(GOOGLE[k]))]);
@@ -441,23 +450,20 @@ const PAGES = {
       missing.length > 0 && !g.yours && [h('p', {}, t('Google gave permission for only part of it. Connect again and tick everything.')), h('.row', {}, toGoogle(e, 'own', 'tools', t('Add what’s missing')))],
       g.trouble && !g.checking && bad.length > 0 && refused(e),
       h('dl.apps', {}, [['Works', fine], [g.checking ? 'Checking' : 'Not yet', bad], ['No permission', missing]].map(([what, x]) => x.length > 0 && h('div', {}, h('dt', {}, t(what)), h('dd', {}, names(x)))).filter(Boolean)),
-      g.can.includes('mail') && h('p', {}, t('New email: {name} looks every minute, and writes to you in the chat when something needs you.', e)),
+      g.can.includes('mail') && hears(e, 'own', g.told),
       choices(e, Object.fromEntries(Object.entries(g.powers).filter(([k]) => k !== 'speak')), 'google', g.powers.send && h('p', {}, t('When it starts with an email that came in, only an answer to whoever wrote goes out alone. Anything else waits for your yes.'))),
       h('.row.last', {}, unlink(e, 'own', t('Disconnect Google? {name} will no longer have email, files or a calendar.', e), route))];
   },
   calendar(e) {                                  // the mailbox and the calendar of the person they work for: one connection
     const g = e.google, mine = g.theirs, { read, meet, cancel, speak, tidy } = g.powers, mail = mine.can.includes('mail'), dates = mine.can.includes('calendar');
-    if (mine.status !== 'on') return [h('p', {}, t(mine.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : '{name} finds things in your email and keeps your calendar, like a personal assistant. {name} also puts your email in order, and only you can ask for that.', e)),
-      h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect my email and calendar')))];
+    if (mine.status !== 'on') return [h('p', {}, t(mine.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : '{name} finds things in the office’s email and keeps the calendar, like a personal assistant. It belongs to the company: every manager can ask about it.', e)),
+      h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect the email and calendar')))];
     return [h('p', {}, h('bdi', {}, mine.email)), g.trouble && !g.checking && g.down.includes('theirs') && refused(e),
-      half(g) && [h('p', {}, t(mail ? 'Your calendar isn’t connected yet.' : '{name} sees only your calendar, not your email. Connect again and tick everything.', e)), h('.row', {}, toGoogle(e, 'theirs', 'tools', t(mail ? 'Add my calendar' : 'Add my email')))],
-      reading(g) && [h('p', {}, t('Until now {name} could only read your email. Connect again once, and {name} can also put it in order, delete and send.', e)), h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect again')))],
-      mail && (mine.mine ? [h('p', {}, t(mine.shared ? 'You and the other managers can ask {name} about your email, each in their own chat.' : 'Only you can ask {name} about your email, in your own chat.', e)),
-        h('p', {}, t('New email in it: {name} looks every minute, and writes to you alone in the chat when something needs you.', e)),
-        !mine.alone && h('button.power', { role: 'switch', ariaChecked: String(mine.shared), onclick: act(async () => { await api(`employees/${e.id}/google`, { action: 'share', on: !mine.shared }); await route(); }) }, h('span', {}, t('The other managers may ask about my email too')), h('i'))]
-        : h('p', {}, h('bdi', {}, mine.whose || mine.email), ': ', t(mine.shared ? 'This email is open to all managers. You can ask {name} about it in your own chat.' : 'This email is open only to whoever connected it. They can open it to you, here on this page.', e))),
+      half(g) && [h('p', {}, t(mail ? 'The calendar isn’t connected yet.' : '{name} sees only the calendar, not the email. Connect again and tick everything.', e)), h('.row', {}, toGoogle(e, 'theirs', 'tools', t(mail ? 'Add the calendar' : 'Add the email')))],
+      reading(g) && [h('p', {}, t('Until now {name} could only read the email. Connect again once, and {name} can also put it in order, delete and send.', e)), h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect again')))],
+      mail && [h('p', {}, t('It belongs to the company: every manager can ask {name} about it, each in their own chat.', e)), hears(e, 'theirs', mine.told)],
       choices(e, { ...(mail && read && { read }), ...(mail && speak && { speak, tidy }), ...(dates && meet && { meet, cancel }) }, 'google'),
-      h('.row.last', {}, unlink(e, 'theirs', t('Disconnect your email and calendar? {name} will no longer see them.', e), route))];
+      h('.row.last', {}, unlink(e, 'theirs', t('Disconnect the office’s email and calendar? {name} will no longer see them.', e), route))];
   },
   books(e) {                                     // connected once, for everyone who works here. The key goes in and never comes out again
     const b = e.books, send = body => api(`employees/${e.id}/books`, body);
@@ -493,7 +499,7 @@ function signUp(e) {
   const step = (done, title, ...rest) => h('li' + (done ? '.done' : ''), {}, h('span.mark'), h('div', {}, h('b', {}, title), ...rest));
   show(h(`.full.moving.c${e.face}`, {}, h('h1', {}, t(on ? '{name} has an email address' : '{name} needs an email address', e)), h('ol.steps.two', {},
     step(on, t('{name}’s own email', e), on ? h('p', {}, h('bdi', {}, g.email)) : [g.yours ? h('p', {}, h('bdi', {}, g.email), ' · ', notHers(e)) : newAddress(e), h('.row', {}, toGoogle(e, 'own', 'email', t('Connect {name}’s email', e)))]),
-    step(kept, t('Your email and calendar'), kept ? h('p', {}, h('bdi', {}, g.theirs.email)) : [h('p', {}, t('{name} finds things in your email and keeps your calendar, like a personal assistant. {name} also puts your email in order, and only you can ask for that.', e)), h('.row', {}, toGoogle(e, 'theirs', 'email', t('Connect my email and calendar'), !on))])),
+    step(kept, t('The office’s email and calendar'), kept ? h('p', {}, h('bdi', {}, g.theirs.email)) : [h('p', {}, t('{name} finds things in the office’s email and keeps the calendar, like a personal assistant. It belongs to the company: every manager can ask about it.', e)), h('.row', {}, toGoogle(e, 'theirs', 'email', t('Connect the email and calendar'), !on))])),
     h('.row', {}, on && kept ? h('button.go', { onclick: chat }, t('Start working with {name}', e)) : h('button.link', { onclick: chat }, t(on || kept ? 'Go on without it' : 'Later'))), face(e.face)));
   if (g.said) toast(t(g.said));
 }

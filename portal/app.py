@@ -163,7 +163,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def people(request, body, account, e):
         """Who can log in here: admins, who may do the same as whoever opened the company, and users, who only have a conversation of their own."""
         role = body.get("role")
-        if body and body.get("action") not in ("remove", "phone", "name") and role not in ("admin", "user"):
+        if body and body.get("action") not in ("remove", "phone", "name", "boss", "email") and role not in ("admin", "user"):
             raise ValueError("Not a valid request.")
         if body.get("action") == "role":
             if body.get("id") == account["person"]:
@@ -174,6 +174,18 @@ def create(office: Office, watch: bool = True) -> Starlette:
             if not name or len(name) > 60 or len(title) > 80:
                 raise ValueError("Please fill in a name.")
             return store.rename(account["id"], str(body.get("id")), name, title)
+        if body.get("action") == "boss":
+            return store.bossed(account["id"], str(body.get("id")))
+        if body.get("action") == "email":                      # only one's own, with the password once more
+            email = str(body.get("email", "")).strip()
+            if len(email) > 200 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                raise ValueError("Please fill in an email.")
+            tries.check("move " + account["person"])
+            try:
+                return store.move(account["person"], email, str(body.get("password", ""))[:200])
+            except ValueError:
+                tries.check("move " + account["person"], wrong=True)
+                raise
         if body.get("action") == "phone":
             if store.expect(account["id"], str(body.get("id")), number(body.get("phone"))):
                 return None
@@ -482,15 +494,15 @@ def create(office: Office, watch: bool = True) -> Starlette:
     # ---- Google ----
 
     def google_of(e: dict, person: str) -> dict:
-        by = office.google.whose(e["id"])
         checking = "on" in (e["google"], e["their_calendar"]) and office.google.look(e["id"])
         return {"status": e["google"], "email": e["google_email"], "checking": checking,
                 "yours": bool(e["google_email"]) and e["google_email"].lower() in (e["company_email"].lower(), (e["their_email"] or "").lower()),
                 "can": hire.works_with_google(e), "down": office.google.down.get(e["id"], []), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], ""),
                 "powers": office.google.powers(e["id"], hire.works_with_google(e) + ["calendar"] * bool(hire.looks_after(e)), tuple(a for a in ("mail", "tidy") if hire.looks_after(e, a))),
-                "like": hire.address((e["profile"] or e["answers"]).get("name", ""), e["company_email"]),
-                "theirs": {"status": e["their_calendar"], "email": e["their_email"], "can": e["their_can"] or [], "mine": bool(by) and by == person, "shared": office.google.shared(e["id"]),
-                           "whose": (store.person(by) or {}).get("name", "") if by else "", "alone": sum(p["role"] == "admin" for p in store.people(e["account"])) < 2}}
+                "like": hire.address((e["profile"] or e["answers"]).get("name", ""), e["their_email"] or e["company_email"]),
+                "theirs": {"status": e["their_calendar"], "email": e["their_email"], "can": e["their_can"] or [], "told": store.hears(e, False),
+                           "whose": e["their_name"]},
+                "told": store.hears(e, True), "managers": [{"id": p["id"], "name": p["name"] or p["email"]} for p in store.people(e["account"]) if p["role"] == "admin"]}
     said = {}                                  # what went wrong while connecting: the page says it once
 
     def way_back(request) -> str:
@@ -505,8 +517,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise ValueError("This can't be done right now.")
         if what == "allow":
             return office.google.allow(e["id"], str(body.get("power")), str(body.get("how")))
-        if what == "share":
-            office.google.share(e["id"], account["person"], body.get("on") is True)
+        if what == "tell":
+            office.google.tell(e["id"], body.get("whose") == "theirs", str(body.get("to")))
             return office.new_tools(e["id"])
         if what == "disconnect":
             return office.disconnected(e["id"], body.get("whose") == "theirs")

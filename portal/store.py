@@ -138,7 +138,7 @@ class Store:
             shown = self._db.execute("select 1 from sqlite_master where name='shown'").fetchone()
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "paused", ""), ("accounts", "test", ""), ("accounts", "model", ""),
-                                         ("connections", "person", ""), ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
+                                         ("connections", "person", ""), ("connections", "tells", ""), ("accounts", "boss", ""), ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
                                          ("waiting", "person", ""), ("planned", "room", ""), ("planned", "goes", "[]"), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("lines", "ref", ""), ("people", "role", "admin"),
@@ -211,7 +211,28 @@ class Store:
     # ---- the people of a company who can log in: whoever opened it, and those they invited. An admin may do everything, a user has only a conversation of their own. ----
 
     def people(self, account: str) -> list:
-        return self._all("select id, name, title, email, role, phone, password!='' as joined, id=account as first, created from people where account=? order by first desc, created", account)
+        return self._all("select p.id, p.name, p.title, p.email, p.role, p.phone, p.password!='' as joined, p.id=p.account as first, p.id=coalesce((select b.id from people b where b.id=a.boss and b.account=a.id and b.role='admin'), a.id) as boss, "
+                         "p.created from people p join accounts a on a.id=p.account where p.account=? order by first desc, p.created", account)
+
+    def bossed(self, account: str, person: str) -> None:
+        """Who has the last word here, for every employee of the company: not always whoever opened it."""
+        p = self.person(person)
+        if not p or p["account"] != account or p["role"] != "admin":
+            raise ValueError("Not a valid request.")
+        self._do("update accounts set boss=? where id=?", person, account)
+
+    def move(self, person: str, email: str, password: str) -> None:
+        """Another email to log in with. Everything else stays theirs: the chats, the password, what they connected."""
+        p = self.person(person)
+        if self.check_password(p["email"], password) != person:
+            raise ValueError("The password is not right.")
+        try:
+            with self._lock, self._db:
+                self._db.execute("update people set email=? where id=?", (email.lower(), person))
+                self._db.execute("update accounts set email=? where id=?", (email.lower(), person))        # whoever opened the company stands there too
+                self._db.execute("delete from links where person=?", (person,))
+        except sqlite3.IntegrityError:
+            raise ValueError("There is already an account with this email.") from None
 
     def rename(self, account: str, person: str, name: str, title: str) -> None:
         """What somebody is called and what they do here. What they wrote goes by the new name too."""
@@ -551,7 +572,7 @@ class Store:
 
     # An employee always comes with what its whole company knows.
     WHO = ("select e.*, a.shared, a.company, a.email as company_email, c.email as google_email, c.can, c.status as google, "
-           "t.email as their_email, t.status as their_calendar, t.can as their_can, b.status as books, t.person as their_person "
+           "t.email as their_email, t.status as their_calendar, t.can as their_can, b.status as books, t.person as their_person, c.tells as tells, t.tells as their_tells "
            "from employees e join accounts a on a.id=e.account left join connections c on c.employee=e.id "
            "left join connections t on t.employee=e.id||'+person' left join connections b on b.employee=e.account||'+books' ")
 
@@ -563,9 +584,17 @@ class Store:
     def _made(self, e: dict) -> dict:
         people = [{**p, "name": p["name"] or (called((e["answers"] or {}).get("you")) if p["first"] else "")} for p in self.people(e["account"]) if p["joined"]]
         team = [json.loads(c["profile"]) if isinstance(c["profile"], str) else c["profile"] for c in self._all("select profile from employees where account=? and id!=? and status='working' order by created", e["account"], e["id"])]
-        return {**e, "people": people, "team": [{"name": c.get("name", ""), "job": c.get("job_title", "")} for c in team if c], "their_name": next((p["name"] for p in people if p["id"] == e["their_person"]), ""), "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
-                "folders": self.folders(e["account"], e["id"]), "mail_shared": self.may(e["id"], "shared mailbox") == "always", "internet": self.may(e["id"], "internet") != "off",
+        name = lambda own: next((p["name"] or p["email"] for p in people if p["id"] == self.hears(e, own)), "")
+        return {**e, "people": people, "told": name(True), "their_told": name(False), "team": [{"name": c.get("name", ""), "job": c.get("job_title", "")} for c in team if c], "their_name": next((p["name"] for p in people if p["id"] == e["their_person"]), ""), "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
+                "folders": self.folders(e["account"], e["id"]), "internet": self.may(e["id"], "internet") != "off",
                 "whatsapp": bool(self.phones(e["id"]))}
+
+    def hears(self, e: dict, own: bool) -> str:
+        """Who is told of new email: in her own mailbox, or in the office's. Whoever the managers chose; else whoever opened the company, or connected the mailbox.
+        "" = nobody: the one who connected it does not work here any more."""
+        people = {p["id"]: p["role"] == "admin" for p in self.people(e["account"])}
+        chosen, by = (e["tells"], e["account"]) if own else (e["their_tells"], e["their_person"])
+        return chosen if people.get(chosen) else by if people.get(by) else e["account"] if by in people else ""
 
     def employee(self, eid: str, account: str = None):
         """account: whose employee it must be. None only for the portal's own work (nights, replies)."""
@@ -847,10 +876,15 @@ class Store:
         self._do("insert or replace into ours values('google',?)", sealed)
 
     def connect(self, eid: str, email: str, can: list, sealed: str, person: str = "") -> None:
-        if (self.connection(eid) or {}).get("email") != email:
+        old = self.connection(eid) or {}
+        if old.get("email") != email:
             self._do("delete from inbox where employee=?", eid)         # another mailbox than before
-        self._do("insert or replace into connections(employee,email,can,secret,created,person) values(?,?,?,?,?,?)",
-                 eid, email, json.dumps(can), sealed, time.time(), person)
+        self._do("insert or replace into connections(employee,email,can,secret,created,person,tells) values(?,?,?,?,?,?,?)",
+                 eid, email, json.dumps(can), sealed, time.time(), person, old.get("tells", "") if old.get("email") == email else "")
+
+    def told_to(self, eid: str, person: str) -> None:
+        """Who hears of new email in this mailbox."""
+        self._do("update connections set tells=? where employee=?", person, eid)
 
     def whose(self, eid: str, person: str) -> None:
         """person: whoever this mailbox and calendar belong to. Only to call them by name: what may be read goes by what is locked inside."""

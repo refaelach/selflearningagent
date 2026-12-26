@@ -100,9 +100,9 @@ A web page where a company tells about itself once (three questions), then hires
 
 **Google** (`portal/google.py`, `portal/google_apps.py`): email, calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts, through
 Google's own MCP servers for Workspace. An employee has a Google account of its own (a normal user that the company adds in
-Google Admin), connected right after hiring or on the Tools page. Besides that the person it works for can connect their
-own email and calendar, with one button. In that mailbox the employee can only read (Google itself allows no more), and only in the private chat of whoever
-connected it: not in a group, not for another manager, and not because an email came in. They only sign in at Google. There is one Google app for the whole product: we enter
+Google Admin), connected right after hiring or on the Tools page. Besides that a manager can connect the office's
+email and calendar, with one button. What is connected belongs to the company, like every tool and skill: everyone who manages the employee may ask about that mailbox and change its
+settings, each in their own private chat. Not in a group, and not because an email came in. When whoever connected it leaves, it is closed until somebody connects it again. They only sign in at Google. There is one Google app for the whole product: we enter
 it once, on a page with a one-time link (`PORTAL_GOOGLE_SETUP`). Until then customers see email and calendar as coming soon.
 Hermes never gets the Google keys: it talks to a gate in the portal, on this machine only. Reading, drafts, tasks and new files
 (private until shared) go through, and so do changes in a file that the employee made and only the person it works for can open too, and
@@ -152,10 +152,10 @@ reach another. Still shared: one server and its Linux kernel, and the portal its
 **Tools are found when needed** (`in_view` in `portal/hermes_launch.py`): reminders, the internet and the folders are always in view. Of Google, the books and
 signing only the names are; the employee looks a tool up when a job needs it, and before saying that something can't be done.
 
-**New email** (`portal/inbox.py`): the portal looks in the employee's own inbox and in the connected mailbox of the person it works for, once a minute, without the model. When something came in, the
+**New email** (`portal/inbox.py`): the portal looks in the employee's own inbox and in the office's connected mailbox, once a minute, without the model. When something came in, the
 employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
 the message until someone presses yes, for days if need be. Newsletters and notices are left out. After 40 times a day in one mailbox it
-gathers for half an hour, so strangers can't run up the bill. What came to a person's own mailbox is told to that person alone; there the employee opens only what came in, and never answers without a yes.
+gathers for half an hour, so strangers can't run up the bill. Each mailbox is told to one manager, chosen on its Tools page; in the office's the employee opens only what came in, and never answers without a yes.
 Asked about email, it searches all the mailboxes it may see in that chat (`_in_both` in `portal/google.py`).
 
 **Queue**: you can write while an employee is still working. The message waits on the server (shown under the conversation, can be deleted)

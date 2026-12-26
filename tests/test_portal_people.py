@@ -123,11 +123,32 @@ def test_the_employee_knows_everyone_on_the_users_page_and_whose_mailbox_it_is(a
     assert name(yoni, yonis, "Yoni Levi", "the owner") == 200 == name(boss, first, "Rami [boss] Cohen-Levi", "Yoni's son")
     assert "- Rami boss Cohen-Levi, Yoni's son: the person you work for" in book() and "- Yoni Levi, the owner: manages you too" in book()
     assert hire.boss(o.store.employee(eid)) == "Rami boss Cohen-Levi (the person you work for)" and [m["writer"] for m in o.store.messages(eid) if m["who"] == "person"][-1] == "Yoni Levi"
-    for owner, name in ((first, "Rami boss Cohen-Levi"), (yonis, "Yoni Levi")):
-        o.store.connect(eid + "+person", "someone@example.com", ["mail", "calendar"], "", owner)
-        assert f"the mailbox of someone@example.com (it belongs to {name}, and to nobody else here)" in book() and f"the calendar of someone@example.com (it belongs to {name}" in book()
+    o.store.connect(eid + "+person", "someone@example.com", ["mail", "calendar"], "", first)
+    assert "the mailbox of someone@example.com, the office's own, in the private chat of anyone who manages you" in book() and "the calendar of someone@example.com, the office's own" in book()
+    # Whoever opened the company is not always the boss.
+    crown = lambda c, id: c.post("/api/people", json={"action": "boss", "id": id}).status_code
+    danas = next(p["id"] for p in o.store.people(first) if p["name"] == "Dana")
+    assert crown(boss, danas) == 400 == crown(boss, "nobody") and crown(dana, danas) != 200 and crown(boss, yonis) == 200
+    assert "- Yoni Levi, the owner: the person you work for, who has the last word" in book() and "Yoni's son: opened the company here, and manages you too" in book()
+    assert hire.boss(o.store.employee(eid)) == "Rami boss Cohen-Levi (who manages you)"
+    assert [p["boss"] for p in boss.get("/api/people").json()["people"]] == [0, 1, 0]
     other = hired(o)                                                                               # another company's people are not among them
     assert "Yoni" not in hire.files(o.store.employee(other), o.settings, "/w")["work/AGENTS.md"]
+
+
+def test_another_email_to_log_in_with(at):
+    """The company was opened with the office's address: its person moves to one of their own, and nothing else changes."""
+    o, eid, boss, new = at
+    yoni = joined(boss, new)
+    mine = next(p for p in boss.get("/api/people").json()["people"] if p["me"])
+    move = lambda c, email, password: c.post("/api/people", json={"action": "email", "email": email, "password": password})
+    log = lambda email: new().post("/api/login", json={"email": email, "password": "long enough"}).status_code
+    assert move(boss, "me@home.example", "wrong").status_code == 400 and move(boss, "no", "long enough").status_code == 400
+    assert move(boss, "yoni@example.com", "long enough").status_code == 400 and log(mine["email"]) == 200                   # somebody else's
+    assert move(boss, "Me@Home.example", "long enough").status_code == 200
+    assert log("me@home.example") == 200 and log(mine["email"]) == 403
+    assert boss.get(f"/api/employees/{eid}/messages").status_code == 200 and o.store.employee(eid)["company_email"] == "me@home.example"
+    assert {p["email"] for p in yoni.get("/api/people").json()["people"]} == {"me@home.example", "yoni@example.com"}
 
 
 def test_every_employee_of_a_company_knows_the_same_people(at):

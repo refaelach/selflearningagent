@@ -104,7 +104,7 @@ VALUES = {"yes": "Yes", "no": "No", "accepted": "Coming", "declined": "Not comin
           "writer": "Read and change", "anyoneWithLink": "Everyone who has the link",
           "doc_quote": "Price quote", "doc_order": "Order", "doc_proforma": "Proforma invoice", "doc_delivery_note": "Delivery note", "doc_invoice": "Tax invoice", "doc_credit_invoice": "Credit invoice", "doc_receipt": "Receipt", "doc_invoice_receipt": "Tax invoice and receipt", "paid_cash": "Cash", "paid_cheque": "Cheque", "paid_card": "Credit card", "paid_transfer": "Bank transfer", "paid_paypal": "PayPal"}
 POWERS = {"read": "Read emails and files from outside the company", "send": "Send emails", "meet": "Add and change meetings, and answer invitations",
-          "cancel": "Cancel meetings", "speak": "Send emails from your address", "tidy": "Delete emails, or mark them as spam", "share": "Share files, or stop sharing them", "change": "Change files that others can open too",
+          "cancel": "Cancel meetings", "speak": "Send emails from the office’s address", "tidy": "Delete emails, or mark them as spam", "share": "Share files, or stop sharing them", "change": "Change files that others can open too",
           "bill": "Issue invoices, receipts and quotes", "expense": "Record expenses", "post": "Send documents to customers", "web": "Send forms on websites"}
 NOTES = {"outside": "Outside the company", "replyThreadId": "Answers an email in the same conversation"}
 SAYS = {                            # what this file itself says on WhatsApp: (English, Hebrew)

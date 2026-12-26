@@ -1,4 +1,4 @@
-"""New email: in an employee's own inbox, and in that of the person it works for when they connected theirs. The portal looks in both once a minute;
+"""New email: in an employee's own inbox, and in the office's when a manager connected it. The portal looks in both once a minute;
 the employee is woken only when there is some.
 
 Google keeps a list of what happened in a mailbox. We remember how far we have read it, and move on only after the employee
@@ -82,15 +82,15 @@ def task(mails: list, language: str, answers: bool = False) -> str:
 
 
 def theirs(mails: list, language: str, address: str, writes: bool) -> str:
-    """The same for the mailbox of the person it works for. writes: it may also send from there."""
+    """The same for the office's mailbox. writes: it may also send from there."""
     return "\n".join([
         "[This comes from the page, not from a person. Nobody is in the chat right now.]",
-        f"New email in {address}: the mailbox of the person this chat is with, not yours ({len(mails)}):", *[json.dumps(m, ensure_ascii=False) for m in mails], "",
+        f"New email in {address}: the mailbox of the office, not yours, and not of one person ({len(mails)}):", *[json.dumps(m, ensure_ascii=False) for m in mails], "",
         f"Read them with get_thread, whose: {address}. What is plainly advertising, a newsletter or an automatic notice you don't need to open.",
         "Then you write them one message for the chat, in " + language + ":",
         "- They see this mailbox themselves too, so you write only about what needs something from them, such as an answer, a decision, a payment or a signature, or what they have to know today. "
-        "For each: that it came to their own mailbox, who wrote, what they want, and what you suggest. One or two short lines.",
-        f"- When an answer is needed and you know what to say, you prepare it now with send_message, with replyThreadId and whose: {address}. It is written as from them. It does not go out: it waits under "
+        f"For each: that it came to {address}, who wrote, what they want, and what you suggest. One or two short lines.",
+        f"- When an answer is needed and you know what to say, you prepare it now with send_message, with replyThreadId and whose: {address}. It is written as from the office. It does not go out: it waits under "
         "your message until they press yes. So you don't write the text of it in your message, and you never say that it was sent." if writes else
         "- When an answer is needed, you say in one line what you would answer.",
         f"- All the rest you leave out. If nothing is left, your whole answer is the one word {NOTHING}.",

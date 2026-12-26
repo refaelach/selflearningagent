@@ -662,14 +662,12 @@ class Office:
     # ---- new email ----
 
     def boxes(self, e: dict) -> list:
-        """The mailboxes it watches: [(connection, address, the conversation that hears of it)]. Its own, told in the one with whoever it works for, and that of the
-        person who connected theirs, told to that person alone, also when the other managers may ask about it."""
-        out = [(e["id"], "", "")] if "mail" in works_with_google(e) else []
+        """The mailboxes it watches: [(connection, address, the conversation that hears of it)]. Its own, and the office's: each is told to one person, whom the managers choose."""
+        out = [(e["id"], "", self.store.hears(e, True))] if "mail" in works_with_google(e) else []
         if looks_after(e, "mail"):
-            by = self.google.whose(e["id"])
             at = next((a for a, key in self.google.accounts(e["id"], "mail").items() if key != e["id"]), "")
-            if at and by and (self.store.person(by) or {}).get("account") == e["account"] and self.admin(by):
-                out.append((e["id"] + PERSON, at, by))
+            if at and self.google.whose(e["id"]) == e["their_person"] and (hears := self.store.hears(e, False)):
+                out.append((e["id"] + PERSON, at, hears))
         return out
 
     def mail(self, eid: str) -> None:
@@ -688,12 +686,12 @@ class Office:
                 return
             began, day = time.time(), inbox.today()
             turns = was["turns"] if was["day"] == day else 0
-            self.where[eid] = room, room               # "": email is for the person it works for, in their conversation
+            self.where[eid] = room, room               # email is for whoever hears of it, in their conversation
             late = turns >= inbox.A_DAY
             if late and began < was["seen"] + inbox.LATER:
                 return
             place, mails = inbox.new(self.google, key, was["place"], was["seen"] or began, inbox.GATHERED if late else inbox.AT_ONCE,
-                                     e["google_email"] or "" if address else "", room == e["account"] and "mail" in works_with_google(e))
+                                     e["google_email"] or "" if address else "", any(b[1] == "" and b[2] == room for b in self.boxes(e)))
             if mails:
                 self.read(eid, [{**m, "mailbox": address} for m in mails] if address else mails)
             self.store.read_to(key, place, began, day, turns + bool(mails))
@@ -705,11 +703,10 @@ class Office:
 
     def read(self, eid: str, mails: list, may_read: bool = False) -> None:
         """may_read: the person said yes to reading these, after Google had asked."""
-        key, address, room = eid, mails[0].get("mailbox", ""), ""
-        if address:
-            key, _, room = next((b for b in self.boxes(self.store.employee(eid)) if b[1] == address), ("", "", ""))
-            if not key:                            # not connected any more
-                return
+        address = mails[0].get("mailbox", "")
+        key, _, room = next((b for b in self.boxes(self.store.employee(eid)) if b[1] == address), ("", "", ""))
+        if not key:                                # not connected any more
+            return
         work = Alone(mails, may_read, box=key if address else "")
         def told(hebrew):
             language = "Hebrew" if hebrew else "the language they write in"
@@ -834,7 +831,7 @@ class Office:
             return
         them = self.store.person(room) if room not in ("", e["account"]) else None
         name, first = e["profile"]["name"], " ".join(about.split())
-        mail = {"to": [them["email"] if them else e["their_email"] if e["their_calendar"] == "on" and e["their_email"] else e["company_email"]],
+        mail = {"to": [(them or {"email": e["company_email"]})["email"]],
                 "subject": (f"{name}: " + first)[:90], "body": f"{text.replace('**', '')}\n\n{name}"}
         try:
             got, bad = self.google.do(eid, "send_message", mail)

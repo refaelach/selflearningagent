@@ -61,7 +61,7 @@ dialog p{font-size:20px;line-height:1.35;margin-bottom:24px}
 
 /* who can log in */
 .users{max-width:640px}.users h1+p{margin:14px 0 26px;font-size:19px}.users h2{margin-top:44px}.users .learned{border-bottom:1px solid #e6e6e6;flex-wrap:wrap;gap:0 20px;padding:8px 0}.users .learned .line{flex:1 0 100%;padding:4px 0}.users .line small{display:block;margin:2px 0 0}.users .learned .link{min-height:40px}.users .tel{flex-wrap:nowrap}.users .who{flex-wrap:wrap}
-.tel{align-items:center}.tel input{flex:1;min-width:0}.tel.who input{flex:1 1 100%}.invite{display:grid;gap:14px;max-width:420px}.half .invite .row{margin-top:10px}.users .made bdi{overflow-wrap:anywhere;font-size:16px;color:var(--soft)}.users .made .row{margin-top:14px}
+.tel{align-items:center}.tel input{flex:1;min-width:0}.tel.both input{flex:1 1 100%}.invite{display:grid;gap:14px;max-width:420px}.half .invite .row{margin-top:10px}.users .made bdi{overflow-wrap:anywhere;font-size:16px;color:var(--soft)}.users .made .row{margin-top:14px}
 
 /* choosing who: their colour fills the side */
 .who{background:var(--c);transition:background-color .25s;display:flex;flex-direction:column;align-items:center;height:100dvh;position:sticky;top:0;overflow:hidden}

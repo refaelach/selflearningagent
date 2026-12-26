@@ -86,8 +86,10 @@ question to the owner that asks for one thing only."""
 
 
 def boss(e: dict, who: str = "the person you work for") -> str:
-    """The person an employee works for, by name, for where others write too. The name is the one on the Users page, or the one they gave at the start."""
-    name = next((p["name"] for p in e.get("people") or [] if p["first"]), "") or called((e.get("answers") or {}).get("you"))
+    """Whoever opened the company, by name, for where others write too: the person an employee works for, unless they said that it is somebody else. The name is the one on the Users page, or the one they gave at the start."""
+    people = e.get("people") or []
+    who = "who manages you" if who == "the person you work for" and any(p.get("boss") and not p["first"] for p in people) else who
+    name = next((p["name"] for p in people if p["first"]), "") or called((e.get("answers") or {}).get("you"))
     return f"{name} ({who})" if name else who[0].upper() + who[1:]
 
 
@@ -169,7 +171,7 @@ def files(e: dict, settings, work: str) -> dict:
     return {
         "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on", signs(settings), browses(settings, e.get("internet", True))),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
-                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("mail_shared", False), e.get("people", []), e.get("their_name") or "", e.get("team", []), bool(looks_after(e, "tidy")), browses(settings, e.get("internet", True))),
+                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("people", []), (e.get("told") or "", e.get("their_told") or ""), e.get("team", []), bool(looks_after(e, "tidy")), browses(settings, e.get("internet", True))),
         **{f: x for f, x in READY.items() if settings.computer or f.startswith("skills/skill-creator/")},
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
         "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),

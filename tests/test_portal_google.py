@@ -98,7 +98,7 @@ def test_the_way_to_google_and_back(o, fake):
         assert r.headers["location"] == f"/#/e/{eid}/tools"
         got = c.get(one).json()["google"]
         assert got == {"status": "on", "email": HERS, "can": list(APPS), "down": [], "checking": False, "trouble": "", "said": "", "yours": False, "powers": dict.fromkeys(("read", "send", "tidy", "meet", "cancel", "share", "change"), "ask"),
-                       "like": "noa@example.com", "theirs": {"status": None, "email": None, "can": [], "mine": False, "shared": False, "whose": "", "alone": True}}
+                       "like": "noa@example.com", "theirs": {"status": None, "email": None, "can": [], "told": "", "whose": ""}, "told": got["told"], "managers": [{"id": got["told"], "name": c.get("/api/me").json()["account"]["email"]}]}
         again = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert again.headers["location"] == "/" and fake.forms[0]["code_verifier"]       # each sign-in counts once
         everything = c.get(one).text + c.get(one + "/files").text + c.get("/api/me").text
@@ -355,8 +355,8 @@ def test_only_the_calendar_of_the_person(o, fake):
     assert o.store.connection(eid + g.PERSON) is None
 
 
-def test_a_manager_opens_their_mailbox_to_the_others(o, eid, fake):
-    """Closed until whoever connected it opens it, and then only to those who manage this very company."""
+def test_the_office_mailbox_belongs_to_the_company(o, eid, fake):
+    """Like every tool: whoever connected it, everyone who manages this very company may ask about it and choose who hears of new email. Nobody else."""
     boss = o.store.employee(eid)["account"]
     connect(o, eid, person=True, by=boss)
     def joins(account, email, role):
@@ -367,27 +367,31 @@ def test_a_manager_opens_their_mailbox_to_the_others(o, eid, fake):
     def find(room, person=None):
         o.where[eid] = room, person or room
         return use(o, eid, "search_threads", query="invoices", whose=THEIRS)
-    assert find(amos) == (g.NOT_HERE, True)
-    for who in (amos, dana, other, ""):
-        with pytest.raises(g.GoogleError):
-            o.google.share(eid, who, True)
-    o.google.share(eid, boss, True)
     assert "December invoices" in find(amos)[0] and "December invoices" in find(boss)[0]
     for where in ((dana,), (other,), ("group:1@g.us", amos), ("guest:972", amos), (stranger,)):
         assert find(*where) == (g.NOT_HERE, True), where
     o.google.alone(eid, g.Alone())
     assert find(amos) == (g.NOT_HERE, True)
     o.google.alone(eid)
-    assert "anyone who manages you" in hire.files(o.store.employee(eid), o.settings, "/w")["work/AGENTS.md"]
-    connect(o, eid, person=True, by=amos)                                                # now it is somebody else's: closed again
-    assert find(boss) == (g.NOT_HERE, True) and not find(amos)[1]
-    o.google.share(eid, amos, True)
-    o.google.disconnect(eid, True)
-    assert not o.google.shared(eid)
+    hears = lambda: [b[2] for b in o.boxes(o.store.employee(eid))]
+    book = lambda: hire.files(o.store.employee(eid), o.settings, "/w")["work/AGENTS.md"]
+    assert hears() == [boss, boss] and "in the private chat of anyone who manages you" in book()
+    for who in (dana, other, "", "nobody"):
+        with pytest.raises(g.GoogleError):
+            o.google.tell(eid, True, who)
+    o.google.tell(eid, True, amos)
+    assert hears() == [boss, amos] and "write to Amos, in their private chat, when something there" in book()
+    connect(o, eid, person=True, by=boss)                                                # connected again: the choice stays
+    assert hears() == [boss, amos]
+    o.store._do("update people set role='user' where id=?", amos)                        # no manager any more
+    assert hears() == [boss, boss] and find(amos) == (g.NOT_HERE, True)
+    connect(o, eid, person=True, by=amos)
+    o.store.part(boss, amos)                                                             # whoever connected it has left: closed until somebody connects it again
+    assert hears() == [boss] and find(boss) == (g.NOT_HERE, True)
 
 
 def test_the_mailbox_of_the_person(o, eid, fake):
-    """The same connection as the calendar. Only for whoever connected it, in their own chat."""
+    """The same connection as the calendar. Only for those who manage her, in their own chat."""
     boss = o.store.employee(eid)["account"]
     connect(o, eid, person=True, by=boss)
     have = asyncio.run(o.google.tools(eid))
@@ -416,9 +420,9 @@ def test_the_mailbox_of_the_person(o, eid, fake):
     assert not bad and "Gloves" in text and "December invoices" not in text and "You did NOT look" in text
     o.where[eid] = boss, boss
     home = o.building.desk(eid).home
-    assert f"search the mailbox of {THEIRS}" in (home / "work/AGENTS.md").read_text() and "mean theirs" in (home / "SOUL.md").read_text()
+    assert f"search the mailbox of {THEIRS}" in (home / "work/AGENTS.md").read_text() and "mean that one" in (home / "SOUL.md").read_text()
     o.disconnected(eid, person=True)
-    until(lambda: "can't see the mailbox of the person" in (home / "work/AGENTS.md").read_text())
+    until(lambda: "can't see the office's mailbox" in (home / "work/AGENTS.md").read_text())
     assert "whose" not in asyncio.run(o.google.tools(eid))["search_threads"][1].input_schema["properties"]
 
 
@@ -887,11 +891,10 @@ def test_new_email_that_nobody_needs(o, eid, fake):
 
 
 def test_new_email_in_the_mailbox_of_the_person(o, eid, fake):
-    """She watches both mailboxes. What came to a person's own is told to that person alone."""
+    """She watches both mailboxes. Each is told to one person."""
     boss = o.store.employee(eid)["account"]
     o.store._do("insert into people(id,account,name,email,password,created,role) values('amos',?,'Amos','amos@a.example','x',0,'admin')", boss)
     connect(o, eid, person=True, by="amos")
-    o.google.share(eid, "amos", True)
     fake.mail("old@x.example", "From before", theirs=True)
     o.mail(eid)
     theirs = [{"threadId": "t1", "whose": THEIRS}, {"threadId": "t9", "whose": THEIRS}]
@@ -915,7 +918,7 @@ def test_new_email_in_the_mailbox_of_the_person(o, eid, fake):
     fake.mail("Dana <dana@medline.example>", "To her", theirs=False)                          # and her own goes on as before
     o.mail(eid)
     assert o.store.messages(eid, room=boss)[-1]["text"] == "Something for all." and len(o.store.messages(eid, room="amos")) == 1
-    o.store._do("update people set role='user' where id='amos'")                              # no manager any more: nobody hears of it
+    o.store.part(boss, "amos")                                                               # whoever connected it has left: nobody hears of it
     fake.mail("dana@medline.example", "Later", theirs=True)
     o.mail(eid)
     assert len(desk.got) == 7
