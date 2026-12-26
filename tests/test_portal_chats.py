@@ -215,6 +215,32 @@ def use(o, eid, name, where, **args):
     return o.clock.use(eid, name, args, time.time())
 
 
+def test_managers_see_and_cancel_what_is_planned_for_the_others(at):
+    """Reminders and jobs go by the rule of the chats: managers see them all, but not what another manager keeps private, and never another company's."""
+    o, g, eid, web = at
+    (yoni, y), (dana, d) = join(web), join(web, "Dana", "user")
+    me = o.store.employee(eid)["account"]
+    for who, text in ((me, "Mine"), (y, "Yoni's"), (d, "Dana's")):
+        assert not use(o, eid, "plan", (who, who), text=text, job=True, in_minutes=9, email=False)[1]
+    shown = lambda c: {(p["text"], p["whose"]) for p in c.get(f"/api/employees/{eid}").json().get("plans", [])}
+    boss = o.store.person(me)["name"]
+    assert shown(yoni) == {("Mine", boss), ("Yoni's", ""), ("Dana's", "Dana")} and shown(dana) == set()
+    assert all(x in use(o, eid, "plans", (y, y))[0] for x in ("Mine", "Yoni's", "Dana's", "(for Dana)"))
+    in_dana = use(o, eid, "plans", (d, d))[0]
+    assert "Dana's" in in_dana and "Mine" not in in_dana and "Yoni's" not in in_dana                     # not a manager
+    in_group = use(o, eid, "plans", (IN_ROOM, y))[0]
+    assert "Mine" not in in_group and "Dana's" not in in_group                                           # others read along
+    n = {p["text"]: p["id"] for p in o.store.plans(eid)}
+    assert use(o, eid, "cancel_plan", (d, d), id=n["Mine"])[1] and dana.post(f"/api/employees/{eid}/plans", json={"id": n["Mine"]}).status_code != 200
+    web.post(f"/api/employees/{eid}/private", json={"on": True})
+    assert "Mine" not in use(o, eid, "plans", (y, y))[0] and "Mine" not in {t for t, _ in shown(yoni)}
+    assert use(o, eid, "cancel_plan", (y, y), id=n["Mine"])[1] and yoni.post(f"/api/employees/{eid}/plans", json={"id": n["Mine"]}).status_code == 400
+    o.store.say(eid, "person", "Secret", room=me)
+    web.post(f"/api/employees/{eid}/private", json={"on": False})
+    assert "Mine" not in {t for t, _ in shown(yoni)}                                                     # planned while it was private
+    assert not use(o, eid, "cancel_plan", (y, y), id=n["Dana's"])[1] and "Dana's" not in {p["text"] for p in o.store.plans(eid)}
+
+
 def test_what_is_planned_stays_where_it_was_asked(at):
     o, g, eid, web = at
     yoni, y = join(web)
@@ -226,9 +252,11 @@ def test_what_is_planned_stays_where_it_was_asked(at):
     for where, text in (((me, me), "Mine"), ((y, y), "Yoni's"), ((IN_ROOM, me), "Everyone's")):
         assert not use(o, eid, "plan", where, text=text, job=False, in_minutes=1, email=False)[1]
     shown = lambda c: {p["text"] for p in c.get(f"/api/employees/{eid}").json()["plans"]}
+    web.post(f"/api/employees/{eid}/private", json={"on": True})
+    yoni.post(f"/api/employees/{eid}/private", json={"on": True})
     assert shown(web) == {"Mine", "Everyone's"} and shown(yoni) == {"Yoni's", "Everyone's"}
     listed = use(o, eid, "plans", (y, y))[0]
-    assert "Yoni's" in listed and "Mine" not in listed and "Everyone's" not in listed
+    assert "Yoni's" in listed and "Mine" not in listed and "Everyone's" in listed
     mine = next(p["id"] for p in o.store.plans(eid) if p["text"] == "Mine")
     assert use(o, eid, "cancel_plan", (y, y), id=mine)[1] and yoni.post(f"/api/employees/{eid}/plans", json={"id": mine}).status_code == 400
     o.ring(False, time.time() + 100)

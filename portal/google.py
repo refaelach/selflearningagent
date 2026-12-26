@@ -43,7 +43,10 @@ PERSON = "+person"                         # after an employee's id: the connect
 PERSON_SCOPES = {"calendar": SCOPES["calendar"], "mail": ["gmail.readonly"]}      # in the mailbox Google itself allows nothing but reading
 LOOKS = {"search_threads", "get_thread", "get_message", "list_labels"}             # what there is to do in it
 WHOSE = {"calendar": ("calendar", "of the person you look after it for."), "mail": ("mailbox", "of the person you work for, only to read.")}
-NOT_HERE = ("You did NOT look: this mailbox is open only in the private chat of the person it belongs to. Say so in one line, and tell nothing about what is in it.")
+NOT_HERE = ("You did NOT look: this mailbox is open only in the private chat of the person who connected it. Say so in one line, and tell nothing about what is in it. When a manager asks: whoever "
+            "connected it can open it to the other managers too, on your Tools page under “Your email and calendar” (in Hebrew: ״המייל והיומן שלך״).")
+SHARED = "shared mailbox"                  # in `allowed`: whoever connected their mailbox opened it to the other managers
+
 WAIT = 600                                  # seconds a question stays open
 MOST = 60_000                               # letters of one answer from Google that the employee gets
 
@@ -196,6 +199,8 @@ class Google:
         except (KeyError, IndexError, ValueError):
             email = ""
         old = self.store.connection(key)
+        if person and (self.whose(eid) != by or (old or {}).get("email") != email):
+            self.store.allow(eid, SHARED, "ask")               # somebody else's, or another one: nobody opened that to anyone yet
         self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app, "by": by}, key))
         self.forget(eid)
         self._revoke(old)
@@ -232,6 +237,8 @@ class Google:
         key = eid + PERSON if person else eid
         c = self.store.connection(key)
         self.store.disconnect(key)
+        if person:
+            self.store.allow(eid, SHARED, "ask")
         self.forget(eid)
         self._revoke(c)
 
@@ -642,8 +649,26 @@ class Google:
 
     def _its_owner(self, eid: str, key: str) -> bool:
         """Is the employee with whoever connected this mailbox, and with nobody else? Not in a group, not with another manager, and not because an email came in."""
-        by, work = self._open((self.store.connection(key) or {}).get("secret") or "", key).get("by"), self.later.get(eid)
-        return bool(by) and self.alone_with(eid) == by and (work is None or work.asked)
+        by, who, work = self.whose(eid), self.alone_with(eid), self.later.get(eid)
+        return bool(by and who) and (who == by or self.shared(eid) and self._manages(eid, who)) and (work is None or work.asked)
+
+    def whose(self, eid: str) -> str:
+        """The person who connected their own mailbox and calendar here; "" when nobody did."""
+        c = self.store.connection(eid + PERSON)
+        return self._open(c["secret"], c["employee"]).get("by") or "" if c else ""
+
+    def shared(self, eid: str) -> bool:
+        return self.store.may(eid, SHARED) == "always"
+
+    def share(self, eid: str, person: str, on: bool) -> None:
+        """Only whoever it belongs to opens their mailbox to the other managers, and closes it."""
+        if not person or self.whose(eid) != person:
+            raise GoogleError("Only the person who connected this email can change that.")
+        self.store.allow(eid, SHARED, "always" if on else "ask")
+
+    def _manages(self, eid: str, person: str) -> bool:
+        who, e = self.store.person(person), self.store.employee(eid)
+        return bool(who and e) and who["account"] == e["account"] and who["role"] == "admin"
 
     def _person(self, eid: str) -> str:
         return ((self.store.connection(eid + PERSON) or {}).get("email") or "").lower()

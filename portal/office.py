@@ -53,7 +53,7 @@ class Office:
         self.on, self.put = {}, set()      # the message each employee is answering: {id: message}; who put an emoji on it
         self.google.limited = lambda eid: not self.admin(self.where.get(eid, ("", ""))[1])
         self.google.alone_with = lambda eid: (lambda room, person: person if room == person else "")(*self.where.get(eid, ("", "")))
-        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react, self.outside, self.write_outside)
+        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react, self.outside, self.write_outside, self.planned_elsewhere)
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.whatsapp = whatsapp.WhatsApp(self)
         self.has_computer = set()          # new employees whose computer was started and answered
@@ -359,6 +359,26 @@ class Office:
             out += [{"id": g["id"], "kind": "guest", "name": g["name"], "phone": g["phone"], "with": [g["name"]]} for g in self.store.guests(e["id"])]
             out += [{"id": p["id"], "kind": "user", "with": [p["name"]], "since": since.get(p["id"], 0)} for p in people if p["id"] != person and since.get(p["id"], 0) >= 0]
         return out
+
+    def planned(self, e: dict, person: str) -> list:
+        """What is planned in the conversations this person may read, with whose it is ("" = their own, or a group's). What was planned while a chat was private stays theirs."""
+        person = person or e["account"]
+        names, since = {p["id"]: p["name"] for p in self.store.people(e["account"])}, {r["id"]: r.get("since", 0) for r in self.rooms(e, person)}
+        def seen(p):
+            if p["room"] == person or self.admin(person) and p["room"].startswith(("group:", "guest:")):
+                return True
+            opened = since.get(p["room"])
+            return opened is not None and (not opened or p["created"] > (self.store.message(e["id"], opened) or {"created": time.time()})["created"])
+        return [{**p, "whose": names.get(p["room"], "") if p["room"] != person else ""} for p in self.store.plans(e["id"]) if seen(p)]
+
+    def planned_elsewhere(self, eid: str) -> list:
+        """The same for the employee, when somebody who manages it asks in their own private chat: what is planned in other conversations."""
+        room, person = self.where.get(eid, ("", ""))
+        e = self.store.employee(eid)
+        room, person = room or e["account"], person or e["account"]
+        if room != person or eid in self.google.later or not self.admin(person):
+            return []
+        return [{**p, "whose": p["whose"] or "a group"} for p in self.planned(e, person) if p["room"] != room]
 
     def chats(self, e: dict, person: str) -> list:
         """The same as a list to choose from: with the last thing said in each and whether it is new. Their own first, then by what happened last."""

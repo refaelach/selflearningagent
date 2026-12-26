@@ -976,6 +976,23 @@ def test_a_voice_message_is_answered_like_any_other(at, ears):
     assert len(o.talk(eid)) == before
 
 
+def test_it_gets_ready_while_we_wait_for_more(at, ears):
+    """A message is taken in only when nothing more is coming. Until then: awake, "typing", and the recording is already words."""
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    ears[b"one"], woken = "Call the bank", []
+    o.wake = woken.append
+    m = g.message(MAYA, type="voice", media=SOUND)
+    g.media[f"/v1/messages/{m['seq']}/media"] = b"one"
+    g.calls.clear()
+    assert deliver(web, m) == 200
+    until(lambda: ears.asked)
+    assert woken == [eid] and any(path.endswith("/typing") for _, path in g.calls) and o.store.new_came()       # and nothing was handed over yet
+    assert deliver(web, m) == 200                                       # the service sends it again
+    turn(o)
+    assert len(ears.asked) == 1 and woken == [eid] and [x["text"] for x in o.talk(eid) if x["who"] == "person"][-1] == "🎤 Call the bank"
+
+
 def test_a_stranger_is_not_listened_to(at, ears):
     o, g, eid, web = at
     connect(o, g, web, eid)

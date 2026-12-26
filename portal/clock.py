@@ -48,7 +48,7 @@ TOOLS = [
       "days": {"type": "array", "items": {"type": "string", "enum": list(DAYS)}, "description": "Only for repeat = week: on which days."},
       "email": {"type": "boolean", "description": "It is also emailed to them, if you have an email address. false only when they don't want that."}},
      ["text", "job"]),
-    ("plans", "Everything you have planned in this conversation, with the number and the next time of each, and what time it is now.", {}, []),
+    ("plans", "Everything you have planned in this conversation, and for a manager in their private chat also what is planned for the others, with the number and the next time of each, and what time it is now.", {}, []),
     ("earlier", "Finds what was said before in this same conversation, also weeks ago. Use it when they mean something that you can't see any more. It never shows "
      "your conversations with others.",
      {"words": {"type": "string", "description": "A few words that were probably used, in the language of the conversation. Best names and things, not whole sentences."}}, ["words"]),
@@ -124,13 +124,14 @@ def people(text: str) -> str:
 
 
 class Clock:
-    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None, outside=None, write_outside=None):
+    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None, outside=None, write_outside=None, others=lambda eid: ()):
         """room: the conversation the employee is in now: what is planned there is of no concern to the others. leave: messages of these channels it never gets back.
         aside(employee, text): writes to somebody in a group privately -> whether that was possible. elsewhere(employee, text, group, files): writes in a group -> (what to
         tell the employee, did it go wrong). react(employee, emoji): the same for an emoji on the message it is answering.
-        outside(employee, who), write_outside(employee, who, text, files): the same for conversations with people from outside"""
+        outside(employee, who), write_outside(employee, who, text, files): the same for conversations with people from outside.
+        others(employee): what is planned in other conversations and whoever is talking to it now may see"""
         self.store, self.busy_alone, self.room, self.leave, self.aside, self.elsewhere, self.react = store, busy_alone, room, leave, aside, elsewhere, react
-        self.outside, self.write_outside = outside, write_outside
+        self.outside, self.write_outside, self.others = outside, write_outside, others
 
     def zone(self, eid: str) -> ZoneInfo:
         return ZoneInfo(self.store.employee(eid)["profile"].get("tz") or "UTC")
@@ -145,7 +146,9 @@ class Clock:
         room = self.room(eid) or self.store.employee(eid)["account"]
         here = [p for p in self.store.plans(eid) if p["room"] == room]
         if name == "plans":
-            return "\n".join([clock, *(self.line(p, tz) for p in here)] + ["Nothing is planned."] * (not here)), False
+            more = self.others(eid)
+            return "\n".join([clock, *(self.line(p, tz) for p in here)] + ["Nothing is planned."] * (not here and not more)
+                             + ["In other conversations, which this person may see and cancel too:"] * bool(more) + [f"{self.line(p, tz)} (for {p['whose']})" for p in more]), False
         if name == "earlier":
             words = list(dict.fromkeys(re.findall(r"\w{2,}", str(args.get("words") or ""))))[:12]
             found = self.store.look_for(eid, room, words, self.leave) if words else []
@@ -153,7 +156,7 @@ class Clock:
             return "\n".join(f"[{self.says(m['created'], tz)}, {'you' if m['who'] == 'employee' else m['writer'] or they}] {' '.join(m['text'].split())[:700]}" for m in found) or NOTHING, False
         if name == "cancel_plan":
             n = int(args.get("id") or 0)
-            return ("Cancelled.", False) if n in [p["id"] for p in here] and self.store.unplan(eid, n) else (NOT_THERE, True)
+            return ("Cancelled.", False) if n in [p["id"] for p in [*here, *self.others(eid)]] and self.store.unplan(eid, n) else (NOT_THERE, True)
         if name == "react":
             return self.react(eid, str(args.get("emoji") or "").strip())
         if name == "outside_chats":

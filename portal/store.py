@@ -516,7 +516,7 @@ class Store:
 
     def _made(self, e: dict) -> dict:
         return {**e, "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
-                "folders": self.folders(e["account"], e["id"]), "internet": self.may(e["id"], "internet") != "off",
+                "folders": self.folders(e["account"], e["id"]), "mail_shared": self.may(e["id"], "shared mailbox") == "always", "internet": self.may(e["id"], "internet") != "off",
                 "whatsapp": bool(self.phones(e["id"]))}
 
     def employee(self, eid: str, account: str = None):
@@ -749,9 +749,9 @@ class Store:
         """chat: only of this phone."""
         self._do("update phones set trouble=? where employee=? and (chat=? or ?='')", what, eid, chat, chat)
 
-    def came(self, line: str, seq: int, chat: str, message: dict) -> None:
-        """The same one twice is one."""
-        self._do("insert or ignore into came(line,seq,chat,message,at) values(?,?,?,?,?)", line, seq, chat, json.dumps(message, ensure_ascii=False), time.time())
+    def came(self, line: str, seq: int, chat: str, message: dict) -> bool:
+        """The same one twice is one. -> is it new?"""
+        return self._do("insert or ignore into came(line,seq,chat,message,at) values(?,?,?,?,?)", line, seq, chat, json.dumps(message, ensure_ascii=False), time.time()).rowcount > 0
 
     def new_came(self) -> list:
         return [{**c, "message": json.loads(c["message"])} for c in self._all("select * from came where done=0 order by line, seq")]

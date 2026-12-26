@@ -252,6 +252,7 @@ class WhatsApp:
         self.office, self.store, self.settings, self.ask = office, office.store, office.settings, ask
         self.lock, self.wake, self.busy = threading.RLock(), threading.Event(), set()
         self.talks = {}                                    # (employee, group) -> when it last talked with someone there
+        self.hearing = {}                                  # (line, seq) -> held while it is being heard
         self.words = {}                                    # (line, seq) -> what was said in a voice message, lately
         self.calls = {}                                    # (employee, group, person) -> when that person last called it there
         self.codes, self.tries, self.told = {}, {}, {}     # code -> (employee, person, until); (line, phone) -> when it was answered; stranger -> when it was told
@@ -401,8 +402,21 @@ class WhatsApp:
         """From the gateway, already checked. Saved: only then does the gateway hear that it arrived."""
         if type(m.get("seq")) is not int or not isinstance(m.get("chat_id"), str) or not isinstance(m.get("text"), (str, type(None))):
             raise ValueError("Not a valid message.")
-        self.store.came(line, m["seq"], m["chat_id"], m)
+        new = self.store.came(line, m["seq"], m["chat_id"], m)
         self.wake.set()
+        if new and time.time() - self.when(m) < 120:
+            threading.Thread(target=self.get_ready, args=(line, m), daemon=True).start()
+
+    def get_ready(self, line: str, m: dict) -> None:
+        """While we wait whether there is more: they see that the employee is writing, it wakes up, and a voice message is already being heard."""
+        try:
+            p = self.store.phone_of(line, m["chat_id"]) if m.get("chat_type") != "group" else None
+            if p:
+                self.office.wake(p["employee"])
+                self.typing(line, m["chat_id"])
+            self.spoken(line, m["chat_id"], m)
+        except Exception as e:
+            print(f"whatsapp get ready: {e!r}"[:300], flush=True)         # it is all done again when it is taken in
 
     def catch_up(self) -> None:
         """What was sent while we were off, and never got here."""
@@ -431,6 +445,7 @@ class WhatsApp:
     def _handle(self, line: str, chat: str, all_: list) -> None:
         try:
             self.handle(line, chat, [c["message"] for c in all_])
+            print(f"whatsapp in {line}: taken in after {time.time() - all_[0]['at']:.1f}s, {sum(c['message'].get('type') in ('voice', 'audio') for c in all_)} spoken", flush=True)
         except Exception as e:
             print(f"whatsapp in: {e!r}"[:300], flush=True)
         finally:
@@ -478,6 +493,14 @@ class WhatsApp:
     def hear(self, e: dict, line: str, m: dict, room: str) -> str:
         """What was said in a voice message, or "" when it can't be made out. The recording itself is not kept."""
         at = (line, m.get("seq"))
+        with self.lock:
+            one = self.hearing.setdefault(at, threading.Lock())
+            for old in list(self.hearing)[:-200]:
+                self.hearing.pop(old, None)
+        with one:                                          # once, however many ask for it
+            return self._hear(e, line, m, room, at)
+
+    def _hear(self, e: dict, line: str, m: dict, room: str, at: tuple) -> str:
         if at not in self.words:
             media = m.get("media") or {}
             try:
@@ -943,7 +966,7 @@ class WhatsApp:
             self.store.owe(p, mid)
 
         def run():
-            typing = 0
+            typing, began = 0, time.time()
             while not self.office.closing.is_set():
                 if time.time() - typing > 9:
                     typing = time.time()
@@ -956,6 +979,7 @@ class WhatsApp:
                 if part.get("ask", {}).get("status") == "open":
                     self.question(self.store.employee(eid), part["ask"], p)
                 if "done" in part:
+                    print(f"whatsapp out {eid}: answered after {time.time() - began:.1f}s", flush=True)
                     return self.tell(eid, mid, to=p)
         threading.Thread(target=run, daemon=True).start()
 

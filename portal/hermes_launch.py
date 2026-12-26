@@ -67,7 +67,8 @@ def only_files() -> None:
     v["description"] = "The path of the picture on your computer, like /private/receipt.jpg."
 
 
-EVERYDAY = ("mcp__clock__", "mcp__internet__", "mcp__folders__")      # small, and used in any conversation
+EVERYDAY = ("mcp__clock__", "mcp__internet__", "mcp__folders__",      # small, and used in any conversation
+            "mcp__google__search_threads", "mcp__google__get_thread", "mcp__google__list_events")      # asked for most: looking them up first took seconds each time
 
 
 def in_view() -> None:

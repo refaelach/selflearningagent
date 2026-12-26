@@ -334,17 +334,13 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 "knowledge": unquoted(office.fresh(e) + e["knowledge"] + e["shared"]),
                  "how_tos": e["skills"], "made": e["made"],
                 "internet": e["internet"], "strangers": bool(e["strangers"]),
-                "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in planned(e, person)],
+                "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days", "whose")} for p in office.planned(e, person)],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
-                "google": google_of(e) if office.google.client() else None, "books": books_of(e) if office.google.on else None,
+                "google": google_of(e, person) if office.google.client() else None, "books": books_of(e) if office.google.on else None,
                 "signing": office.google.signing.view(e, person) if office.google.signing.on else None}
 
-    def planned(e: dict, person: str) -> list:
-        """What somebody planned in a conversation of their own is nobody else's business."""
-        return [p for p in store.plans(e["id"]) if p["room"] == person or p["room"].startswith(("group:", "guest:"))]
-
     def cancel_plan(request, body, account, e):
-        if not (body.get("id") in [p["id"] for p in planned(e, account["person"])] and store.unplan(e["id"], body["id"])):
+        if not (body.get("id") in [p["id"] for p in office.planned(e, account["person"])] and store.unplan(e["id"], body["id"])):
             raise ValueError("This is no longer planned.")
 
     def internet(request, body, account, e):
@@ -458,14 +454,16 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     # ---- Google ----
 
-    def google_of(e: dict) -> dict:
+    def google_of(e: dict, person: str) -> dict:
+        by = office.google.whose(e["id"])
         checking = "on" in (e["google"], e["their_calendar"]) and office.google.look(e["id"])
         return {"status": e["google"], "email": e["google_email"], "checking": checking,
                 "yours": bool(e["google_email"]) and e["google_email"].lower() in (e["company_email"].lower(), (e["their_email"] or "").lower()),
                 "can": hire.works_with_google(e), "down": office.google.down.get(e["id"], []), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], ""),
                 "powers": office.google.powers(e["id"], hire.works_with_google(e) + ["calendar"] * bool(hire.looks_after(e)), bool(hire.looks_after(e, "mail"))),
                 "like": hire.address((e["profile"] or e["answers"]).get("name", ""), e["company_email"]),
-                "theirs": {"status": e["their_calendar"], "email": e["their_email"], "can": e["their_can"] or []}}
+                "theirs": {"status": e["their_calendar"], "email": e["their_email"], "can": e["their_can"] or [], "mine": bool(by) and by == person, "shared": office.google.shared(e["id"]),
+                           "whose": (store.person(by) or {}).get("name", "") if by else "", "alone": sum(p["role"] == "admin" for p in store.people(e["account"])) < 2}}
     said = {}                                  # what went wrong while connecting: the page says it once
 
     def way_back(request) -> str:
@@ -480,6 +478,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise ValueError("This can't be done right now.")
         if what == "allow":
             return office.google.allow(e["id"], str(body.get("power")), str(body.get("how")))
+        if what == "share":
+            office.google.share(e["id"], account["person"], body.get("on") is True)
+            return office.new_tools(e["id"])
         if what == "disconnect":
             return office.disconnected(e["id"], body.get("whose") == "theirs")
         return {"go": office.google.begin(e["id"], account["id"], way_back(request), body.get("whose") == "theirs",

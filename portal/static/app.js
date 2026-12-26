@@ -432,7 +432,9 @@ const PAGES = {
       h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect my email and calendar')))];
     return [h('p', {}, h('bdi', {}, mine.email)), g.trouble && !g.checking && g.down.includes('theirs') && refused(e),
       half(g) && [h('p', {}, t(mail ? 'Your calendar isn’t connected yet.' : '{name} sees only your calendar, not your email. Connect again and tick everything.', e)), h('.row', {}, toGoogle(e, 'theirs', 'tools', t(mail ? 'Add my calendar' : 'Add my email')))],
-      mail && h('p', {}, t('In your email {name} can only read. Only you can ask about it, in your own chat.', e)),
+      mail && (mine.mine ? [h('p', {}, t(mine.shared ? 'In your email {name} can only read. You and the other managers can ask about it, each in their own chat.' : 'In your email {name} can only read. Only you can ask about it, in your own chat.', e)),
+        !mine.alone && h('button.power', { role: 'switch', ariaChecked: String(mine.shared), onclick: act(async () => { await api(`employees/${e.id}/google`, { action: 'share', on: !mine.shared }); await route(); }) }, h('span', {}, t('The other managers may ask about my email too')), h('i'))]
+        : h('p', {}, h('bdi', {}, mine.whose || mine.email), ': ', t(mine.shared ? 'This email is open to all managers. You can ask {name} about it in your own chat.' : 'This email is open only to whoever connected it. They can open it to you, here on this page.', e))),
       choices(e, { ...(mail && read && { read }), ...(dates && meet && { meet, cancel }) }, 'google'),
       h('.row.last', {}, unlink(e, 'theirs', t('Disconnect your email and calendar? {name} will no longer see them.', e), route))];
   },
@@ -453,7 +455,7 @@ const PAGES = {
   // What they will do or write at a set time, by themselves.
   reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
     e.plans.length > 0 && [h('h2', {}, t('What is planned')), h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text),
-      h('small', {}, [often(p), new Date(p.due * 1000).toLocaleString(lang, { ...(p.repeat !== 'day' && { weekday: p.repeat === 'week' ? undefined : 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })].filter(Boolean).join(' · ')),
+      h('small', {}, [p.whose, often(p), new Date(p.due * 1000).toLocaleString(lang, { ...(p.repeat !== 'day' && { weekday: p.repeat === 'week' ? undefined : 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })].filter(Boolean).join(' · ')),
       h('button.link', { ariaLabel: `${t('Cancel')}: ${p.text}`, onclick: act(async () => { await api(`employees/${e.id}/plans`, { id: p.id }); await route(); }) }, t('Cancel')))))]],
 };
 const notHers = e => t('This is your own address. {name} needs a separate one: at Google, choose “Use another account” and sign in as {name}.', e);

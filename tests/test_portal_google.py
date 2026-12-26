@@ -11,7 +11,7 @@ pytest.importorskip("mcp")
 pytest.importorskip("cryptography")
 from starlette.testclient import TestClient
 
-from portal import clock, google as g, inbox
+from portal import clock, google as g, hire, inbox
 from portal.app import create
 from tests import portal_script as story
 from tests.fake_google import APPS, HERS, ID, SECRET, THEIRS, FakeGoogle
@@ -95,7 +95,7 @@ def test_the_way_to_google_and_back(o, fake):
         assert r.headers["location"] == f"/#/e/{eid}/tools"
         got = c.get(one).json()["google"]
         assert got == {"status": "on", "email": HERS, "can": list(APPS), "down": [], "checking": False, "trouble": "", "said": "", "yours": False, "powers": dict.fromkeys(("read", "send", "meet", "cancel", "share", "change"), "ask"),
-                       "like": "noa@example.com", "theirs": {"status": None, "email": None, "can": []}}
+                       "like": "noa@example.com", "theirs": {"status": None, "email": None, "can": [], "mine": False, "shared": False, "whose": "", "alone": True}}
         again = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert again.headers["location"] == "/" and fake.forms[0]["code_verifier"]       # each sign-in counts once
         everything = c.get(one).text + c.get(one + "/files").text + c.get("/api/me").text
@@ -350,6 +350,37 @@ def test_only_the_calendar_of_the_person(o, fake):
     assert "no email address of your own yet" in book and f"look after the calendar of {THEIRS}" in book
     o.let_go(eid)
     assert o.store.connection(eid + g.PERSON) is None
+
+
+def test_a_manager_opens_their_mailbox_to_the_others(o, eid, fake):
+    """Closed until whoever connected it opens it, and then only to those who manage this very company."""
+    boss = o.store.employee(eid)["account"]
+    connect(o, eid, person=True, by=boss)
+    def joins(account, email, role):
+        o.store._do("insert into people(id,account,name,email,password,created,role) values(?,?,?,?,?,0,?)", email, account, "Amos", email, "x", role)
+        return email
+    stranger = o.store.employee(hired(o))["account"]
+    amos, dana, other = joins(boss, "amos@a.example", "admin"), joins(boss, "dana@a.example", "user"), joins(stranger, "x@b.example", "admin")
+    def find(room, person=None):
+        o.where[eid] = room, person or room
+        return use(o, eid, "search_threads", query="invoices", whose=THEIRS)
+    assert find(amos) == (g.NOT_HERE, True)
+    for who in (amos, dana, other, ""):
+        with pytest.raises(g.GoogleError):
+            o.google.share(eid, who, True)
+    o.google.share(eid, boss, True)
+    assert "December invoices" in find(amos)[0] and "December invoices" in find(boss)[0]
+    for where in ((dana,), (other,), ("group:1@g.us", amos), ("guest:972", amos), (stranger,)):
+        assert find(*where) == (g.NOT_HERE, True), where
+    o.google.alone(eid, g.Alone())
+    assert find(amos) == (g.NOT_HERE, True)
+    o.google.alone(eid)
+    assert "anyone who manages you" in hire.files(o.store.employee(eid), o.settings, "/w")["work/AGENTS.md"]
+    connect(o, eid, person=True, by=amos)                                                # now it is somebody else's: closed again
+    assert find(boss) == (g.NOT_HERE, True) and not find(amos)[1]
+    o.google.share(eid, amos, True)
+    o.google.disconnect(eid, True)
+    assert not o.google.shared(eid)
 
 
 def test_the_mailbox_of_the_person(o, eid, fake):
