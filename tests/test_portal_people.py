@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("anthropic")
 from starlette.testclient import TestClient
 
-from portal import clock, knowledge as k, night
+from portal import clock, hire, knowledge as k, night
 from portal.app import create
 from portal.store import Store
 from tests.test_portal import hired, office, until
@@ -104,6 +104,27 @@ def test_the_employee_knows_who_is_writing(at):
     yonis = next(p["id"] for p in o.store.people(o.store.employee(eid)["account"]) if p["name"] == "Yoni")
     assert o.who_asked(eid, yonis) == "Yoni, who also manages you," and o.who_asked(eid, o.store.employee(eid)["account"]) == "Maya Levi (the person you work for)"
     assert "Yoni, who also manages you, asked you earlier" in clock.task("Send the brief", "9:00", "Hebrew", o.who_asked(eid, yonis))
+
+
+def test_the_employee_knows_everyone_on_the_users_page_and_whose_mailbox_it_is(at):
+    """She called one manager's mailbox "your email" to the other one: nothing told her who works here, or whose it was."""
+    o, eid, boss, new = at
+    first = o.store.employee(eid)["account"]
+    book = lambda: hire.files(o.store.employee(eid), o.settings, "/w")["work/AGENTS.md"]
+    assert "## The people who work with you here" not in book()                                   # one person: nobody to mix up
+    yoni, dana = joined(boss, new), joined(boss, new, name="Dana", email="dana@example.com", role="user")
+    assert "- Maya Levi: the person you work for, who opened the company here\n- Yoni: manages you too\n- Dana: works here, and does not manage you" in book()
+    boss.post("/api/company", json={"answers": {"you": "Rami Cohen, the owner", "business": "A clinic", "people": "Dana"}})
+    assert [p["name"] for p in yoni.get("/api/people").json()["people"]] == ["Rami Cohen", "Yoni", "Dana"]
+    assert yoni.post("/api/people", json={"action": "name", "name": "Me"}).status_code == 400 and boss.post("/api/people", json={"action": "name", "name": " "}).status_code == 400
+    assert boss.post("/api/people", json={"action": "name", "name": "Rami [boss] Cohen-Levi"}).status_code == 200
+    assert "- Rami boss Cohen-Levi: the person you work for" in book() and hire.boss(o.store.employee(eid)) == "Rami boss Cohen-Levi (the person you work for)"
+    yonis = next(p["id"] for p in o.store.people(first) if p["name"] == "Yoni")
+    for owner, name in ((first, "Rami boss Cohen-Levi"), (yonis, "Yoni")):
+        o.store.connect(eid + "+person", "someone@example.com", ["mail", "calendar"], "", owner)
+        assert f"the mailbox of someone@example.com (it belongs to {name}, and to nobody else here)" in book() and f"the calendar of someone@example.com (it belongs to {name}" in book()
+    other = hired(o)                                                                               # another company's people are not among them
+    assert "Yoni" not in hire.files(o.store.employee(other), o.settings, "/w")["work/AGENTS.md"]
 
 
 def test_the_language_is_that_of_the_message_not_of_the_name():

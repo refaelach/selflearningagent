@@ -5,6 +5,7 @@ A room is one conversation with an employee: the id of a person is their private
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -101,6 +102,12 @@ def _hash(password: str, salt: bytes = None) -> str:
     return salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1).hex()
 
 
+def called(you: str) -> str:
+    """The name in an answer to "What's your name, and what do you do at the company?"."""
+    name = re.sub(r"^(?:hi|hello|היי|שלום)?[\s,]*(?:i'm|i am|my name is|אני|שמי|קוראים לי)\s+", "", str(you or "").strip(), flags=re.I)
+    return " ".join(re.sub(r"[\[\]<>]", " ", re.split(r"[,.;:()\n]|\s[-–—]\s", name)[0]).split())[:40]
+
+
 def chat_of(room: str) -> str:
     """The WhatsApp chat behind a group or somebody from outside; "" for a person's own conversation."""
     return room.partition(":")[2] if room.startswith(("group:", "guest:")) else ""
@@ -120,7 +127,7 @@ class Store:
             shown = self._db.execute("select 1 from sqlite_master where name='shown'").fetchone()
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "paused", ""), ("accounts", "test", ""), ("accounts", "model", ""),
-                                         ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
+                                         ("connections", "person", ""), ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
                                          ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("lines", "ref", ""), ("people", "role", "admin"),
@@ -190,10 +197,18 @@ class Store:
     # ---- the people of a company who can log in: whoever opened it, and those they invited. An admin may do everything, a user has only a conversation of their own. ----
 
     def people(self, account: str) -> list:
-        return self._all("select id, name, email, role, phone, password!='' as joined, id=account as first, created from people where account=? order by first desc, created", account)
+        return [self._named(p) for p in self._all("select id, name, email, role, phone, password!='' as joined, id=account as first, created from people where account=? order by first desc, created", account)]
+
+    def _named(self, p: dict) -> dict:
+        """Whoever opened the company was never asked for a name on the Users page: until they write one there, it is the one from their first answer."""
+        return p if p["name"] or not (a := self._one("select about from accounts where id=?", p["id"])) else {**p, "name": called(a["about"].get("you"))}
+
+    def rename(self, person: str, name: str) -> None:
+        self._do("update people set name=? where id=?", name, person)
 
     def person(self, pid: str):
-        return self._one("select id, account, name, email, role, phone from people where id=?", pid)
+        p = self._one("select id, account, name, email, role, phone from people where id=?", pid)
+        return p and self._named(p)
 
     def name(self, person: str) -> str:
         """"" for whoever opened the company: that is who its employees work for."""
@@ -505,7 +520,7 @@ class Store:
 
     # An employee always comes with what its whole company knows.
     WHO = ("select e.*, a.shared, a.company, a.email as company_email, c.email as google_email, c.can, c.status as google, "
-           "t.email as their_email, t.status as their_calendar, t.can as their_can, b.status as books "
+           "t.email as their_email, t.status as their_calendar, t.can as their_can, b.status as books, t.person as their_person "
            "from employees e join accounts a on a.id=e.account left join connections c on c.employee=e.id "
            "left join connections t on t.employee=e.id||'+person' left join connections b on b.employee=e.account||'+books' ")
 
@@ -515,7 +530,8 @@ class Store:
         return [self._made(e) for e in self._all(self.WHO + "where e.account=? order by e.created", account)]
 
     def _made(self, e: dict) -> dict:
-        return {**e, "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
+        people = [{**p, "name": p["name"] or (called((e["answers"] or {}).get("you")) if p["first"] else "")} for p in self.people(e["account"]) if p["joined"]]
+        return {**e, "people": people, "their_name": next((p["name"] for p in people if p["id"] == e["their_person"]), ""), "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
                 "folders": self.folders(e["account"], e["id"]), "mail_shared": self.may(e["id"], "shared mailbox") == "always", "internet": self.may(e["id"], "internet") != "off",
                 "whatsapp": bool(self.phones(e["id"]))}
 
@@ -796,11 +812,19 @@ class Store:
     def set_google_app(self, sealed: str) -> None:
         self._do("insert or replace into ours values('google',?)", sealed)
 
-    def connect(self, eid: str, email: str, can: list, sealed: str) -> None:
+    def connect(self, eid: str, email: str, can: list, sealed: str, person: str = "") -> None:
         if (self.connection(eid) or {}).get("email") != email:
             self._do("delete from inbox where employee=?", eid)         # another mailbox than before
-        self._do("insert or replace into connections(employee,email,can,secret,created) values(?,?,?,?,?)",
-                 eid, email, json.dumps(can), sealed, time.time())
+        self._do("insert or replace into connections(employee,email,can,secret,created,person) values(?,?,?,?,?,?)",
+                 eid, email, json.dumps(can), sealed, time.time(), person)
+
+    def whose(self, eid: str, person: str) -> None:
+        """person: whoever this mailbox and calendar belong to. Only to call them by name: what may be read goes by what is locked inside."""
+        self._do("update connections set person=? where employee=?", person, eid)
+
+    def of_people(self) -> list:
+        """The mailboxes and calendars of people that don't say yet whose they are."""
+        return [c["employee"] for c in self._all("select employee from connections where employee like '%+person' and person=''")]
 
     def connection(self, eid: str):
         return self._one("select * from connections where employee=?", eid)

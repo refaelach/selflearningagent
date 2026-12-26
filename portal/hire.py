@@ -6,6 +6,7 @@ from pathlib import Path
 from portal import howto, knowledge as k
 from portal.brain import Shape
 from portal.folders import mounts
+from portal.store import called
 
 # Asked once, when the company joins.
 COMPANY = [
@@ -85,9 +86,8 @@ question to the owner that asks for one thing only."""
 
 
 def boss(e: dict, who: str = "the person you work for") -> str:
-    """The person an employee works for, by name, for where others write too. The name is the one they gave at the start."""
-    name = re.sub(r"^(?:hi|hello|היי|שלום)?[\s,]*(?:i'm|i am|my name is|אני|שמי|קוראים לי)\s+", "", str((e.get("answers") or {}).get("you") or "").strip(), flags=re.I)
-    name = " ".join(re.split(r"[,.;:()\n]|\s[-–—]\s", name)[0].split())[:40]
+    """The person an employee works for, by name, for where others write too. The name is the one on the Users page, or the one they gave at the start."""
+    name = next((p["name"] for p in e.get("people") or [] if p["first"]), "") or called((e.get("answers") or {}).get("you"))
     return f"{name} ({who})" if name else who[0].upper() + who[1:]
 
 
@@ -169,7 +169,7 @@ def files(e: dict, settings, work: str) -> dict:
     return {
         "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on", signs(settings)),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
-                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("mail_shared", False)),
+                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("mail_shared", False), e.get("people", []), e.get("their_name") or ""),
         **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
         "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),

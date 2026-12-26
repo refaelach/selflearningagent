@@ -184,9 +184,14 @@ async function users() {
     const box = h('input', { type: 'tel', dir: 'ltr', maxLength: 30, value: p.phone ? '+' + p.phone : '', placeholder: '050-0000000', ariaLabel: t('Phone, for WhatsApp') });
     row.replaceWith(h('form.learned.tel', { onsubmit: act(async () => { await api('people', { action: 'phone', id: p.id, phone: box.value }); await draw(); }) }, box, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); box.focus();
   };
+  const rename = (p, row) => {
+    const box = h('input', { maxLength: 60, required: true, dir: 'auto', value: p.name, ariaLabel: t('Your name') });
+    row.replaceWith(h('form.learned.tel', { onsubmit: act(async () => { await api('people', { action: 'name', name: box.value }); await draw(); }) }, box, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); box.focus();
+  };
   const draw = async () => {
     const all = await api('people');
     list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.name && h('bdi', {}, p.email), p.name && ' ', p.me ? t('This is you') : p.first ? t('Opened the company') : t(ROLES[p.role][0]), !p.joined && ' · ' + t('Invitation open'), p.phone && [' · ', h('bdi', { dir: 'ltr' }, '+' + p.phone)])),
+      p.me && p.first && h('button.link', { onclick: ev => rename(p, ev.currentTarget.closest('.learned')) }, t(p.name ? 'Change name' : 'Add name')),
       h('button.link', { onclick: ev => phone(p, ev.currentTarget.closest('.learned')) }, t(p.phone ? 'Change phone' : 'Add phone')), !p.joined && h('button.link', { onclick: act(() => invite(p.name, p.email, p.role)) }, t('New link')),
       !p.me && !p.first && h('button.link', { onclick: act(async () => { const to = p.role === 'admin' ? 'user' : 'admin'; if (await sure(t(to === 'admin' ? 'Make {name} an admin? They will be able to do everything here.' : 'Make {name} a user? They will only have a chat of their own.', { name: p.name }), t('Change'))) { await api('people', { action: 'role', id: p.id, role: to }); await draw(); } }) }, t(p.role === 'admin' ? 'Make user' : 'Make admin')),
       !p.me && !p.first && h('button.link', { onclick: remove(p, t('Remove {name}? They will be logged out right away.', { name: p.name })) }, t('Remove')))),

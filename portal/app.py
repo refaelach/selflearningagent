@@ -162,12 +162,17 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def people(request, body, account, e):
         """Who can log in here: admins, who may do the same as whoever opened the company, and users, who only have a conversation of their own."""
         role = body.get("role")
-        if body and body.get("action") not in ("remove", "phone") and role not in ("admin", "user"):
+        if body and body.get("action") not in ("remove", "phone", "name") and role not in ("admin", "user"):
             raise ValueError("Not a valid request.")
         if body.get("action") == "role":
             if body.get("id") == account["person"]:
                 raise ValueError("You can’t change this for yourself.")
             return store.role(account["id"], str(body.get("id")), role)
+        if body.get("action") == "name":               # whoever opened the company was never asked; the others have the name of their invitation
+            name = " ".join(re.sub(r"[\[\]<>]", " ", str(body.get("name", ""))).split())
+            if account["person"] != account["id"] or not name or len(name) > 60:
+                raise ValueError("Please fill in a name.")
+            return store.rename(account["person"], name)
         if body.get("action") == "phone":
             if store.expect(account["id"], str(body.get("id")), number(body.get("phone"))):
                 return None

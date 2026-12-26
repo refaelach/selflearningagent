@@ -42,7 +42,7 @@ DRIVE = "https://www.googleapis.com/drive/v3/files"
 PERSON = "+person"                         # after an employee's id: the connection to the person's own calendar and mailbox
 PERSON_SCOPES = {"calendar": SCOPES["calendar"], "mail": ["gmail.readonly"]}      # in the mailbox Google itself allows nothing but reading
 LOOKS = {"search_threads", "get_thread", "get_message", "list_labels"}             # what there is to do in it
-WHOSE = {"calendar": ("calendar", "of the person you look after it for."), "mail": ("mailbox", "of the person you work for, only to read.")}
+WHOSE = {"calendar": ("calendar", "of the person you look after it for: your handbook says who."), "mail": ("mailbox", "that was opened to you, only to read: your handbook says whose it is.")}
 NOT_HERE = ("You did NOT look: this mailbox is open only in the private chat of the person who connected it. Say so in one line, and tell nothing about what is in it. When a manager asks: whoever "
             "connected it can open it to the other managers too, on your Tools page under “Your email and calendar” (in Hebrew: ״המייל והיומן שלך״).")
 SHARED = "shared mailbox"                  # in `allowed`: whoever connected their mailbox opened it to the other managers
@@ -142,6 +142,9 @@ class Google:
         for table, column, id, owner, sealed in self.store.locked():
             if (got := self._inside(sealed)) and "owner" not in got:
                 self.store.lock_again(table, column, id, self._seal(got, owner), sealed)
+        for key in self.store.of_people():
+            if by := self.whose(key.removesuffix(PERSON)):
+                self.store.whose(key, by)
 
     # ---- connecting ----
 
@@ -201,7 +204,7 @@ class Google:
         old = self.store.connection(key)
         if person and (self.whose(eid) != by or (old or {}).get("email") != email):
             self.store.allow(eid, SHARED, "ask")               # somebody else's, or another one: nobody opened that to anyone yet
-        self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app, "by": by}, key))
+        self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app, "by": by}, key), by if person else "")
         self.forget(eid)
         self._revoke(old)
 

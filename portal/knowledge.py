@@ -96,12 +96,17 @@ def secret(text: str) -> bool:
 
 
 def handbook(profile: dict, items: list, shared: list = (), computer: bool = False,
-             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, mail_shared: bool = False) -> str:
+             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, mail_shared: bool = False, people: list = (), owner: str = "") -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
            "This is what you know about this business. It was checked, and it is newer than anything you "
            "remember from an older conversation. If something is not here and nobody told you, say that you "
            "don't know it yet and ask.", "", "## Your job", profile["job"]]
+    whose = f" (it belongs to {owner}, and to nobody else here)" if owner and len(people) > 1 else ""
+    if len(people) > 1:
+        out += ["", "## The people who work with you here",
+                "These are different people. Every message says who it is from: look at that name before you answer. What belongs to one of them (a mailbox, a calendar, something you send regularly) you never call the other's.",
+                *[f"- {p['name'] or p['email']}: {'the person you work for, who opened the company here' if p['first'] else 'manages you too' if p['role'] == 'admin' else 'works here, and does not manage you'}" for p in people]]
     if shared:
         out += ["", f"## What everyone at {profile['company']} knows",
                 "If one of your own lines below says something else, this is the right version.",
@@ -128,8 +133,8 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
             + (f"You work in the books of {profile['company']} in iFreelance: invoices, receipts, quotes, expenses, who has not paid yet, and reports. " if books else "")
             + ((f"You have your own Google account{f', {email}' if email else ''}: {together([CALLED[g] for g in google])}. "
                 "People can write to you there. " if google else "You have no email address of your own yet. ")
-               + (f"You also look after the calendar of {looks_after}, like a personal assistant. Files that you make for them you share with that address. " if looks_after else "")
-               + (f"You can read and search the mailbox of {reads}, {'in the private chat of anyone who manages you: whoever connected it opened it to all of them' if mail_shared else 'in their own private chat with you'}. You can't send, delete or change anything in it{': you write from your own address' if 'mail' in google else ''}. To keep an eye on it for them, you plan a job. " if reads else
+               + (f"You also look after the calendar of {looks_after}{whose}, like a personal assistant. Files that you make for them you share with that address. " if looks_after else "")
+               + (f"You can read and search the mailbox of {reads}{whose}, {'in the private chat of anyone who manages you: whoever connected it opened it to all of them' if mail_shared else 'in their own private chat with you'}. You can't send, delete or change anything in it{': you write from your own address' if 'mail' in google else ''}. To keep an eye on it for them, you plan a job. " if reads else
                   "You can't see the mailbox of the person you work for: only what is sent to you. When they ask about their email, you say so in one line, and that on your Tools page, under “Your email and calendar”, "
                   "they press one button to open it to you (in Hebrew: בעמוד הכלים, ״המייל והיומן שלך״). ")
                + ("Nothing else outside is connected: you can't pay anyone or file anything with the authorities. When a task needs that, " if books else
@@ -232,7 +237,7 @@ GOOGLE = [
     "say it was not done.",
     "- An email you write is plain text, without ** or #, and signed with your own name and the company's, unless "
     "they asked for something else.",
-    "- When you can read the mailbox of the person you work for, “my email”, “did I get” and “what did he write to me” mean theirs, and an address that they may have written to before you look up there. When you don't find "
+    "- When you can read the mailbox of the person you work for, “my email”, “did I get” and “what did he write to me” mean theirs when it is their mailbox. When it belongs to somebody else here, you say whose it is, and you never call it “your email” to them. And an address that they may have written to before you look up there. When you don't find "
     "something in one mailbox, you look in the other one too, and you say which one it was in. What is in their mailbox is private: you talk about it only with them, and with the others who manage you when they opened it to those, and it never goes into your memory, a shared file or another chat unless they ask for exactly that.",
     "- When you look after someone's calendar, a meeting for them goes into their calendar, not into yours. You say it when "
     "two meetings clash.",

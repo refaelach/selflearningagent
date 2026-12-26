@@ -378,12 +378,12 @@ class Office:
         room, person = room or e["account"], person or e["account"]
         if room != person or eid in self.google.later or not self.admin(person):
             return []
-        return [{**p, "whose": p["whose"] or "a group"} for p in self.planned(e, person) if p["room"] != room]
+        return [{**p, "whose": p["whose"] or ("a group" if chat_of(p["room"]) else "whoever opened the company")} for p in self.planned(e, person) if p["room"] != room]
 
     def chats(self, e: dict, person: str) -> list:
         """The same as a list to choose from: with the last thing said in each and whether it is new. Their own first, then by what happened last."""
         person = person or e["account"]
-        last, new = self.store.lasts(e["id"]), self.store.unseen(e["id"], person, (self.store.person(person) or {}).get("name", ""))
+        last, new = self.store.lasts(e["id"]), self.store.unseen(e["id"], person, self.store.name(person))
         own, *others = [{**r, "last": last[r["id"]] if r["id"] in last and last[r["id"]]["id"] > r.get("since", 0) else None, "new": r["id"] in new} for r in self.rooms(e, person)]
         return [own, *sorted((r for r in others if r["last"]), key=lambda r: -r["last"]["id"])]
 
