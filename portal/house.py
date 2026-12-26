@@ -80,6 +80,8 @@ class House:
             out.append("google_ended")
         elif eid in self.office.google.trouble:
             out.append("google")
+        if e["books"] == "ended":
+            out.append("books_ended")
         if line.get("state") == "off":
             out.append("line")
         elif any(p["trouble"] for p in self.store.phones(eid)):

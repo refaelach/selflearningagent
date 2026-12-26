@@ -375,11 +375,14 @@ const know = (first, paper) => redraw(first, paper, (e, reload) => {
 const TOOLS = ['Email', 'Calendar', 'Files', 'Payroll', 'Invoices'];
 // Tools are what they work with; channels are where people talk to them.
 const GOOGLE = { mail: 'Email', calendar: 'Calendar', drive: 'Drive', docs: 'Docs', sheets: 'Sheets', slides: 'Slides', tasks: 'Tasks', contacts: 'Contacts' };
-const POWERS = { read: 'Read emails and files from outside the company', send: 'Send emails', meet: 'Add and change meetings, and answer invitations', cancel: 'Cancel meetings', share: 'Share files, or stop sharing them', change: 'Change files that others can open too' };
+const POWERS = { read: 'Read emails and files from outside the company', send: 'Send emails', meet: 'Add and change meetings, and answer invitations', cancel: 'Cancel meetings', share: 'Share files, or stop sharing them', change: 'Change files that others can open too',
+  bill: 'Issue invoices, receipts and quotes', expense: 'Record expenses', post: 'Send documents to customers' };
 const toGoogle = (e, whose, then, label, quiet) => h('button.' + (quiet ? 'link' : 'go'), { onclick: act(async () => { location.href = (await api(`employees/${e.id}/google`, { action: 'connect', whose, then })).go; }) }, label);
 const unlink = (e, whose, question, reload) => h('button.link', { onclick: async () => { if (await sure(question, t('Disconnect'))) act(async () => { await api(`employees/${e.id}/google`, { action: 'disconnect', whose }); reload(); })(); } }, t('Disconnect'));
 const newAddress = e => h('p', {}, t('Add {name} in Google Admin, like any new employee, then sign in to Google as {name}.', e), ' ', e.google.like && [t('For example:'), ' ', h('bdi', {}, e.google.like), '. '],
   h('a', { href: 'https://admin.google.com/ac/users', target: '_blank', rel: 'noopener' }, t('Open Google Admin')));
+const switches = (e, powers, where, reload) => Object.entries(powers).map(([k, how]) => { const yes = how === 'always';
+  return h('button.power', { role: 'switch', ariaChecked: String(yes), onclick: act(async () => { await api(`employees/${e.id}/${where}`, { action: 'allow', power: k, how: yes ? 'ask' : 'always' }); reload(); }) }, h('span', {}, t(POWERS[k])), h('i')); });
 // Their own Google account with every app in it, and the calendar of the person they work for.
 function googling(e, reload) {
   const g = e.google, on = g.status === 'on', part = (...x) => h('section.google', {}, ...x); let hers;
@@ -400,12 +403,24 @@ function googling(e, reload) {
     h('.row', {}, kept ? unlink(e, 'theirs', t('Disconnect your calendar? {name} will no longer see it.', e), reload) : toGoogle(e, 'theirs', 'tools', t('Connect my calendar'), !on)));
   const own = Object.keys(g.powers).length > 0 && part(h('h2', {}, t('What {name} does without asking', e)),
     h('p', {}, t('Off: you see it in the chat first and press yes. On: {name} just does it.', e)),
-    Object.entries(g.powers).map(([k, how]) => { const yes = how === 'always';
-      return h('button.power', { role: 'switch', ariaChecked: String(yes), onclick: act(async () => { await api(`employees/${e.id}/google`, { action: 'allow', power: k, how: yes ? 'ask' : 'always' }); reload(); }) }, h('span', {}, t(POWERS[k])), h('i')); }),
+    switches(e, g.powers, 'google', reload),
     g.powers.send && h('p', {}, t('When it starts with an email that came in, only an answer to whoever wrote goes out alone. Anything else waits for your yes.')));
   if (g.said) toast(t(g.said));
   if (g.checking) every(2500, async () => { if (!(await api('employees/' + e.id)).google.checking) { reload(); return false; } });
   return [hers, own, yours];
+}
+// The company's books: connected once, for everyone who works here. The key goes in and never comes out again.
+function bookkeeping(e, reload) {
+  const b = e.books, on = b.status === 'on', part = (...x) => h('section.google', {}, ...x);
+  const email = h('input', { type: 'email', required: true, autocomplete: 'off', dir: 'ltr', value: b.email }), key = h('input', { type: 'password', required: true, autocomplete: 'off', dir: 'ltr' });
+  const form = h('form', { onsubmit: act(async () => { await api(`employees/${e.id}/books`, { action: 'connect', email: email.value, key: key.value }); toast(t('iFreelance is connected.')); reload(); }) },
+    h('label', {}, t('The email you use at iFreelance'), email), h('label', {}, t('API key'), key), h('button.go', {}, t('Connect iFreelance')));
+  if (!on) return [part(h('h2', {}, t('Invoices and expenses')), h('p', {}, t(b.status === 'ended' ? 'iFreelance no longer accepts the key. Connect again to go on.' : '{name} works in your iFreelance: finds who hasn’t paid, issues invoices and receipts, and records expenses from a photo. You see it first and press yes.', e)),
+    !e.alone && h('p', {}, t('Connect once, and everyone who works for you here can use it.')), h('p', {}, h('a', { href: 'https://pwa.ifreelance.co.il/api', target: '_blank', rel: 'noopener' }, t('Get the key at iFreelance'))), form)];
+  return [part(h('h2', {}, t('Invoices and expenses')), h('p', {}, 'iFreelance · ', h('bdi', {}, b.email)), !e.alone && h('p', {}, t('Everyone who works for you here uses it.')),
+    h('p', {}, t('Try: “Who hasn’t paid yet?”')),
+    h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect iFreelance? No one who works for you here will reach the invoices any more.'), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/books`, { action: 'disconnect' }); reload(); })(); } }, t('Disconnect')))),
+  part(h('h2', {}, t('What {name} does in the books without asking', e)), h('p', {}, t('Off: you see it in the chat first and press yes. On: {name} just does it.', e)), switches(e, b.powers, 'books', reload))];
 }
 const notHers = e => t('This is your own address. {name} needs a separate one: at Google, choose “Use another account” and sign in as {name}.', e);
 // Right after hiring: an email address of their own, then your calendar. Both can wait.
@@ -442,10 +457,10 @@ const picker = (then, to) => h('input', { type: 'file', multiple: true, hidden: 
   input.value = '';
 } });
 async function tools(e, paper) {
-  const soon = TOOLS.filter(x => !(e.google && Object.values(GOOGLE).includes(x)));
-  const google = () => e.google ? googling(e, route) : [];
+  const soon = TOOLS.filter(x => !(e.google && Object.values(GOOGLE).includes(x)) && !(e.books && x === 'Invoices'));
+  const google = () => [...(e.books ? bookkeeping(e, route) : []), ...(e.google ? googling(e, route) : [])];
   if (!me.computer) return paper.append(h('.sheet', {}, h('h1', {}, t('Tools')),
-    ...online(e, route), ...planned(e, route), e.google ? google() : h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(soon)));
+    ...online(e, route), ...planned(e, route), ...google(), !e.google && h('p', {}, t('Nothing is connected yet. {name} writes, plans and remembers, and you press send.', e)), big(soon)));
   const files = (fs, redraw, empty, top = '') => {            // a list of files; the first eight, until someone wants all
     const list = h('ul.files'), row = f => h('li', {}, link(f.path, inside(f.path).slice(top.length)), h('small', {}, h('bdi', { dir: 'ltr' }, size(f.size)), ' · ', h('bdi', {}, new Date(f.changed * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' }))),
       h('button.link', { ariaLabel: `${t('Delete')} ${inside(f.path)}`, onclick: async () => { if (await sure(t('Delete “{file}”? No one will be able to open it any more.', { file: inside(f.path) }), t('Delete'))) act(async () => { await api('files', { path: f.path }); await redraw(); })(); } }, t('Delete')));
@@ -580,11 +595,14 @@ const ASKS = { group: ['Do this and answer in the group?', 'Yes'], guest: ['Help
   delete_event: ['Cancel this meeting?', 'Cancel the meeting'], respond_to_event: ['Send this answer to the invitation?', 'Send'], google: ['Google asks', 'Yes'], read: ['Read what came from outside?', 'Yes'],
   share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
-  update_spreadsheet: ['Change this sheet?', 'Change'] };
+  update_spreadsheet: ['Change this sheet?', 'Change'],
+  issue_document: ['Issue this document?', 'Issue'], issue_receipt: ['Issue this receipt?', 'Issue'], record_expense: ['Record this expense?', 'Record'], send_document: ['Send this document?', 'Send'] };
 const WHAT = { to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
   attendees: 'Invited', addedAttendees: 'Also invited', removedAttendeeEmails: 'No longer invited', location: 'Where', timeZone: 'Time zone', allDay: 'All day',
-  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also', asker: 'From', phone: 'Phone' };
-const VALUES = { yes: 'Yes', no: 'No', accepted: 'Coming', declined: 'Not coming', tentative: 'Maybe', reader: 'Read', commenter: 'Read and comment', writer: 'Read and change', anyoneWithLink: 'Everyone who has the link' };
+  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also', asker: 'From', phone: 'Phone',
+  kind: 'Document', customer: 'Customer', supplier: 'Supplier', added: 'New in the books', vatNumber: 'VAT number', address: 'Address', email: 'Email', net: 'Before VAT', vat: 'VAT', total: 'Total', date: 'Date', due: 'To be paid by', paidBy: 'Paid by', paidOn: 'Paid on', bankDetails: 'Bank details', paymentNumber: 'Payment number', reference: 'Reference', remarks: 'Remarks', invoice: 'For invoice', closes: 'The invoice is closed', documentNumber: 'Number', details: 'What for', allocation: 'Allocation number', vatDate: 'In the VAT report of', category: 'Kind of expense', photo: 'Photo' };
+const VALUES = { yes: 'Yes', no: 'No', accepted: 'Coming', declined: 'Not coming', tentative: 'Maybe', reader: 'Read', commenter: 'Read and comment', writer: 'Read and change', anyoneWithLink: 'Everyone who has the link',
+  doc_quote: 'Price quote', doc_order: 'Order', doc_proforma: 'Proforma invoice', doc_delivery_note: 'Delivery note', doc_invoice: 'Tax invoice', doc_credit_invoice: 'Credit invoice', doc_receipt: 'Receipt', doc_invoice_receipt: 'Tax invoice and receipt', paid_cash: 'Cash', paid_cheque: 'Cheque', paid_card: 'Credit card', paid_transfer: 'Bank transfer', paid_paypal: 'PayPal' };
 const NUMBERS = { eventId: 1, outside: 'Outside the company', replyThreadId: 'Answers an email in the same conversation' };   // of no use to a person
 const when = x => {                              // as it was written, with a time zone only when it is not the one here
   const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d:\d\d)(?::[\d.]+)?(Z|[+-]\d\d:\d\d)?)?( .+)?$/.exec(x);
@@ -597,7 +615,7 @@ function askCard(e, a, then, who = '') {       // who: it was put to somebody el
   const [title, yes] = ASKS[a.what.tool] || ['Do this?', 'Yes'], open = a.status === 'open';
   const say = (ok, always) => act(async () => { then(await api(`employees/${e.id}/answer`, { id: a.id, yes: ok, always })); if (always) toast(t('From now on without asking. You can change it on the Tools page.')); });
   const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] && !(k === 'outside' && a.what.tool === 'read') ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
-  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }) }[a.status];
+  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: a.what.tool in { issue_document: 1, issue_receipt: 1, record_expense: 1, send_document: 1 } ? 'You said yes, but it isn’t certain that it worked. Look in iFreelance.' : 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }) }[a.status];
   return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(who ? { yes: 'Yes', no: 'No' }[a.status] || '' : said))),
     h('dl', {}, a.what.about && Object.entries(a.what.about).filter(([, v]) => v).map(([k, v]) => row(k, v)), a.what.lines.map(([k, v]) => row(k, v))),
     a.what.text && h('.letter', { dir: 'auto' }, a.what.text),

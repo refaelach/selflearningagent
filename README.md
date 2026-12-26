@@ -117,6 +117,14 @@ before reading what someone outside the company sent. We answer it with Google's
 allowed. Where a company's administrator allows no "always", every single one is still asked. When an email that came in sets it off, only an answer to
 whoever wrote goes out alone; everything else waits.
 
+**Invoices and expenses** (`portal/books.py`): iFreelance, an Israeli bookkeeping system, through its own API (reference 5.2). A company connects its account
+once on the Tools page, with an email and an API key, and everyone who works for it there can use it; an employee never gets the key. Looking things up
+(documents, who has not paid, customers, items, reports) is free for those who manage the employee. Issuing a document or a receipt, recording an expense with
+its photo, and emailing a document wait for a yes, like email. Totals and VAT are worked out in code, and after the yes exactly what was shown is sent. When no answer
+comes back it says that it doesn't know, and never sends it a second time by itself. An email from outside opens nothing here. Left out on purpose: deleting, users, passwords, card terminals,
+backups. Not there yet, because the reference is not clear enough for a legal document: credit invoices, discounts, tax withheld by a customer. The reference has no call to ask for an allocation number
+(מספר הקצאה) and none that files a report with the Tax Authority. Tested against a stand-in (`tests/fake_ifreelance.py`), also with the real Hermes. **Not tried with a real iFreelance account yet.**
+
 **New email** (`portal/inbox.py`): the portal looks in the employee's own inbox once a minute, without the model. When something came in, the
 employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
 the message until someone presses yes, for days if need be. Newsletters and notices are left out. At most 40 times a day, so strangers can't run up the bill.

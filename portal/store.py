@@ -476,9 +476,9 @@ class Store:
 
     # An employee always comes with what its whole company knows.
     WHO = ("select e.*, a.shared, a.company, a.email as company_email, c.email as google_email, c.can, c.status as google, "
-           "t.email as their_email, t.status as their_calendar "
+           "t.email as their_email, t.status as their_calendar, b.status as books "
            "from employees e join accounts a on a.id=e.account left join connections c on c.employee=e.id "
-           "left join connections t on t.employee=e.id||'+person' ")
+           "left join connections t on t.employee=e.id||'+person' left join connections b on b.employee=e.account||'+books' ")
 
     def employees(self, account: str = None) -> list:
         if account is None:

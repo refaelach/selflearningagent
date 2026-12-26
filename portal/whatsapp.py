@@ -32,6 +32,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from portal import hire, knowledge as k, outside, voice
+from portal.books import OURS as BOOKS
 from portal.brain import BrainError, Shape
 from portal.store import chat_of
 
@@ -90,16 +91,20 @@ ASKS = {"send_message": "Send this email?", "create_event": "Add this meeting?",
         "respond_to_event": "Send this answer to the invitation?", "google": "Google asks", "read": "Read what came from outside?", "share_file": "Share this file?",
         "stop_sharing": "Stop sharing this file?", "copy_file": "Copy this file?", "update_file": "Change this file?", "update_doc": "Change this document?",
         "update_presentation": "Change this presentation?", "update_values": "Write in this sheet?", "append_values": "Add to this sheet?",
-        "update_formulas": "Write in this sheet?", "group": "Do this and answer in the group?", "guest": "Help with this and answer them?", "update_spreadsheet": "Change this sheet?"}
+        "update_formulas": "Write in this sheet?", "group": "Do this and answer in the group?", "guest": "Help with this and answer them?", "update_spreadsheet": "Change this sheet?",
+        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?"}
 WHAT = {"to": "To", "cc": "Cc", "bcc": "Bcc", "subject": "Subject", "files": "Files", "summary": "Title", "title": "Title", "start": "Starts", "startTime": "Starts",
         "end": "Ends", "endTime": "Ends", "attendees": "Invited", "addedAttendees": "Also invited", "removedAttendeeEmails": "No longer invited", "location": "Where",
         "timeZone": "Time zone", "allDay": "All day", "addGoogleMeetUrl": "Video link", "recurrenceData": "Repeats", "calendarId": "Calendar", "responseStatus": "Answer",
         "responseComment": "Message", "whose": "Whose calendar", "file": "File", "emailAddress": "With", "who": "With", "permissionId": "With", "outside": "From outside",
-        "role": "They can", "parentId": "Folder", "range": "Cells", "also": "Also", "asker": "From", "phone": "Phone"}
+        "role": "They can", "parentId": "Folder", "range": "Cells", "also": "Also", "asker": "From", "phone": "Phone",
+        "kind": "Document", "customer": "Customer", "supplier": "Supplier", "added": "New in the books", "vatNumber": "VAT number", "address": "Address", "email": "Email", "net": "Before VAT", "vat": "VAT", "total": "Total", "date": "Date", "due": "To be paid by", "paidBy": "Paid by", "paidOn": "Paid on", "bankDetails": "Bank details", "paymentNumber": "Payment number", "reference": "Reference", "remarks": "Remarks", "invoice": "For invoice", "closes": "The invoice is closed", "documentNumber": "Number", "details": "What for", "allocation": "Allocation number", "vatDate": "In the VAT report of", "category": "Kind of expense", "photo": "Photo"}
 VALUES = {"yes": "Yes", "no": "No", "accepted": "Coming", "declined": "Not coming", "tentative": "Maybe", "reader": "Read", "commenter": "Read and comment",
-          "writer": "Read and change", "anyoneWithLink": "Everyone who has the link"}
+          "writer": "Read and change", "anyoneWithLink": "Everyone who has the link",
+          "doc_quote": "Price quote", "doc_order": "Order", "doc_proforma": "Proforma invoice", "doc_delivery_note": "Delivery note", "doc_invoice": "Tax invoice", "doc_credit_invoice": "Credit invoice", "doc_receipt": "Receipt", "doc_invoice_receipt": "Tax invoice and receipt", "paid_cash": "Cash", "paid_cheque": "Cheque", "paid_card": "Credit card", "paid_transfer": "Bank transfer", "paid_paypal": "PayPal"}
 POWERS = {"read": "Read emails and files from outside the company", "send": "Send emails", "meet": "Add and change meetings, and answer invitations",
-          "cancel": "Cancel meetings", "share": "Share files, or stop sharing them", "change": "Change files that others can open too"}
+          "cancel": "Cancel meetings", "share": "Share files, or stop sharing them", "change": "Change files that others can open too",
+          "bill": "Issue invoices, receipts and quotes", "expense": "Record expenses", "post": "Send documents to customers"}
 NOTES = {"outside": "Outside the company", "replyThreadId": "Answers an email in the same conversation"}
 SAYS = {                            # what this file itself says on WhatsApp: (English, Hebrew)
     "hello": ("Hi, it's {name}. From now on you can also write to me here. This is your own chat with me, the same one as on the site.",
@@ -115,7 +120,8 @@ SAYS = {                            # what this file itself says on WhatsApp: (E
     "yes": ("👍", "👍"), "no": ("OK, nothing was sent or changed.", "בסדר, שום דבר לא נשלח ולא השתנה."),
     "told_no": ("OK. I told them kindly that it won't work out.", "בסדר, עניתי בנימוס שזה לא יסתדר."),
     "sorry_no": ("About “{asked}”: I checked, and unfortunately it won't work out this time. Sorry!", "לגבי “{asked}”: בדקתי, ולצערי זה לא יסתדר הפעם. סליחה!"),
-    "failed": ("Google refused. Nothing was sent or changed.", "גוגל לא אישרו. שום דבר לא נשלח ולא השתנה.")}
+    "failed": ("Google refused. Nothing was sent or changed.", "גוגל לא אישרו. שום דבר לא נשלח ולא השתנה."),
+    "failed_books": ("It didn't work, or it isn't known whether it did. Look in iFreelance before trying again.", "זה לא הצליח, או שלא ברור אם הצליח. כדאי לבדוק ב-iFreelance לפני שמנסים שוב.")}
 HE = {(a or b).replace("\\'", "'"): c.replace("\\'", "'") for a, b, c in re.findall(
     r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", Path(__file__).with_name("static").joinpath("he.js").read_text(encoding="utf-8"), re.M)}
 
@@ -831,7 +837,7 @@ class WhatsApp:
         except ValueError:
             return False
         if not waited and not (a["what"]["tool"] == "group" and said != "no"):       # the answer in the group says it. Otherwise nobody else will say what became of it
-            self.say(e, "told_no" if a["what"]["tool"] == "guest" and said == "no" else now["status"] if now["status"] in ("yes", "no", "failed") else "yes", p)
+            self.say(e, "told_no" if a["what"]["tool"] == "guest" and said == "no" else "failed_books" if now["status"] == "failed" and a["what"]["tool"] in BOOKS else now["status"] if now["status"] in ("yes", "no", "failed") else "yes", p)
             for x in self.store.asks(e["id"], a["message"] - 1):
                 if x["message"] == a["message"] and x["status"] == "open":
                     self.question(e, x, p)

@@ -333,7 +333,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 "internet": e["internet"], "strangers": bool(e["strangers"]),
                 "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in planned(e, person)],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
-                "google": google_of(e) if office.google.client() else None}
+                "google": google_of(e) if office.google.client() else None, "books": books_of(e) if office.google.on else None}
 
     def planned(e: dict, person: str) -> list:
         """What somebody planned in a conversation of their own is nobody else's business."""
@@ -391,6 +391,26 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def strangers(request, body, account, e):
         """Does the employee answer people from outside who write to its number?"""
         store.update(e["id"], strangers="1" if body.get("on") is True else "")
+
+    # ---- the company's books, one connection for everyone who works there (portal/books.py) ----
+
+    def books_of(e: dict) -> dict:
+        c = store.connection(e["account"] + "+books") or {"status": "", "email": ""}
+        return {"status": c["status"], "email": c["email"], "powers": office.google.powers(e["id"], ["books"]) if c["status"] == "on" else {}}
+
+    def books(request, body, account, e):
+        if not office.google.on:
+            raise Refused(404, "Not found.")
+        what = body.get("action")
+        if what == "allow":
+            if body.get("power") not in books_of(e)["powers"]:
+                raise ValueError("This can't be changed.")
+            return office.google.allow(e["id"], str(body["power"]), str(body.get("how")))
+        if what == "disconnect":
+            return office.books(e["account"])
+        if what != "connect" or not str(body.get("key") or "").strip():
+            raise ValueError("Fill in the email you use at iFreelance, and the key from their page.")
+        office.books(e["account"], str(body.get("email") or ""), str(body["key"]))
 
     # ---- Google ----
 
@@ -598,6 +618,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/rooms", api(lambda r, b, a, e: office.chats(e, a["person"]), user=True)),
         Route(one + "/waiting", api(take_back, user=True), methods=["POST"]),
         Route(one + "/google", api(google), methods=["POST"]),
+        Route(one + "/books", api(books), methods=["POST"]),
         Route(one + "/plans", api(cancel_plan), methods=["POST"]),
         Route(one + "/internet", api(internet), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),

@@ -857,7 +857,7 @@ class Office:
         """What the employee has to know before it answers: what became of the things it prepared."""
         last = [m["created"] for m in self.store.messages(eid, limit=40, room=room) if m["who"] == "person" and m["id"] < asked]
         had = self.store.pressed(eid, last[-1] if last else 0, room)
-        how = {"yes": "they pressed yes and it was done", "no": "they pressed no, it was not done", "failed": "they pressed yes, but Google refused, it was NOT done",
+        how = {"yes": "they pressed yes and it was done", "no": "they pressed no, it was not done", "failed": "they pressed yes, but it did not work: look before you try again",
                "told": "it was answered by what they had you write to that person"}
         return "".join(f"[From the page: {a['what']['tool']} {json.dumps(dict(a['what']['lines'][:3]), ensure_ascii=False)}: {how.get(a['status'], a['status'])}.]\n" for a in had) + "\n" * bool(had)
 
@@ -874,6 +874,16 @@ class Office:
         """Google is closed at once, also in the middle of an answer."""
         self.google.disconnect(eid, person)
         self.new_tools(eid)
+
+    def books(self, account: str, email: str = "", key: str = "") -> None:
+        """The company's books are connected, or without a key disconnected: for everyone who works for it here."""
+        if key:
+            self.google.books.connect(account, email, key)
+        else:
+            self.google.books.disconnect(account)
+        for e in self.store.employees(account):
+            if e["status"] == "working":
+                self.new_tools(e["id"])
 
     def new_tools(self, eid: str) -> None:
         """Hermes looks for its tools once, when it starts: so it starts again, after what it is saying now."""

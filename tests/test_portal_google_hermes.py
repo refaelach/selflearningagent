@@ -19,6 +19,7 @@ from portal.settings import Settings
 from tests import portal_script as story
 from tests.fake_bedrock import FakeBedrock
 from tests.fake_google import SECRET, FakeGoogle
+from tests.fake_ifreelance import EMAIL, KEY, FakeBooks
 from tests.test_portal import hired, talk, until
 from tests.test_portal_google import LETTER, connect
 
@@ -71,11 +72,20 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
         press(True)
         assert "SENT" in call("send_message", **LETTER)["text"] and len(theirs.did("send_message")) == 1
         assert [a["status"] for a in o.store.asks(eid)] == ["no", "yes"]
+        o.google.books.send = theirs_books = FakeBooks()                    # the company's books: the same gate, the same yes
+        o.books(o.store.employee(eid)["account"], EMAIL, KEY)
+        until(lambda: '"books"' in (o.building.desk(eid).home / "config.yaml").read_text())
+        books = lambda name, **a: talk(o, eid, f"CALL mcp__books__{name} {json.dumps(a)}")["text"]
+        assert "2 open invoices" in books("unpaid_invoices")
+        assert "# The company's books" in "\n".join(b["text"] for b in fake.requests[-1]["system"])
+        press(True)
+        assert "Issued: invoice" in books("issue_document", kind="invoice", customer="Dana Cohen", lines=[{"item": "3608", "description": "Consulting", "quantity": 1}])
+        assert theirs_books.did("NewDoc")[0]["Total"] == "590.00"
         home = o.building.desk(eid).home
         files = b"".join(p.read_bytes() for p in home.rglob("*") if p.is_file() and not p.is_symlink())
         env = Path(f"/proc/{o.building.desk(eid).process.pid}/environ").read_bytes()
         seen = files + env + json.dumps(fake.requests).encode()
-        assert not any(x in seen for x in (b"access-1", b"refresh-1", SECRET.encode(), b"k" * 32))      # she never has the keys
+        assert not any(x in seen for x in (b"access-1", b"refresh-1", SECRET.encode(), b"k" * 32, KEY.encode()))      # she never has the keys
     finally:
         o.close()
         fake.close()

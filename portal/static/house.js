@@ -1,6 +1,6 @@
 'use strict';
 // For us, who run this business, with a login of our own: the customers, their employees and our WhatsApp numbers. Numbers and states, never what was said.
-const TROUBLES = { hire: 'Getting ready didn’t work', answers: 'Answers that failed since yesterday: {n}', google_ended: 'Google has to be connected again', google: 'Google doesn’t work', line: 'The WhatsApp number is disconnected',
+const TROUBLES = { hire: 'Getting ready didn’t work', answers: 'Answers that failed since yesterday: {n}', google_ended: 'Google has to be connected again', google: 'Google doesn’t work', books_ended: 'iFreelance has to be connected again', line: 'The WhatsApp number is disconnected',
   phone: 'WhatsApp messages don’t reach someone', night: 'Last night’s learning failed' };
 const LINES = { on: 'Connected', off: 'Disconnected', waiting: 'Waiting for its keys' };
 const DID = { password: 'Made a new password link for {whom}', paused: 'Was put on hold', resumed: 'Was turned back on' };
