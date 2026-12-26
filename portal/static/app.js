@@ -550,7 +550,7 @@ function pad() {                                 // where to draw with a finger 
   return c;
 }
 const UNUSABLE = 'This picture can’t be used. Try another one.';
-async function put(what, picture) {              // what: mine or stamp. Mine is only ever saved for whoever is logged in
+async function keepArt(what, picture) {              // what: mine or stamp. Mine is only ever saved for whoever is logged in
   if (!picture) throw Error(t(what === 'mine' ? 'There is no signature on it yet.' : UNUSABLE));
   const body = await new Promise(done => picture.toBlob(done, 'image/png')); let r;
   try { r = await fetch('/api/signature?what=' + what, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }); } catch { throw Error(t('No connection. Try again.')); }
@@ -559,12 +559,12 @@ async function put(what, picture) {              // what: mine or stamp. Mine is
 }
 function fromPicture(what, label, after) {
   const pick = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => {
-    try { let art = null; try { art = await lift(pick.files[0]); } catch { throw Error(t(UNUSABLE)); } if (!art) throw Error(t(UNUSABLE)); await put(what, art); await after(); } catch (x) { toast(x.message); } pick.value = ''; } });
+    try { let art = null; try { art = await lift(pick.files[0]); } catch { throw Error(t(UNUSABLE)); } if (!art) throw Error(t(UNUSABLE)); await keepArt(what, art); await after(); } catch (x) { toast(x.message); } pick.value = ''; } });
   return [h('button.link', { type: 'button', onclick: () => pick.click() }, t(label)), pick];
 }
 function drawOne(after, ...more) {
   const c = pad();
-  return [h('p.soft', {}, t('Draw it here, with a finger or the mouse.')), c, h('.row', {}, h('button.go', { onclick: act(async () => { await put('mine', cut(c)); await after(); }) }, t('Save signature')),
+  return [h('p.soft', {}, t('Draw it here, with a finger or the mouse.')), c, h('.row', {}, h('button.go', { onclick: act(async () => { await keepArt('mine', cut(c)); await after(); }) }, t('Save signature')),
     h('button.link', { onclick: () => c.getContext('2d').clearRect(0, 0, c.width, c.height) }, t('Start over')), fromPicture('mine', 'Use a picture instead', after), ...more)];
 }
 function signing(e) {

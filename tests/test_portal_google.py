@@ -162,7 +162,7 @@ def test_without_a_key_there_is_no_google(tmp_path):
 
 def test_the_tools_are_ours_to_choose(o, eid):
     have = asyncio.run(o.google.tools(eid))
-    assert set(have) == {"search_threads", "get_thread", "create_draft", "send_message", "list_events", "get_event",
+    assert set(have) == {"search_threads", "get_thread", "save_attachments", "create_draft", "send_message", "list_events", "get_event",
                          "create_event", "delete_event", "search_files", "get_file_metadata", "get_file_permissions",
                          "read_file_content", "download_file_content", "create_file", "share_file", "stop_sharing", "update_file", "update_doc",
                          "get_values", "update_values", "read_presentation", "list_tasks", "create_task", "search_contacts"}
@@ -420,7 +420,7 @@ def test_only_the_mailbox_of_the_person(o, fake):
     o.google.set_client(ID, SECRET)
     state = parse_qs(urlparse(o.google.begin(eid, account, "http://x/back", True, by=boss)).query)["state"][0]
     o.connected(o.google.back(account, state), "code-2")
-    assert set(asyncio.run(o.google.tools(eid))) == {"search_threads", "get_thread"}
+    assert set(asyncio.run(o.google.tools(eid))) == {"search_threads", "get_thread", "save_attachments"}
     o.where[eid] = boss, boss
     assert "December invoices" in use(o, eid, "search_threads", query="x")[0] and use(o, eid, "send_message", **LETTER) == (g.NONE, True)
     assert o.google.powers(eid, [], True) == {"read": "always" if o.store.may(eid, "read") == "always" else "ask"}
@@ -509,6 +509,42 @@ def test_a_file_of_someone_else(o, eid, fake):
 def test_nothing_leaves_through_a_web_address(o, eid, fake, name, args):
     """What is in a file can't travel to a stranger inside an address that Google opens by itself."""
     assert use(o, eid, name, **args) == (g.FETCHES, True) and fake.did(name) == [] and o.store.asks(eid) == []
+
+
+def test_files_that_came_with_an_email(o, eid, fake):
+    """She saw the name of a PDF in an email and asked for it to be sent to her in the chat."""
+    import base64
+    code = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")
+    pdf, new, part = b"%PDF-1 \xfb\xff old", b"%PDF-1 \xfb\xff new", lambda name, kind="application/pdf", how="attachment", **body: {
+        "filename": name, "mimeType": kind, "headers": [{"name": "Content-Disposition", "value": how}], "body": {"size": 9, **body}}
+    fake.attached = {"n1": code(pdf), "n2": code(new), "n3": code(b"logo")}
+    text = {"mimeType": "text/plain", "filename": "", "body": {"data": code(b"See the form.")}}
+    fake.threads = {"1": {"t1": [{"mimeType": "multipart/mixed", "parts": [text, part("form.pdf", attachmentId="n1")]},
+                                 {"mimeType": "multipart/mixed", "parts": [{"mimeType": "multipart/related", "parts": [text, part("logo.png", "image/png", "inline", attachmentId="n3")]},
+                                                                           part("form.pdf", attachmentId="n2"), part("../../a.csv", "text/csv", data=code(b"x,1")), part("film.mov", size=26_000_000, attachmentId="n1")]}],
+                          "t2": [text]},
+                    "2": {"t9": [{"parts": [part("theirs.pdf", attachmentId="n1")]}]}}
+    folder = o.folders.own(o.store.employee(eid))
+    read = lambda name: folder.open(name).__enter__().read()
+    said, bad = use(o, eid, "save_attachments", threadId="t1")
+    assert not bad and "/private/form.pdf, /private/a.csv" in said and "film.mov: too big" in said and "not saved: logo.png" in said
+    assert read("form.pdf") == new and read("a.csv") == b"x,1"                                     # the newest of two, and never outside the folder
+    assert use(o, eid, "save_attachments", threadId="t1", names=["logo.png"])[1] is False and read("logo.png") == b"logo"
+    said, bad = use(o, eid, "save_attachments", threadId="t1", names=["other.pdf"])
+    assert bad and "Not on these emails: other.pdf. There is: form.pdf" in said
+    assert use(o, eid, "save_attachments", threadId="t2") == (g.NO_FILES, True) and "no such conversation" in use(o, eid, "save_attachments", threadId="t9")[0]
+    boss = o.store.employee(eid)["account"]
+    connect(o, eid, person=True, by=boss)                                                         # now also their mailbox: only for them, in their own chat
+    take = lambda whose=THEIRS, thread="t9": use(o, eid, "save_attachments", threadId=thread, whose=whose)
+    for where in (("lee", "lee"), ("group:1@g.us", boss), ("", "")):
+        o.where[eid] = where
+        assert take() == (g.NOT_HERE, True)
+    o.where[eid] = boss, boss
+    assert not take()[1] and read("theirs.pdf") == pdf and take(HERS)[1] and use(o, eid, "save_attachments", threadId="t9")[1]
+    other = hired(o)                                                                              # another company: neither the tool nor the file
+    assert asyncio.run(o.google.tools(other)) == {} and not o.folders.own(o.store.employee(other)).list()
+    fake.off.add("gmail")
+    assert take()[1]
 
 
 def test_files_between_drive_and_the_folder(o, eid, fake):

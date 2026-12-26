@@ -11,7 +11,7 @@ from datetime import datetime
 from itertools import groupby
 from zoneinfo import ZoneInfo
 
-from portal import clock, hire, inbox, knowledge as k, night, whatsapp
+from portal import clock, hire, howto, inbox, knowledge as k, night, whatsapp
 from portal.brain import Brain, BrainError
 from portal.folders import Folders
 from portal.google import Alone, Google
@@ -54,6 +54,7 @@ class Office:
         self.google.limited = lambda eid: not self.admin(self.where.get(eid, ("", ""))[1])
         self.google.alone_with = lambda eid: (lambda room, person: person if room == person else "")(*self.where.get(eid, ("", "")))
         self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react, self.write_outside, self.planned_elsewhere, self.other_chats, self.write_to)
+        self.google.skillmaker = self.make_skill
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.whatsapp = whatsapp.WhatsApp(self)
         self.has_computer = set()          # new employees whose computer was started and answered
@@ -307,6 +308,46 @@ class Office:
                                            for s in e["skills"]])
         self.refresh(eid)
 
+    def make_skill(self, eid: str, name: str, args: dict) -> tuple:
+        """The employee makes, changes or deletes one of its skills, because somebody who manages it asks for it in their chat. -> (what it is told, did it go wrong)"""
+        if why := clock.UNASKED if self.google.later.get(eid) else self.not_from_here(eid):
+            return why, True
+        e, room = self.store.employee(eid), self.where[eid][0]
+        asked = " ".join(str(args.get("changes" if name == "save_skill" else "name") or "").split())
+        old = next((s for s in e["skills"] if asked and (s["id"] == asked or k.flat(s["title"]) == k.flat(asked))), None)
+        if asked and not old:
+            return (f"{asked} comes with your work here and can't be changed." if asked in howto.OURS
+                    else "You have no skill with this name. Yours are: " + (", ".join(s["id"] for s in e["skills"]) or "none yet") + ".") + " Nothing was changed.", True
+        if name == "remove_skill":
+            if not old:
+                return howto.WHICH, True
+            self.keep_skill(eid, None, old)
+            return f"“{old['title']}” is deleted.", False
+        new = howto.draft(args, old, {s["id"] for s in e["skills"]})
+        if why := howto.wrong(new, old, e["skills"], str(args.get("name") or "").strip(), self.building.scan):
+            return f"It was NOT saved: {why}", True
+        day = "\n".join(self.lines(eid, self.store.messages(eid, limit=30, room=room), hire.boss(e)))
+        try:
+            fine, said = howto.checked(self.brain, e, new, old, day, self.today(e).isoformat(), howto.some(args, "good_result")[:6])
+        except BrainError:                         # the try-out broke, not the skill: they asked for it, and can read it on the page
+            fine, said = True, "It could not be tried now. Tell them so."
+        if not fine:
+            return f"It was NOT saved: the work with it isn't right yet. {said}\nImprove it and save it again.", True
+        if self.store.employee(eid)["skills"] != e["skills"]:
+            return howto.CHANGED, True
+        self.keep_skill(eid, new, old)
+        return (f"Saved as {new['id']}. {said}\nYou know it in this conversation, and from the next one on it is in your list. They can read, change and delete it on the site, under what you know. "
+                "Tell them in a few plain lines what you do from now on, and invite one correction."), False
+
+    def keep_skill(self, eid: str, new: dict | None, old: dict | None) -> None:
+        """One skill in the place of another; None: none. Its files get it when this answer is finished (`quietly`)."""
+        e = self.store.employee(eid)
+        struck = [t for t in e["profile"].get("struck_howtos", []) if not new or k.flat(t) != k.flat(new["title"])]       # asked for again: no longer unwanted
+        if old and not new:
+            struck = [*struck, old["title"]][-30:]
+        left = [new if new and old and s["id"] == old["id"] else s for s in e["skills"] if new or s["id"] != old["id"]]
+        self.store.update(eid, skills=left + [new] * bool(new and not old), profile={**e["profile"], "struck_howtos": struck})
+
     def fresh(self, e: dict) -> list:
         return k.fresh(e["profile"], e["knowledge"] + e["shared"], self.building.desk(e["id"]).notebook())
 
@@ -499,7 +540,7 @@ class Office:
                         self.react(eid, "👍")
                     status, final = "mark", ""
                 files = [f for f in self.stamps(self.store.employee(eid)) if same(f) not in had and f not in self.brought][:6]
-                self.quietly(eid, made=e["made"])
+                self.quietly(eid, made=e["made"], skills=e["skills"])
         except DeskError as e:
             final = str(e)
         except Exception as e:

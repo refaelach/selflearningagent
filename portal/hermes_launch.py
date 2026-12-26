@@ -5,7 +5,7 @@
 
 Hermes is used as it is, but for six things. The newest Claude models can't have thinking turned off, which
 this Hermes version does not know yet (it would send the setting and get an error). And an employee opens its
-skills but does not write them itself: they are written at night and tested. And Hermes's own skill about setting
+skills but does not write them with Hermes's own tool: ours are tried first (portal/howto.py). And Hermes's own skill about setting
 up Hermes, which it calls essential, is not in the employee's list. And a few of the texts Hermes adds to our
 instructions are written for a programmer's assistant that writes its own skills. They told an employee not to
 note how a job is done here, to repair skills with a tool it doesn't have, and to send people to Hermes's
@@ -19,12 +19,12 @@ THINKING_ALWAYS_ON = ("claude-opus-5-6", "claude-sonnet-5-6")
 
 
 NOTES = ("You have a notebook (the memory tool). It is with you in every conversation. How a job is done here goes in "
-         "it too, when someone explains it or corrects you; at night that becomes a skill.")
+         "it too, when someone explains it or corrects you; at night that becomes a skill. When someone asks you for a skill now, you make it now: open skill-creator.")
 NOTE_WHEN = ("WHEN: someone tells you something that will still matter next week: facts, changes, how they like things, "
              "and how a job is done here.\n\n")
 SKILLS = ("## Skills\nThe jobs you know how to do here. Before you answer, look through this list. If one fits, even "
           "partly, you MUST open it with skill_view(name) and follow it, also when you think you know how: it says how it "
-          "is done here. You open it without a word: people never hear about it.\n\n")
+          "is done here. You open it without a word: people don't hear about it unless they ask.\n\n")
 
 
 def our_words() -> None:

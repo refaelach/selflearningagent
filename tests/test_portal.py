@@ -150,7 +150,7 @@ def test_files_carry_the_rules_the_model_cannot_change(tmp_path):
     assert soul.startswith("You are Noa, Office manager at Carmel Dental.") and "You never make up" in soul
     assert "The clinic closes at 18:00." in book and "not connected to any outside tool" in book
     c = json.loads((home / "config.yaml").read_text())
-    assert c["platform_toolsets"]["api_server"] == ["memory", "todo", "skills", "clock", "internet"]
+    assert c["platform_toolsets"]["api_server"] == ["memory", "todo", "skills", "clock", "skillmaker", "internet"]
     assert c["timezone"] == "Asia/Jerusalem"
     assert o.store.messages(eid)[0]["text"] == story.FILES["first_message"]
 
@@ -581,9 +581,9 @@ def test_the_model_is_told_which_language_to_write_in():
 # ---- how-tos ----
 
 HOW = {"action": "add", "target": "", "why": "taught", "name": "order-summary", "example": "Total: 300\n\nShva: 300",
-       "special_cases": ["No orders: say so."], "title": "Order summary", "when": "Someone asks for a summary of orders.",
+       "special_cases": ["No orders: say so."], "check": ["The lines add up to the total."], "title": "Order summary", "when": "Someone asks for a summary of orders.",
        "steps": ["Start with the total.", "One line per supplier."], "quotes": ["we order gloves from Shva Medical"]}
-JOBS = {"jobs": [{"request": "Summarize: 3 boxes, 100 each.", "checks": ["starts with the total", "one line per supplier"]}] * 2}
+JOBS = {"jobs": [{"request": "Summarize: 3 boxes, 100 each.", "checks": ["starts with the total", "one line per supplier"]}] * 3, "others": ["Order gloves please."]}
 
 
 class Working(FakeBrain):
@@ -591,11 +591,14 @@ class Working(FakeBrain):
 
     def __init__(self, how=HOW, good=lambda system: "<skill>" in system, **also):
         super().__init__(HowTos={"how_tos": [how] if how else []}, Jobs=JOBS, **also)
-        self.good = good
+        self.good, self.picks = good, "issuing-tax-invoices"
 
     def ask(self, employee, kind, system, prompt, shape, effort="medium"):
         if shape is howto.Work:                    # these come from several threads at once
             return howto.Work(reply="GOOD" if self.good(system) else "POOR")
+        if shape is howto.Picks:
+            n = len(re.findall(r"^\d+\. ", prompt.split("<messages>")[1], re.M))
+            return howto.Picks(picks=[{"number": i, "skill": self.picks if i < n else ""} for i in range(1, n + 1)])
         if shape is howto.Checks:
             first, second = (("GOOD" in x) for x in prompt.split("<second>"))
             return howto.Checks(checks=[{"number": n, "first": first, "second": second} for n in (1, 2)])
@@ -640,7 +643,7 @@ def test_a_way_of_working_is_learned_shown_and_can_be_changed(tmp_path):
 def test_an_undone_night_takes_its_how_to_back(tmp_path):
     o, eid, n, e = learned(tmp_path, Working())
     o.undo(eid, n["id"])
-    assert o.store.employee(eid)["skills"] == [] and not list((tmp_path / "employees" / eid / "skills").glob("*"))
+    assert o.store.employee(eid)["skills"] == [] and [p.name for p in (tmp_path / "employees" / eid / "skills").glob("*")] == ["skill-creator"]
 
 
 @pytest.mark.parametrize("good", [lambda s: False, lambda s: "<skill>" not in s])
@@ -671,6 +674,51 @@ def test_a_skill_file_follows_the_open_format(name):
     assert top["name"] == s["id"] != "order-summary" and re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", s["id"]) and len(s["id"]) <= 64
     assert top["description"].startswith('Summary: "orders". Someone asks') and 0 < len(top["description"]) <= 1024
     assert "1. Total first." in body
+
+
+MADE = {"name": "issuing-tax-invoices", "title": "חשבוניות מס", "description": "Issues a tax invoice to a customer. Use when someone asks for an invoice, חשבונית מס or a bill for a customer.",
+        "steps": ["Find the customer, so that nobody is there twice.", "Prepare the invoice and wait for their yes."], "check": ["The total is what they said."],
+        "good_result": ["names the customer", "waits for a yes"]}
+
+
+def test_somebody_asks_for_a_skill_and_gets_it_in_the_chat(tmp_path):
+    """She answered that the folder of her skills is locked, and offered a file to upload."""
+    brain = Working()
+    o = office(tmp_path, brain)
+    eid = hired(o)
+    me = o.store.employee(eid)["account"]
+    make = lambda tool="save_skill", where=(me, me), **a: (o.where.update({eid: where}), o.make_skill(eid, tool, a))[1]
+    skills = lambda: o.store.employee(eid)["skills"]
+    home = tmp_path / "employees" / eid
+    assert "Creating a skill" in (home / "skills/skill-creator/SKILL.md").read_text() and "You can make skills yourself" in book(tmp_path, eid)
+    dana = o.store.join(o.store.invite(me, "Dana", "dana@example.com", "user"), "long enough")
+    for where in ((dana, dana), ("group:1", me), ("", "")):                                        # only who manages her, and only in private
+        assert make(where=where, **MADE)[1] and make("remove_skill", where=where, name="x")[1]
+    for bad in ({"description": "Invoices"}, {"steps": ["One."]}, {"name": "invoices"}, {"name": "claude-invoices"}, {"title": ""}, {"changes": "nothing-like-it"}, {"changes": "skill-creator"},
+                {"steps": ["Log in.", "The password is 1234."]}, {"description": MADE["description"] + " <b>"}):
+        assert make(**{**MADE, **bad})[1], bad
+    assert not skills() and not any(s == "Jobs" for s, _ in brain.asked)                           # nothing was tried for these
+    o.building.desk(eid).write(o.store.employee(eid))                                              # she knows Dana by now
+    said, bad = make(**MADE)
+    assert not bad and "Saved as issuing-tax-invoices. Tried on 3 made-up jobs, on paper: 6 of 6 things right with it, 0 without it." in said
+    assert "- names the customer" in next(p for s, p in reversed(brain.asked) if s == "Jobs")
+    o.quietly(eid, skills=[])
+    file = home / "skills/issuing-tax-invoices/SKILL.md"
+    assert "- [ ] The total is what they said." in file.read_text() and "1. Find the customer" in file.read_text() and not o.building.desk(eid).outdated(o.store.employee(eid))
+    assert "with this title" in make(**MADE)[0] and make(**{**MADE, "changes": "issuing-tax-invoices", "steps": ["Ask who it is for.", "Wait for their yes."]})[1] is False
+    assert len(skills()) == 1 and skills()[0]["steps"][0] == "Ask who it is for." and skills()[0]["id"] == "issuing-tax-invoices"
+    assert not make("remove_skill", name="issuing-tax-invoices")[1] and not skills() and o.store.employee(eid)["profile"]["struck_howtos"] == [MADE["title"]]
+    brain.good = lambda system: False                                                              # the work isn't better with it
+    said, bad = make(**MADE)
+    assert bad and "NOT saved" in said and "In “Summarize: 3 boxes, 100 each.”: starts with the total" in said and not skills()
+    brain.good, brain.picks = (lambda system: True), "another"                                     # good work, but she would never open it
+    said, bad = make(**MADE)
+    assert bad and "doesn't lead to it for" in said and not skills()
+    brain.picks = "issuing-tax-invoices"
+    assert not make(**MADE)[1] and o.store.employee(eid)["profile"]["struck_howtos"] == []          # asked for again
+    brain.also["Jobs"] = BrainError("The model is busy.")
+    said, bad = make(**{**MADE, "name": "sending-price-quotes", "title": "Quotes"})
+    assert not bad and "could not be tried" in said and len(skills()) == 2
 
 
 def test_a_how_to_alone_is_a_kept_night_and_its_failure_costs_nothing(tmp_path):
@@ -894,6 +942,14 @@ def test_two_words_count_only_as_a_whole_sentence():
     phone = ["משכורות ב-10, ואף פעם לא אומרים ללקוחות מחירים בטלפון."]
     assert k.said("אף פעם לא אומרים ללקוחות מחירים בטלפון", phone) and k.said("דנה בקבלה", ["עומר נהג, ודנה בקבלה"])      # the "and" is a letter of the word
     assert not k.said("פעם אומרים ללקוחות מחירים", phone) and not k.said("ירות ב 10 ואף", phone)
+
+
+def test_no_two_functions_of_the_page_have_one_name():
+    """The later one silently takes the place of the first: adding a file in the chat went to the code that keeps signatures."""
+    import re
+    for f in ("app.js", "house.js"):
+        names = re.findall(r"^(?:async )?(?:function|const|let) (\w+)", (STATIC / f).read_text(), re.M)
+        assert len(names) > 5 and sorted({n for n in names if names.count(n) > 1}) == []
 
 
 def test_everything_shown_has_a_hebrew_text():

@@ -42,7 +42,7 @@ POWERS = {"send": {"send_message"}, "meet": {"create_event", "update_event", "re
 WHERE = {"read": ("mail", "drive"), "send": ("mail",), "meet": ("calendar",), "cancel": ("calendar",), "share": ("drive",), "change": ("drive",),
          "bill": ("books",), "expense": ("books",), "post": ("books",)}             # the company's books: portal/books.py
 # Shows what somebody wrote. The rest of FREE only looks up names and times.
-READS = {"search_threads", "get_thread", "get_message", "read_file_content", "download_file_content", "get_values", "get_spreadsheet", "read_presentation"}
+READS = {"search_threads", "get_thread", "get_message", "read_file_content", "download_file_content", "get_values", "get_spreadsheet", "read_presentation", "save_attachments"}
 KNOWN = {app: FREE[app] | ASK[app] | set(EDITS.get(app, ())) for app in SERVERS}
 
 # Only the fields a person can check on the page (no "send draft 17", no web page with something hidden in it), and for
@@ -79,6 +79,8 @@ ABOUT = {
     "download_file_content": "Copies a file from Google Drive into your own folder, where you can work on it with your computer. "
                              "exportMimeType: for a Google Doc, Sheet or presentation, what to turn it into, such as "
                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.",
+    "save_attachments": "Saves the files that came with an email in your own folder, where you can open them, work with them, sign a PDF or send them on. "
+                        "So you never ask people to send you a file that is in an email.",
     "search_contacts": "Looks for a person in the contacts: name, email, phone. More than one that fits: ask which.",
     "search_directory_people": "Looks for a colleague in the company's Google directory. More than one that fits: ask which.",
     "share_file": "Gives one person access to a file in Google Drive, by their email address. After that the file's link works for them. "
@@ -89,6 +91,9 @@ ABOUT = {
 OPEN = "anyoneWithLink"
 # Google's server has no tool for this one, so it is ours.
 STOP = {"type": "object", "properties": {"fileId": {"type": "string"}, "who": {"type": "string"}}, "required": ["fileId", "who"]}
+# Nor for this: its get_thread shows the names of the files on an email, and that is all.
+TAKE = {"type": "object", "properties": {"threadId": {"type": "string", "description": "The conversation with the email in it, from search_threads or get_thread."},
+                                         "names": {"type": "array", "items": {"type": "string"}, "description": "Only these files, by name. Left out: all of them."}}, "required": ["threadId"]}
 SEEN = " The person here is shown this and has to press yes first; you don't ask for it yourself."
 MAYBE = (" In a file that you made and that at most the person here can open too it is done at once. In any other file the person here is shown it and has "
          "to press yes first; you don't ask for it yourself.")

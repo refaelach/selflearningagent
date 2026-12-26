@@ -26,8 +26,8 @@ from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from portal import books, clock, folders, internet, signing
-from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, WHERE, card, file_reaches_out,
+from portal import books, clock, folders, howto, inbox, internet, signing
+from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, TAKE, WHERE, card, file_reaches_out,
                                 note, plain, power_of, question, reaches_out, readable)
 
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -41,7 +41,7 @@ FULL = "Too much is waiting already. It was NOT done and does not wait."
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 PERSON = "+person"                         # after an employee's id: the connection to the person's own calendar and mailbox
 PERSON_SCOPES = {"calendar": SCOPES["calendar"], "mail": ["gmail.readonly"]}      # in the mailbox Google itself allows nothing but reading
-LOOKS = {"search_threads", "get_thread", "get_message", "list_labels"}             # what there is to do in it
+LOOKS = {"search_threads", "get_thread", "get_message", "list_labels", "save_attachments"}             # what there is to do in it
 WHOSE = {"calendar": ("calendar", "of the person you look after it for: your handbook says who."), "mail": ("mailbox", "that was opened to you, only to read: your handbook says whose it is.")}
 NOT_HERE = ("You did NOT look: this mailbox is open only in the private chat of the person who connected it. Say so in one line, and tell nothing about what is in it. When a manager asks: whoever "
             "connected it can open it to the other managers too, on your Tools page under “Your email and calendar” (in Hebrew: ״המייל והיומן שלך״).")
@@ -64,7 +64,8 @@ OFFICE = {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "
           "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
           "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx", "text/csv": ".csv"}
 KINDS = {end: kind for kind, end in OFFICE.items()}
-LARGE = 25_000_000                          # bytes of one file from Drive
+LARGE = 25_000_000                          # bytes of one file from Drive or from an email
+NO_FILES = "There is no file on the emails of this conversation."
 
 
 class GoogleError(ValueError):
@@ -465,6 +466,8 @@ class Google:
                     continue
                 if t.name in KNOWN[server] and (t.name != "download_file_content" or self.settings.computer):
                     out[t.name] = (server, self._ours(t, self._which(eid, server, t.name, whose), server))
+        if "get_thread" in out and self.settings.computer:
+            out["save_attachments"] = ("mail", self._ours(Tool(name="save_attachments", description="", input_schema=TAKE), self._which(eid, "mail", "save_attachments", whose), "mail"))
         if "share_file" in out:
             out["stop_sharing"] = ("drive", Tool(name="stop_sharing", description=ABOUT["stop_sharing"] + note("stop_sharing"), input_schema=STOP))
         with self.lock:
@@ -590,6 +593,8 @@ class Google:
                         "Nobody pressed yes in time. It was NOT done. Say so, and that they can ask you again."), True
         if name == "stop_sharing":
             return await asyncio.to_thread(self._stop, eid, str(args.get("fileId")), str(args.get("who")))
+        if name == "save_attachments":
+            return await asyncio.to_thread(self._take, eid, key, str(args.get("threadId") or ""), [str(n) for n in args.get("names") or []])
         r = await self._session(eid, key, server, lambda c: c.call_tool(name, send), [], agreed, name, args)
         if work and r.is_error and agreed == "always" and power != "read" and set(map(str, args.values())) <= work.unread:
             return self._wait(work, card(name, args), name, args)          # Google wants a yes for this one
@@ -754,6 +759,45 @@ class Google:
         name += "" if not end or name.lower().endswith(end) or mimetypes.guess_type(name)[0] == kind else end
         return f"Saved in your own folder: /private/{self.folders.own(self.store.employee(eid)).add(name, data)}", False
 
+    def _take(self, eid: str, key: str, thread: str, names: list) -> tuple:
+        """The files on the emails of one conversation go into the employee's own folder. key: whose mailbox it is in; `use` has checked that she may look there now."""
+        at, q = f"{inbox.GMAIL}/messages", lambda x: urllib.parse.quote(str(x), safe="")
+        found, within, done, failed = {}, [], [], []
+
+        def look(part: dict, mail: str) -> None:
+            body, name = part.get("body") or {}, str(part.get("filename") or "")
+            head = {h["name"].lower(): h["value"].lower() for h in part.get("headers") or []}
+            if name and str(part.get("mimeType")).startswith("image/") and head.get("content-disposition", "").startswith("inline") and name not in names:
+                within.append(name)                    # a logo in somebody's signature
+            elif name:
+                found[name] = (mail, body, str(part.get("mimeType") or ""))        # the newest one of this name: they come in order
+            for p in part.get("parts") or []:
+                look(p, mail)
+        try:
+            for m in self.web(key, f"{inbox.GMAIL}/threads/{q(thread)}?format=full").get("messages", []):
+                look(m.get("payload") or {}, m["id"])
+            if lost := [n for n in names if n not in found]:
+                return f"Not on these emails: {', '.join(lost)}. There is: {', '.join([*found, *within]) or 'no file'}. Nothing was saved.", True
+            for name, (mail, body, kind) in list(found.items())[:20]:
+                if names and name not in names:
+                    continue
+                if int(body.get("size") or 0) > LARGE:
+                    failed.append(f"{name}: too big, up to 25 MB")
+                    continue
+                data = body.get("data") or self.web(key, f"{at}/{q(mail)}/attachments/{q(body.get('attachmentId'))}").get("data") or ""
+                try:
+                    where = self.folders.own(self.store.employee(eid)).add(name, base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)))
+                    done.append(f"/private/{where}")
+                except ValueError as e:
+                    failed.append(f"{name}: {e}")
+        except urllib.error.HTTPError as e:
+            print(f"google {key} save_attachments: {e.code}", flush=True)
+            return ("There is no such conversation in this mailbox." if e.code in (400, 404) else f"Google refused ({e.code}).") + (f" Saved before that: {', '.join(done)}." if done else " Nothing was saved."), True
+        except OSError as e:
+            return f"Google can't be reached right now ({type(e).__name__})." + (f" Saved before that: {', '.join(done)}." if done else " Nothing was saved."), True
+        said = [f"Saved in your own folder: {', '.join(done)}"] * bool(done) + [f"NOT saved: {'; '.join(failed)}"] * bool(failed) + [f"Pictures inside the text, not saved: {', '.join(within)}"] * bool(within)
+        return "\n".join(said) or NO_FILES, not done
+
     @staticmethod
     def _event(text: str) -> dict:
         try:
@@ -809,7 +853,7 @@ class Google:
             def counter(ctx) -> str:
                 """The same gate has more counters: Google and the books, for who is connected, and the clock, the folders and the internet, for everyone."""
                 return ctx.request.headers.get("counter") or "google"
-            ours = {"clock": clock.TOOLS, "folders": folders.TOOLS, "internet": internet.TOOLS, "books": books.TOOLS, "signing": signing.TOOLS}
+            ours = {"clock": clock.TOOLS, "skillmaker": howto.TOOLS, "folders": folders.TOOLS, "internet": internet.TOOLS, "books": books.TOOLS, "signing": signing.TOOLS}
 
             async def listed(ctx, params):
                 if self._who(ctx) and counter(ctx) in ours:
@@ -828,6 +872,8 @@ class Google:
                         text, bad = await asyncio.to_thread(self.internet.use, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "books":  # a question may stay open for minutes: with the other questions, not in anybody's way
                         text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.books.use, eid, params.name, params.arguments or {})
+                    elif counter(ctx) == "skillmaker":
+                        text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.skillmaker, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "signing":
                         text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.signing.use, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "clock":
@@ -838,7 +884,7 @@ class Google:
                     text, bad = str(e), True
                 except Exception as e:
                     print(f"google {eid} {params.name}: {e!r}"[:600], flush=True)
-                    text, bad = {"books": "iFreelance", "signing": "The signing tool"}.get(counter(ctx), "Google") + " didn't answer. It is not known whether it was done: look before you try again.", True
+                    text, bad = {"books": "iFreelance", "signing": "The signing tool", "skillmaker": "The try-out"}.get(counter(ctx), "Google") + " didn't answer. It is not known whether it was done: look before you try again.", True
                 return CallToolResult(content=[TextContent(type="text", text=text)], is_error=bad)
 
             app = Server("google", on_list_tools=listed, on_call_tool=called).streamable_http_app(

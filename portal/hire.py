@@ -158,7 +158,7 @@ def write(brain, employee: str, answers: dict, shared: list = (), company: str =
     return profile, items
 
 
-# Skills everyone gets with the computer. The ones the night writes are the employee's own.
+# Skills everyone gets: how to make a skill, and with the computer how to make files. The ones from the night and from the chat are the employee's own.
 READY = {f"skills/{p.relative_to(HERE)}": p.read_text(encoding="utf-8") for HERE in [Path(__file__).with_name("skills")]
          for p in sorted(HERE.rglob("*")) if p.suffix in (".md", ".py")}
 
@@ -170,7 +170,7 @@ def files(e: dict, settings, work: str) -> dict:
         "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on", signs(settings)),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
                                     works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("mail_shared", False), e.get("people", []), e.get("their_name") or "", e.get("team", [])),
-        **(READY if settings.computer else {}),
+        **{f: x for f, x in READY.items() if settings.computer or f.startswith("skills/skill-creator/")},
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
         "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
@@ -250,7 +250,7 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         "timezone": tz,
         "terminal": {"cwd": work, **(computer(settings, eid, account, folders) if settings.computer else {})},
         # What an employee may use: remember, look up old conversations, keep a to-do list, open its
-        # skills (written at night, never by itself during the day: hermes_launch.py), and work on its computer.
+        # skills (Hermes's own way to write them is off: ours are tried first, at night or with save_skill), and work on its computer.
         # Hermes's own tools for the web stay off: ours go through the gate (portal/internet.py).
         # Hermes would stop and wait for someone to approve a command, and nobody can: our chat has no such
         # button. What a command can reach is limited by the container, not by a question.
@@ -258,11 +258,11 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         # No session_search: it finds what others said in their own conversation. `earlier` (portal/clock.py) looks only in this one.
         "platform_toolsets": {"api_server": ["memory", "todo", "skills",
                                              *(["file", "terminal"] + ["vision"] * settings.claude if settings.computer else []),
-                                             "clock", *(["internet"] if internet else []), *(["folders"] if settings.computer else []), *(["google"] if google else []), *(["books"] if books else []), *(["signing"] if signs(settings) else [])]},
-        # Only our own gate (portal/google.py): the clock, the internet, the folders, Google, the books and the signatures. It holds the keys, and it waits for a person before anything goes out.
+                                             "clock", "skillmaker", *(["internet"] if internet else []), *(["folders"] if settings.computer else []), *(["google"] if google else []), *(["books"] if books else []), *(["signing"] if signs(settings) else [])]},
+        # Only our own gate (portal/google.py): the clock, the skills it makes, the internet, the folders, Google, the books and the signatures. It holds the keys, and it waits for a person before anything goes out.
         "mcp_servers": {name: {"url": "http://127.0.0.1:${PORTAL_GATE}/mcp", "timeout": 900, "connect_timeout": 30,
                                "headers": {"Authorization": "Bearer ${PORTAL_GATE_KEY}", "Counter": name},
-                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock"] + ["internet"] * internet + ["folders"] * bool(settings.computer) + ["google"] * google + ["books"] * books + ["signing"] * signs(settings)},
+                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock", "skillmaker"] + ["internet"] * internet + ["folders"] * bool(settings.computer) + ["google"] * google + ["books"] * books + ["signing"] * signs(settings)},
         # The list of skills shows whole descriptions: at the usual 60 letters it can't be told when to use one.
         "skills": {"creation_nudge_interval": 0, "index_desc_limit": 1024, "disabled": ["hermes-agent"]},
         # Google's tools alone are longer than all the instructions: they come in when a job needs them, and until then

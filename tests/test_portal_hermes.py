@@ -33,9 +33,9 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         system = "\n".join(b["text"] for b in chats[0]["system"])
         assert system.startswith("You are Noa, Office manager at Carmel Dental.") and "closes at 18:00" in system
         assert {t["name"] for t in chats[0]["tools"]} == {
-            "memory", "todo_list", "skill_view", "skills_list",
+            "memory", "todo_list", "skill_view", "skills_list", "tool_search", "tool_describe", "tool_call",
             "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan",
-            "mcp__clock__earlier", "mcp__clock__write_privately", "mcp__clock__write_in_group", "mcp__clock__react", "mcp__clock__write_outside", "mcp__clock__other_chats", "mcp__clock__write_to"}     # reads its how-tos, writes none
+            "mcp__clock__earlier", "mcp__clock__write_privately", "mcp__clock__write_in_group", "mcp__clock__react", "mcp__clock__write_outside", "mcp__clock__other_chats", "mcp__clock__write_to"}     # how it makes skills is found when it is needed
         assert all((r.get("thinking") or {}).get("type") != "disabled" for r in fake.requests)
         assert all(r["thinking"]["type"] == "adaptive" for r in chats)
         o.sleep(eid, wait=True)

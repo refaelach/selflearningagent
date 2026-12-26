@@ -105,6 +105,14 @@ class FakeGoogle:
 
         async def gmail(request):                   # mail n came in at place n + 1 of the list
             q, what, now = request.query_params, request.path_params["what"], len(self.mails) + 1
+            if what.startswith(("threads/", "messages/a")) and "gmail" not in self.off:          # an own list: {whose: {thread: [payload]}}
+                mine = self.threads.get(request.headers["authorization"][-1], {})
+                if what.startswith("messages/a"):
+                    _, _, _, number = what.split("/")
+                    return JSONResponse({"size": 1, "data": self.attached[number]})
+                if what[8:] not in mine:
+                    return JSONResponse({"error": {"message": "Requested entity was not found."}}, 404)
+                return JSONResponse({"messages": [{"id": f"a{n}", "payload": p} for n, p in enumerate(mine[what[8:]])]})
             if request.headers["authorization"] != "Bearer access-1" or "gmail" in self.off:
                 return JSONResponse({"error": {"message": "no"}}, 403)
             if what == "profile":
