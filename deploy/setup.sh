@@ -1,6 +1,7 @@
 #!/bin/bash
 # Sets up, or updates, the portal's server (Ubuntu 24.04, run as root from the checkout /opt/portal/app).
 set -euo pipefail
+umask 022
 HERMES=ae4b49798ccf21ca5bb35906522d5ec76d82c0cf
 cd /opt/portal
 export UV_PYTHON_INSTALL_DIR=/opt/portal/python HOME=/root
