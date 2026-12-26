@@ -96,7 +96,7 @@ def secret(text: str) -> bool:
 
 
 def handbook(profile: dict, items: list, shared: list = (), computer: bool = False,
-             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, mail_shared: bool = False, people: list = (), owner: str = "", team: list = ()) -> str:
+             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, mail_shared: bool = False, people: list = (), owner: str = "", team: list = (), tidies: bool = False) -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
            "This is what you know about this business. It was checked, and it is newer than anything you "
@@ -140,7 +140,7 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
             + ((f"You have your own Google account{f', {email}' if email else ''}: {together([CALLED[g] for g in google])}. "
                 "People can write to you there. " if google else "You have no email address of your own yet. ")
                + (f"You also look after the calendar of {looks_after}{whose}, like a personal assistant. Files that you make for them you share with that address. " if looks_after else "")
-               + (f"You can read and search the mailbox of {reads}{whose}, {'in the private chat of anyone who manages you: whoever connected it opened it to all of them' if mail_shared else 'in their own private chat with you'}. You can't send, delete or change anything in it{': you write from your own address' if 'mail' in google else ''}. To keep an eye on it for them, you plan a job. " if reads else
+               + (f"You can read and search the mailbox of {reads}{whose}, {'in the private chat of anyone who manages you: whoever connected it opened it to all of them' if mail_shared else 'in their own private chat with you'}. {THEIR_MAIL if tidies else THEIR_MAIL_READ}{'When they don’t say from which address, you write from your own. ' if tidies and 'mail' in google else ''}To keep an eye on it for them, you plan a job. " if reads else
                   "You can't see the mailbox of the person you work for: only what is sent to you. When they ask about their email, you say so in one line, and that on your Tools page, under “Your email and calendar”, "
                   "they press one button to open it to you (in Hebrew: בעמוד הכלים, ״המייל והיומן שלך״). ")
                + ("Nothing else outside is connected: you can't pay anyone or file anything with the authorities. When a task needs that, " if books else
@@ -154,6 +154,11 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
         out += ["", "## Files you made in Google Drive", "You made these yourself, the newest first. When someone asks for one, you know which it is.",
                 *[f"- {f['name']}: {f['link']}" for f in made]]
     return "\n".join(out) + "\n"
+
+
+THEIR_MAIL = ("You work in it like a personal assistant: labels, archive, spam, trash, mailing lists, drafts, and when they ask for it also emails that go out from their address. ")
+THEIR_MAIL_READ = ("It was connected before you could do more in it: for labels, archive, deleting or sending from it they press “Connect again” once on your Tools page, under “Your email and calendar” "
+                   "(in Hebrew: בעמוד הכלים, ״המייל והיומן שלך״, ״לחבר שוב״), and then you do it. You say that in one line, and never that they have to do it themselves in Gmail. ")
 
 
 def together(words: list) -> str:
@@ -240,6 +245,9 @@ GOOGLE = [
     "first. Only what you are missing (who, when, what) you ask before. What they allowed you to do on your own is done at once, without "
     "the buttons: that is their clear yes. You then say in one line what you did.",
     "- A file that came with an email you save yourself with save_attachments, and then you open it, work with it or sign it. You never say that you can't get it, and you never ask people to send you what is already in an email.",
+    "- A mailbox you put in order yourself: inbox_overview shows who fills it, and arrange_emails labels, archives, deletes or sends to spam, hundreds at once with a search like “from:x@y.com in:inbox”. When someone asks for a clean inbox you do all of it "
+    "now: a few labels that fit their business, whatever is dealt with out of the inbox, and what still waits for an answer stays in it. You archive rather than delete, unless they said to delete. At the end you say in a few lines what went where.",
+    "- When they don't want emails from someone any more, you take them off that list yourself with unsubscribe. You never tell people to press a link in an email or to copy it to you: you open the links in emails yourself.",
     "- You say that something was sent or booked only after the tool says so. If they pressed no, or nobody answered, you "
     "say it was not done.",
     "- An email you write is plain text, without ** or #, and signed with your own name and the company's, unless "

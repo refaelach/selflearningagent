@@ -11,7 +11,7 @@ pytest.importorskip("mcp")
 pytest.importorskip("cryptography")
 from starlette.testclient import TestClient
 
-from portal import clock, google as g, hire, inbox
+from portal import clock, google as g, hire, inbox, internet, mailbox
 from portal.app import create
 from tests import portal_script as story
 from tests.fake_google import APPS, HERS, ID, SECRET, THEIRS, FakeGoogle
@@ -30,6 +30,9 @@ def o(tmp_path, fake):
     o = office(tmp_path, key="k" * 32, computer="an-image", google_setup="our-word")
     yield o
     o.close()
+
+
+TIDY = set(mailbox.TOOLS)
 
 
 def connect(o, eid, person=False, by=""):
@@ -94,7 +97,7 @@ def test_the_way_to_google_and_back(o, fake):
         r = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert r.headers["location"] == f"/#/e/{eid}/tools"
         got = c.get(one).json()["google"]
-        assert got == {"status": "on", "email": HERS, "can": list(APPS), "down": [], "checking": False, "trouble": "", "said": "", "yours": False, "powers": dict.fromkeys(("read", "send", "meet", "cancel", "share", "change"), "ask"),
+        assert got == {"status": "on", "email": HERS, "can": list(APPS), "down": [], "checking": False, "trouble": "", "said": "", "yours": False, "powers": dict.fromkeys(("read", "send", "tidy", "meet", "cancel", "share", "change"), "ask"),
                        "like": "noa@example.com", "theirs": {"status": None, "email": None, "can": [], "mine": False, "shared": False, "whose": "", "alone": True}}
         again = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert again.headers["location"] == "/" and fake.forms[0]["code_verifier"]       # each sign-in counts once
@@ -162,7 +165,7 @@ def test_without_a_key_there_is_no_google(tmp_path):
 
 def test_the_tools_are_ours_to_choose(o, eid):
     have = asyncio.run(o.google.tools(eid))
-    assert set(have) == {"search_threads", "get_thread", "save_attachments", "create_draft", "send_message", "list_events", "get_event",
+    assert set(have) == {"search_threads", "get_thread", "save_attachments", *TIDY, "create_draft", "send_message", "list_events", "get_event",
                          "create_event", "delete_event", "search_files", "get_file_metadata", "get_file_permissions",
                          "read_file_content", "download_file_content", "create_file", "share_file", "stop_sharing", "update_file", "update_doc",
                          "get_values", "update_values", "read_presentation", "list_tasks", "create_task", "search_contacts"}
@@ -284,7 +287,7 @@ def test_taking_it_back(o, eid, fake):
     always(o, eid, "read", "send")
     o.google.talking(eid, 1, queue.Queue())
     assert not use(o, eid, "send_message", **LETTER)[1] and not use(o, eid, "get_thread", threadId="t1")[1] and o.store.asks(eid) == []
-    assert o.google.powers(eid, ["mail"]) == {"read": "always", "send": "always"}
+    assert o.google.powers(eid, ["mail"]) == {"read": "always", "send": "always", "tidy": "ask"}
     for power in ("read", "send"):
         o.google.allow(eid, power, "ask")
     p = Person(o, eid, True, False)
@@ -341,7 +344,7 @@ def test_only_the_calendar_of_the_person(o, fake):
     """Nobody made her an address yet: she looks after the calendar, and that is all she can open."""
     eid = hired(o)
     q = parse_qs(urlparse((o.google.set_client(ID, SECRET), o.google.begin(eid, o.store.employee(eid)["account"], "http://x", True))[1]).query)
-    assert "gmail.modify" not in q["scope"][0] and "gmail.readonly" in q["scope"][0] and "drive" not in q["scope"][0] and "calendar.events" in q["scope"][0]
+    assert "gmail.modify" in q["scope"][0] and "drive" not in q["scope"][0] and "calendar.events" in q["scope"][0]
     fake.can = {"calendar"}                                                          # the person left the email out at Google
     connect(o, eid, person=True)
     assert set(asyncio.run(o.google.tools(eid))) == {"list_events", "get_event", "create_event", "delete_event"}
@@ -384,13 +387,13 @@ def test_a_manager_opens_their_mailbox_to_the_others(o, eid, fake):
 
 
 def test_the_mailbox_of_the_person(o, eid, fake):
-    """The same connection as the calendar. She can only read in it, and only for whoever connected it, in their own chat."""
+    """The same connection as the calendar. Only for whoever connected it, in their own chat."""
     boss = o.store.employee(eid)["account"]
     connect(o, eid, person=True, by=boss)
     have = asyncio.run(o.google.tools(eid))
     assert o.google.accounts(eid, "mail") == {HERS: eid, THEIRS: eid + g.PERSON}
-    assert all(have[t][1].input_schema["properties"]["whose"]["enum"] == [HERS, THEIRS] for t in ("search_threads", "get_thread"))
-    assert "whose" not in have["send_message"][1].input_schema["properties"] and "whose" not in have["create_draft"][1].input_schema["properties"]
+    assert all(have[t][1].input_schema["properties"]["whose"]["enum"] == [HERS, THEIRS] for t in ("search_threads", "get_thread", "send_message", "create_draft", *TIDY))
+    assert all("whose" in have[t][1].input_schema["required"] for t in ("search_threads", *TIDY)) and "whose" not in have["send_message"][1].input_schema["required"]
     find = lambda whose=THEIRS: use(o, eid, "search_threads", query="invoices", whose=whose)
     o.where[eid] = boss, boss
     assert "December invoices" in find()[0] and "Gloves" in find(HERS)[0] and "whose" not in fake.did("search_threads")[0]
@@ -412,18 +415,125 @@ def test_the_mailbox_of_the_person(o, eid, fake):
     assert "whose" not in asyncio.run(o.google.tools(eid))["search_threads"][1].input_schema["properties"]
 
 
-def test_only_the_mailbox_of_the_person(o, fake):
-    """She has no address of her own yet: nothing in their mailbox can go out or change, whatever Google offers."""
+def only_their_mailbox(o, fake):
+    """She has no address of her own yet. -> (she, the person)"""
     eid = hired(o)
     boss, fake.can = o.store.employee(eid)["account"], {"mail"}
-    account = o.store.employee(eid)["account"]
     o.google.set_client(ID, SECRET)
-    state = parse_qs(urlparse(o.google.begin(eid, account, "http://x/back", True, by=boss)).query)["state"][0]
-    o.connected(o.google.back(account, state), "code-2")
-    assert set(asyncio.run(o.google.tools(eid))) == {"search_threads", "get_thread", "save_attachments"}
+    state = parse_qs(urlparse(o.google.begin(eid, boss, "http://x/back", True, by=boss)).query)["state"][0]
+    o.connected(o.google.back(boss, state), "code-2")
     o.where[eid] = boss, boss
+    return eid, boss
+
+
+def test_a_mailbox_that_was_connected_only_to_read(o, fake, monkeypatch):
+    """From before there was more to do in it: reading goes on, and for the rest she says that one press opens it."""
+    monkeypatch.setitem(g.PERSON_SCOPES, "mail", ["gmail.readonly"])
+    monkeypatch.setitem(g.PERSON_SCOPES, "tidy", [])
+    can = o.store.connect
+    monkeypatch.setattr(o.store, "connect", lambda eid, email, had, *a: can(eid, email, [c for c in had if c != "tidy"], *a))
+    eid, boss = only_their_mailbox(o, fake)
+    assert set(asyncio.run(o.google.tools(eid))) == {"search_threads", "get_thread", "save_attachments", *TIDY}
     assert "December invoices" in use(o, eid, "search_threads", query="x")[0] and use(o, eid, "send_message", **LETTER) == (g.NONE, True)
-    assert o.google.powers(eid, [], True) == {"read": "always" if o.store.may(eid, "read") == "always" else "ask"}
+    said, bad = use(o, eid, "arrange_emails", search="in:inbox", do=["archive"])
+    assert bad and "press “Connect again” once" in said and fake.did_mail == []
+    assert o.google.powers(eid, [], ("mail",)) == {"read": "always" if o.store.may(eid, "read") == "always" else "ask"}
+    book = hire.files(o.store.employee(eid), o.settings, "/w")["work/AGENTS.md"]
+    assert "press “Connect again” once" in book and "You work in it like a personal assistant" not in book
+
+
+def mail(thread, who, subject="Hi", labels=("INBOX", "UNREAD"), **more):
+    return thread, set(labels), {"From": who, "Subject": subject, **{k.replace("_", "-"): v for k, v in more.items()}}
+
+
+def test_she_puts_the_mailbox_of_the_person_in_order(o, eid, fake):
+    boss = o.store.employee(eid)["account"]
+    connect(o, eid, person=True, by=boss)
+    ads = "Shop <ads@shop.example>"
+    fake.box = {"2": {**{f"b{n}": mail(f"s{n}", ads, f"Sale {n}", List_Unsubscribe="<https://shop.example/u>") for n in range(7)}, "b7": mail("d1", "Dana <dana@medline.example>", "Order", ("INBOX",)), "b8": mail("d1", "Dana <dana@medline.example>", "Re: Order")},
+                "1": {"a1": mail("h1", ads)}}
+    box, tidy = fake.box["2"], lambda tool="arrange_emails", **a: asyncio.run(o.google.use(eid, tool, {"whose": THEIRS, **a}))
+    for where in (("lee", "lee"), ("group:1@g.us", boss), ("", "")):
+        o.where[eid] = where
+        assert tidy(search="in:inbox", do=["archive"]) == (g.NOT_HERE, True) == tidy("inbox_overview") == tidy("unsubscribe", threadIds=["s1"])
+        assert use(o, eid, "send_message", whose=THEIRS, **LETTER) == (g.NOT_HERE, True)
+    o.where[eid] = boss, boss
+    said = tidy("inbox_overview")[0]
+    assert "9 emails" in said and "7 from Shop <ads@shop.example> (7 unread), last 2025-12-25: “Sale 0” · mailing list" in said and "2 from Dana" in said and "Labels: none yet" in said
+    said, bad = tidy(threadIds=["d1", "gone"], do=["archive", "read"], label="Suppliers/Medline")
+    assert not bad and "2 emails" in said and box["b7"][1] == box["b8"][1] == {"L1"} and fake.labels["2"] == {"L1": "Suppliers/Medline"} and o.store.asks(eid) == []
+    assert not tidy(threadIds=["d1"], label="suppliers/medline")[1] and len(fake.labels["2"]) == 1                         # the same one
+    p = Person(o, eid, False, True)
+    assert "NOT done" in tidy(search="from:shop.example", do=["trash"])[0] and "TRASH" not in box["b0"][1]
+    assert p.seen[0]["what"] == {"tool": "trash_emails", "power": "tidy", "text": "", "lines": [["mailbox", THEIRS], ["emails", "7"], ["senders", "Shop"]]}
+    assert not tidy(search="from:shop.example", do=["trash"])[1] and all(box[f"b{n}"][1] == {"TRASH", "UNREAD"} for n in range(7)) and "INBOX" in fake.box["1"]["a1"][1]
+    o.google.talking(eid)
+    assert not tidy(search="from:shop.example", do=["restore"])[1] and "INBOX" in box["b0"][1]
+    assert tidy(search="from:nobody", do=["archive"])[1] and tidy(do=["archive"])[1] and tidy(search="x:y", threadIds=["d1"], do=["read"])[1] and tidy(threadIds=["d1"])[1]
+    assert tidy(threadIds=["d1"], do=["read", "unread"])[1] and tidy(threadIds=["d1"], do=["burn"])[1] and tidy(threadIds=["d1"], label="Inbox")[1] and tidy(threadIds=["d1"], unlabel="Nope")[1]
+    assert not tidy("change_label", label="Suppliers/Medline", name="Medline")[1] and fake.labels["2"] == {"L1": "Medline"}
+    o.google.allow(eid, "tidy", "always")
+    assert not tidy("change_label", label="medline", delete=True)[1] and fake.labels["2"] == {}
+    assert not tidy(search="from:shop.example", do=["spam"])[1] and "SPAM" in box["b0"][1]
+    o.google.alone(eid, g.Alone())                                                                                    # an email that came in set this off
+    assert use(o, eid, "arrange_emails", whose=HERS, search="in:inbox", do=["trash"]) == (g.BY_MAIL, True) and tidy(threadIds=["d1"], do=["read"]) == (g.NOT_HERE, True)
+    o.google.alone(eid)
+    assert all(who == "2" for who, *_ in fake.did_mail)
+
+
+def test_a_job_leaves_the_deleting_for_a_yes(o, eid, fake):
+    boss = o.store.employee(eid)["account"]
+    connect(o, eid, person=True, by=boss)
+    fake.box, o.where[eid] = {"2": {"b1": mail("s1", "ads@shop.example")}}, (boss, boss)
+    work = g.Alone(asked=True)
+    o.google.alone(eid, work)
+    assert use(o, eid, "arrange_emails", whose=THEIRS, search="from:shop.example", do=["trash"]) == (g.READY, False)
+    assert use(o, eid, "send_message", whose=THEIRS, **LETTER) == (g.READY, False)
+    o.google.alone(eid)
+    o.where[eid] = "", ""
+    fake.box["2"]["b2"] = mail("s2", "ads@shop.example")                                                              # came in after the question
+    (_, tidy), (card, letter) = work.prepared
+    assert ["sender", THEIRS] in card["lines"] and card["power"] == "speak"
+    assert not o.google.do(eid, *tidy)[1] and "TRASH" in fake.box["2"]["b1"][1] and "TRASH" not in fake.box["2"]["b2"][1]
+    assert not o.google.do(eid, *letter)[1] and len(fake.did("send_message")) == 1
+
+
+def test_from_whose_address(o, eid, fake):
+    """Her own, unless they ask for theirs; and what is allowed for hers is not allowed for theirs."""
+    boss = o.store.employee(eid)["account"]
+    connect(o, eid, person=True, by=boss)
+    o.where[eid] = boss, boss
+    o.google.allow(eid, "send", "always")
+    assert not use(o, eid, "send_message", **LETTER)[1] and o.store.asks(eid) == []
+    p = Person(o, eid, False)
+    assert "NOT done" in use(o, eid, "send_message", whose=THEIRS, **LETTER)[0] and len(fake.did("send_message")) == 1
+    assert p.seen[0]["what"]["power"] == "speak" and ["sender", THEIRS] in p.seen[0]["what"]["lines"]
+    assert set(o.google.powers(eid, ["mail"], ("mail", "tidy"))) == {"read", "send", "speak", "tidy"} and "speak" not in o.google.powers(eid, ["mail"])
+
+
+def test_off_a_mailing_list(o, eid, fake, monkeypatch):
+    knocks = []
+    def knock(url, form):
+        knocks.append((url, form))
+        if "broken" in url:
+            raise internet.Closed(internet.SHUT)
+    monkeypatch.setattr(internet, "knock", knock)
+    one = {"List_Unsubscribe_Post": "List-Unsubscribe=One-Click"}
+    fake.box = {"1": {"m1": mail("t1", "a@a.example", List_Unsubscribe="<mailto:off@a.example?subject=x>, <https://a.example/off?u=1>", **one), "m2": mail("t2", "a@a.example", List_Unsubscribe="<mailto:off@a.example?subject=x>, <https://a.example/off?u=1>", **one),
+                      "m3": mail("t3", "b@b.example", List_Unsubscribe="<https://b.example/page>"), "m4": mail("t4", "c@c.example", List_Unsubscribe="<mailto:off@c.example>"), "m5": mail("t5", "d@d.example"),
+                      "m6": mail("t6", "e@e.example", List_Unsubscribe="<https://broken.example/off>", **one)}}
+    said, bad = use(o, eid, "unsubscribe", threadIds=[f"t{n}" for n in range(1, 8)])
+    assert not bad and knocks == [("https://a.example/off?u=1", b"List-Unsubscribe=One-Click"), ("https://broken.example/off", b"List-Unsubscribe=One-Click")]          # each list once
+    assert "a@a.example: done" in said and "b@b.example: NOT done yet" in said and "mailto:off@c.example" in said and "d@d.example: NOT done. The email names no way" in said and "e@e.example: NOT done yet" in said and "t7: there is no such" in said
+    assert o.google.internet.knows(eid, "https://b.example/page") and not o.google.internet.knows(eid, "https://b.example/other") and not o.google.internet.knows(hired(o), "https://b.example/page")
+
+
+def test_a_link_in_an_email_can_be_opened(o, eid, fake):
+    fake.threads = {"t1": {"messages": [{"plaintextBody": "To stop: https://news.example/off?u=1&amp;l=2 (or write)."}]}}
+    open_ = lambda url: o.google.internet.knows(eid, url)
+    assert not open_("https://news.example/off?u=1&l=2")
+    use(o, eid, "get_thread", threadId="t1")
+    assert open_("https://news.example/off?u=1&l=2") and not open_("https://news.example/off?u=2&l=2")
 
 
 def test_one_connection_ends_and_the_other_works(o, eid, fake):
@@ -828,7 +938,7 @@ def test_a_yes_on_the_page_for_a_prepared_answer(o, fake):
         assert fake.did("send_message") == [REPLY]
         assert c.post(f"/api/employees/{e}/answer", json={"id": m["asks"][0]["id"], "yes": True}).status_code == 400
         powers = lambda: c.get(f"/api/employees/{e}").json()["google"]["powers"]
-        assert set(powers().values()) == {"ask"} and list(powers()) == ["read", "send", "meet", "cancel", "share", "change"]
+        assert set(powers().values()) == {"ask"} and list(powers()) == ["read", "send", "tidy", "meet", "cancel", "share", "change"]
         c.post(f"/api/employees/{e}/google", json={"action": "allow", "power": "send", "how": "always"})
         assert powers()["send"] == "always"
         assert c.post(f"/api/employees/{e}/google", json={"action": "allow", "power": "send", "how": "x"}).status_code == 400

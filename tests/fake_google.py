@@ -48,6 +48,7 @@ class FakeGoogle:
         me = {"role": "owner", "emailAddress": HERS}
         self.files = {"f1": {"id": "f1", "title": "Price list", "who": [{"role": "owner", "emailAddress": THEIRS}, {"role": "writer", "emailAddress": HERS}]}}
         self.me = me
+        self.box, self.labels, self.did_mail = {}, {}, []          # access key's last figure -> {email: (thread, labels, headers)}; -> {number: name}; what was sent to Gmail itself
         self.threads = {}                    # what get_thread gives
         self.mails, self.forgot = [], 0           # (labels, from, subject); places up to `forgot` are too old for Google's list
         with socket.socket() as s:
@@ -105,6 +106,8 @@ class FakeGoogle:
 
         async def gmail(request):                   # mail n came in at place n + 1 of the list
             q, what, now = request.query_params, request.path_params["what"], len(self.mails) + 1
+            if (whose := request.headers["authorization"][-1]) in self.box and "gmail" not in self.off:
+                return await self.gmail(whose, what, request)
             if what.startswith(("threads/", "messages/a")) and "gmail" not in self.off:          # an own list: {whose: {thread: [payload]}}
                 mine = self.threads.get(request.headers["authorization"][-1], {})
                 if what.startswith("messages/a"):
@@ -160,8 +163,43 @@ class FakeGoogle:
                     await all_of_them.enter_async_context(part.router.lifespan_context(app))
                 yield
         return Starlette(lifespan=life, routes=[Route("/auth", auth), Route("/token", token, methods=["POST"]), Route("/revoke", revoke, methods=["POST"]),
-                                                Route("/gmail/{what:path}", gmail), Route("/drive/files/{file}", about), Route("/drive/files/{file}/permissions", who), Route("/drive/files/{file}/permissions/{one}", close, methods=["DELETE"]),
+                                                Route("/gmail/{what:path}", gmail, methods=["GET", "POST", "PATCH", "DELETE"]), Route("/drive/files/{file}", about), Route("/drive/files/{file}/permissions", who), Route("/drive/files/{file}/permissions/{one}", close, methods=["DELETE"]),
                                                 *(Mount("/" + n, self.door(n, a)) for n, a in self.parts.items())])
+
+    async def gmail(self, whose, what, request):
+        """A whole mailbox. The search knows from: and in: only."""
+        from starlette.responses import JSONResponse, Response
+        box, labels, q = self.box[whose], self.labels.setdefault(whose, {}), request.query_params
+        body = json.loads(await request.body() or b"{}")
+        if request.method != "GET":
+            self.did_mail.append((whose, request.method, what, body))
+        email = lambda i: {"id": i, "threadId": box[i][0], "labelIds": sorted(box[i][1]), "internalDate": "1766700000000", "payload": {"headers": [{"name": n, "value": v} for n, v in box[i][2].items()]}}
+        if what == "labels" and request.method == "GET":
+            return JSONResponse({"labels": [{"id": "INBOX", "name": "INBOX", "type": "system"}, *({"id": i, "name": n, "type": "user"} for i, n in labels.items())]})
+        if what == "labels":
+            labels[f"L{len(labels) + 1}"] = body["name"]
+            return JSONResponse({"id": f"L{len(labels)}", "name": body["name"]})
+        if what.startswith("labels/"):
+            if request.method == "DELETE":
+                labels.pop(what[7:])
+                return Response(status_code=204)
+            labels[what[7:]] = body["name"]
+            return JSONResponse({})
+        if what == "messages/batchModify":
+            for i in body["ids"]:
+                box[i][1].update(body["addLabelIds"])
+                box[i][1].difference_update(body["removeLabelIds"])
+            return Response(status_code=204)
+        if what == "messages":
+            words = [w.split(":", 1) for w in q["q"].split()]
+            some = [i for i, (_, has, h) in box.items() if all(v in h["From"] if k == "from" else v.upper() in has for k, v in words)]
+            at = int(q.get("pageToken") or 0)
+            end = at + min(int(q["maxResults"]), 3)
+            return JSONResponse({"messages": [{"id": i} for i in some[at:end]], **({"nextPageToken": str(end)} if end < len(some) else {})})
+        if what.startswith("threads/"):
+            some = [email(i) for i, m in box.items() if m[0] == what[8:]]
+            return JSONResponse({"messages": some} if some else {"error": {"message": "not found"}}, 200 if some else 404)
+        return JSONResponse(email(what[9:]))
 
     def door(self, name, app):
         from starlette.responses import JSONResponse

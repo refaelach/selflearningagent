@@ -73,7 +73,7 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
         assert talk(o, eid, "CALL tool_call " + json.dumps({"calls": [{"name": "mcp__google__list_tasks", "arguments": {}}]}))["did"] == ["mcp__google__list_tasks"]
         system = "\n".join(b["text"] for b in chat["system"])
         assert "# Google" in system and "own Google account, noa@carmel.example: email, the calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts." in system
-        assert len(asyncio.run(o.google.tools(eid))) == 23
+        assert len(asyncio.run(o.google.tools(eid))) == 27
         said = talk(o, eid, 'CALL mcp__clock__plan {"text": "Call Dana", "job": false, "in_minutes": 1}')["text"]
         assert "Planned for" in said and [p["text"] for p in o.store.plans(eid)] == ["Call Dana"]
         press(False)

@@ -38,11 +38,12 @@ EDITS = {"docs": {"update_doc": "documentId"}, "slides": {"update_presentation":
 FILE = {tool: field for some in EDITS.values() for tool, field in some.items()}
 # What a person can allow once and for all, and take back on the Tools page. Whatever is not named here only reads.
 POWERS = {"send": {"send_message"}, "meet": {"create_event", "update_event", "respond_to_event"}, "cancel": {"delete_event"},
-          "share": {"share_file", "stop_sharing"}, "change": {"copy_file", "update_file", *FILE}}
-WHERE = {"read": ("mail", "drive"), "send": ("mail",), "meet": ("calendar",), "cancel": ("calendar",), "share": ("drive",), "change": ("drive",),
+          "share": {"share_file", "stop_sharing"}, "change": {"copy_file", "update_file", *FILE},
+          "tidy": {"arrange_emails", "change_label"}}        # and "speak": send_message from the address of the person (portal/google.py)
+WHERE = {"read": ("mail", "drive"), "send": ("mail",), "speak": (), "tidy": ("mail",), "meet": ("calendar",), "cancel": ("calendar",), "share": ("drive",), "change": ("drive",),
          "bill": ("books",), "expense": ("books",), "post": ("books",)}             # the company's books: portal/books.py
 # Shows what somebody wrote. The rest of FREE only looks up names and times.
-READS = {"search_threads", "get_thread", "get_message", "read_file_content", "download_file_content", "get_values", "get_spreadsheet", "read_presentation", "save_attachments"}
+READS = {"search_threads", "get_thread", "get_message", "read_file_content", "download_file_content", "get_values", "get_spreadsheet", "read_presentation", "save_attachments", "inbox_overview", "list_drafts", "get_draft"}
 KNOWN = {app: FREE[app] | ASK[app] | set(EDITS.get(app, ())) for app in SERVERS}
 
 # Only the fields a person can check on the page (no "send draft 17", no web page with something hidden in it), and for

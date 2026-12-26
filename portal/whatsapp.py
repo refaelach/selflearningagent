@@ -88,13 +88,13 @@ NO = {"no", "n", "no thanks", "לא", "לא תודה", "👎"}
 ALWAYS = {"always", "yes always", "תמיד", "כן תמיד"}
 
 # The same names as on the page (app.js; a test compares them); the Hebrew of all of them is in he.js.
-ASKS = {"send_message": "Send this email?", "create_event": "Add this meeting?", "update_event": "Change this meeting?", "delete_event": "Cancel this meeting?",
+ASKS = {"send_message": "Send this email?", "create_event": "Add this meeting?", "update_event": "Change this meeting?", "trash_emails": "Delete these emails?", "spam_emails": "Mark these emails as spam?", "delete_label": "Remove this label?", "delete_event": "Cancel this meeting?",
         "respond_to_event": "Send this answer to the invitation?", "google": "Google asks", "read": "Read what came from outside?", "share_file": "Share this file?",
         "stop_sharing": "Stop sharing this file?", "copy_file": "Copy this file?", "update_file": "Change this file?", "update_doc": "Change this document?",
         "update_presentation": "Change this presentation?", "update_values": "Write in this sheet?", "append_values": "Add to this sheet?",
         "update_formulas": "Write in this sheet?", "group": "Do this and answer in the group?", "guest": "Help with this and answer them?", "update_spreadsheet": "Change this sheet?",
         "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?", "sign_document": "Sign this document?", "add_signature": "Add your signature"}
-WHAT = {"to": "To", "cc": "Cc", "bcc": "Bcc", "subject": "Subject", "files": "Files", "summary": "Title", "title": "Title", "start": "Starts", "startTime": "Starts",
+WHAT = {"sender": "From", "mailbox": "Mailbox", "emails": "How many", "senders": "From", "label": "Label", "to": "To", "cc": "Cc", "bcc": "Bcc", "subject": "Subject", "files": "Files", "summary": "Title", "title": "Title", "start": "Starts", "startTime": "Starts",
         "end": "Ends", "endTime": "Ends", "attendees": "Invited", "addedAttendees": "Also invited", "removedAttendeeEmails": "No longer invited", "location": "Where",
         "timeZone": "Time zone", "allDay": "All day", "addGoogleMeetUrl": "Video link", "recurrenceData": "Repeats", "calendarId": "Calendar", "responseStatus": "Answer",
         "responseComment": "Message", "whose": "Whose calendar", "file": "File", "emailAddress": "With", "who": "With", "permissionId": "With", "outside": "From outside",
@@ -104,7 +104,7 @@ VALUES = {"yes": "Yes", "no": "No", "accepted": "Coming", "declined": "Not comin
           "writer": "Read and change", "anyoneWithLink": "Everyone who has the link",
           "doc_quote": "Price quote", "doc_order": "Order", "doc_proforma": "Proforma invoice", "doc_delivery_note": "Delivery note", "doc_invoice": "Tax invoice", "doc_credit_invoice": "Credit invoice", "doc_receipt": "Receipt", "doc_invoice_receipt": "Tax invoice and receipt", "paid_cash": "Cash", "paid_cheque": "Cheque", "paid_card": "Credit card", "paid_transfer": "Bank transfer", "paid_paypal": "PayPal"}
 POWERS = {"read": "Read emails and files from outside the company", "send": "Send emails", "meet": "Add and change meetings, and answer invitations",
-          "cancel": "Cancel meetings", "share": "Share files, or stop sharing them", "change": "Change files that others can open too",
+          "cancel": "Cancel meetings", "speak": "Send emails from your address", "tidy": "Delete emails, or mark them as spam", "share": "Share files, or stop sharing them", "change": "Change files that others can open too",
           "bill": "Issue invoices, receipts and quotes", "expense": "Record expenses", "post": "Send documents to customers"}
 NOTES = {"outside": "Outside the company", "replyThreadId": "Answers an email in the same conversation"}
 SAYS = {                            # what this file itself says on WhatsApp: (English, Hebrew)
@@ -253,6 +253,7 @@ class WhatsApp:
         self.lock, self.wake, self.busy = threading.RLock(), threading.Event(), set()
         self.talks = {}                                    # (employee, group) -> when it last talked with someone there
         self.hearing = {}                                  # (line, seq) -> held while it is being heard
+        self.sign = {}                                     # line -> what the gateway last said to "is typing"
         self.words = {}                                    # (line, seq) -> what was said in a voice message, lately
         self.calls = {}                                    # (employee, group, person) -> when that person last called it there
         self.codes, self.tries, self.told = {}, {}, {}     # code -> (employee, person, until); (line, phone) -> when it was answered; stranger -> when it was told
@@ -984,10 +985,14 @@ class WhatsApp:
         threading.Thread(target=run, daemon=True).start()
 
     def typing(self, line: str, chat: str, on: bool = True) -> None:
+        said = "taken"
         try:
             self.call(line, "POST", f"/v1/chats/{_quote(chat)}/typing", {"typing": on})
-        except GatewayError:
-            pass                                           # only looks
+        except GatewayError as x:
+            said = f"refused, {x}"                         # only looks, so nothing else waits for it
+        if on and self.sign.get(line) != said:             # whose fault is it when nobody sees it? Written down when it changes
+            self.sign[line] = said
+            print(f"whatsapp typing {line}: {said}", flush=True)
 
     def tell(self, eid: str, mid: int, wait: bool = False, to: dict = None) -> None:
         """A message of the employee, as it stands on the page, to the conversation it is in. wait: it can wait until people are up. to: the phone of whoever

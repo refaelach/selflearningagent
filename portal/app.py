@@ -465,7 +465,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return {"status": e["google"], "email": e["google_email"], "checking": checking,
                 "yours": bool(e["google_email"]) and e["google_email"].lower() in (e["company_email"].lower(), (e["their_email"] or "").lower()),
                 "can": hire.works_with_google(e), "down": office.google.down.get(e["id"], []), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], ""),
-                "powers": office.google.powers(e["id"], hire.works_with_google(e) + ["calendar"] * bool(hire.looks_after(e)), bool(hire.looks_after(e, "mail"))),
+                "powers": office.google.powers(e["id"], hire.works_with_google(e) + ["calendar"] * bool(hire.looks_after(e)), tuple(a for a in ("mail", "tidy") if hire.looks_after(e, a))),
                 "like": hire.address((e["profile"] or e["answers"]).get("name", ""), e["company_email"]),
                 "theirs": {"status": e["their_calendar"], "email": e["their_email"], "can": e["their_can"] or [], "mine": bool(by) and by == person, "shared": office.google.shared(e["id"]),
                            "whose": (store.person(by) or {}).get("name", "") if by else "", "alone": sum(p["role"] == "admin" for p in store.people(e["account"])) < 2}}

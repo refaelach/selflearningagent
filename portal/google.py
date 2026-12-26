@@ -26,7 +26,7 @@ from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from portal import books, clock, folders, howto, inbox, internet, signing
+from portal import books, clock, folders, howto, inbox, internet, mailbox, signing
 from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, TAKE, WHERE, card, file_reaches_out,
                                 note, plain, power_of, question, reaches_out, readable)
 
@@ -37,12 +37,20 @@ NOT_SHARED, OWNER = "The file is not shared with them.", "This is the owner of t
 CLOSED = "Done. They can no longer open it."
 READY = "Prepared. It is NOT done yet: it waits under your message, with everything on it, until the person presses yes."
 UNREAD = "The person has not allowed you to read this yet. You did NOT read it. The page asks them; you don't."
+NO = "The person pressed no. It was NOT done. Don't try again unless they ask for it."
+LATE = "Nobody pressed yes in time. It was NOT done. Say so, and that they can ask you again."
 FULL = "Too much is waiting already. It was NOT done and does not wait."
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 PERSON = "+person"                         # after an employee's id: the connection to the person's own calendar and mailbox
-PERSON_SCOPES = {"calendar": SCOPES["calendar"], "mail": ["gmail.readonly"]}      # in the mailbox Google itself allows nothing but reading
-LOOKS = {"search_threads", "get_thread", "get_message", "list_labels", "save_attachments"}             # what there is to do in it
-WHOSE = {"calendar": ("calendar", "of the person you look after it for: your handbook says who."), "mail": ("mailbox", "that was opened to you, only to read: your handbook says whose it is.")}
+PERSON_SCOPES = {"calendar": SCOPES["calendar"], "mail": SCOPES["mail"], "tidy": SCOPES["mail"]}       # tidy: not only to read. Who connected before we asked for that has no "tidy"
+READONLY = "gmail.readonly"                # what we asked for then
+LOOKS = {"search_threads", "get_thread", "get_message", "list_labels", "list_drafts", "get_draft", "save_attachments", "inbox_overview", "unsubscribe"}       # what there is to do in it with that
+WORKS = LOOKS | {"create_draft", "update_draft", "send_message", "arrange_emails", "change_label"}      # and since
+AS_THEM = {"create_draft", "update_draft", "send_message"}                                              # from its own address, unless it says otherwise
+WHOSE = {"calendar": ("calendar", "of the person you look after it for: your handbook says who."), "mail": ("mailbox", "that was opened to you: your handbook says whose it is.")}
+ONLY_READ = ("NOT done. This mailbox was connected before you could do more in it than read. Tell the person in one line: on your Tools page, under “Your email and calendar”, they press “Connect again” once (in Hebrew: "
+             "בעמוד הכלים, ״המייל והיומן שלך״, ״לחבר שוב״), and then you do it. {0}")
+BY_MAIL = "Not now: an email that came in set this off, so nothing is moved, deleted or signed off. Tell the person what you suggest."
 NOT_HERE = ("You did NOT look: this mailbox is open only in the private chat of the person who connected it. Say so in one line, and tell nothing about what is in it. When a manager asks: whoever "
             "connected it can open it to the other managers too, on your Tools page under “Your email and calendar” (in Hebrew: ״המייל והיומן שלך״).")
 SHARED = "shared mailbox"                  # in `allowed`: whoever connected their mailbox opened it to the other managers
@@ -194,7 +202,7 @@ class Google:
             raise GoogleError("Google didn't accept the client secret. Please check it and try again."
                               if got.get("error") == "invalid_client" else "Google didn't connect. Please try again.")
         given = set(got.get("scope", "").split())
-        can = [w for w, some in (PERSON_SCOPES if person else SCOPES).items() if all(SCOPE + s in given for s in some)]
+        can = [w for w, some in (PERSON_SCOPES if person else SCOPES).items() if all(SCOPE + s in given for s in some) or person and w == "mail" and SCOPE + READONLY in given]
         if not can:
             raise GoogleError("Nothing was ticked at Google. Please connect again and tick the boxes.")
         try:                                       # straight from Google over TLS, so the signature adds nothing
@@ -315,9 +323,10 @@ class Google:
             if work is not None:
                 self.later[eid] = work
 
-    def powers(self, eid: str, can: list, reads: bool = False) -> dict:
-        """For the Tools page: what a person can allow, and what they have. reads: also the person's own mailbox."""
-        return {p: "always" if self.store.may(eid, p) == "always" else "ask" for p, apps in WHERE.items() if set(apps) & set(can) or reads and p == "read"}
+    def powers(self, eid: str, can: list, theirs: tuple = ()) -> dict:
+        """For the Tools page: what a person can allow, and what they have. theirs: what is open in the person's own mailbox, ("mail", "tidy")."""
+        return {p: "always" if self.store.may(eid, p) == "always" else "ask" for p, apps in WHERE.items()
+                if set(apps) & set(can) or p == "read" and "mail" in theirs or p in ("tidy", "speak") and "tidy" in theirs}
 
     def allow(self, eid: str, power: str, how: str) -> None:
         if power not in WHERE or how not in ("always", "ask"):
@@ -462,12 +471,16 @@ class Google:
             if other := sorted(t.name for t in theirs or [] if t.name not in KNOWN[server]):
                 print(f"google {server}: not offered: {', '.join(other)}", flush=True)
             for t in theirs or []:
-                if key != eid and server == "mail" and t.name not in LOOKS:
+                if key != eid and server == "mail" and t.name not in (WORKS if self._tidies(eid) else LOOKS):
                     continue
                 if t.name in KNOWN[server] and (t.name != "download_file_content" or self.settings.computer):
                     out[t.name] = (server, self._ours(t, self._which(eid, server, t.name, whose), server))
         if "get_thread" in out and self.settings.computer:
             out["save_attachments"] = ("mail", self._ours(Tool(name="save_attachments", description="", input_schema=TAKE), self._which(eid, "mail", "save_attachments", whose), "mail"))
+        if "search_threads" in out:
+            for name, (about, props, need) in mailbox.TOOLS.items():
+                out[name] = ("mail", self._ours(Tool(name=name, description=about + mailbox.SEEN * (name == "arrange_emails"), input_schema={"type": "object", "properties": props, "required": need}),
+                                                self._which(eid, "mail", name, whose), "mail"))
         if "share_file" in out:
             out["stop_sharing"] = ("drive", Tool(name="stop_sharing", description=ABOUT["stop_sharing"] + note("stop_sharing"), input_schema=STOP))
         with self.lock:
@@ -484,9 +497,13 @@ class Google:
 
     @staticmethod
     def _which(eid: str, server: str, tool: str, whose: dict) -> list:
-        """The addresses to choose from. In a mailbox that is not its own, the employee can only read."""
+        """The addresses to choose from."""
         some = whose.get(server, {})
-        return list(some) if server == "calendar" or tool in LOOKS and set(some.values()) - {eid} else []
+        return list(some) if server == "calendar" or tool in WORKS and set(some.values()) - {eid} else []
+
+    def _tidies(self, eid: str) -> bool:
+        """May it do more than read in the mailbox of the person?"""
+        return "tidy" in ((self.store.connection(eid + PERSON) or {}).get("can") or [])
 
     def _ours(self, tool, whose: list = (), server: str = ""):
         """Files go by name: the employee can't type out what is in one."""
@@ -514,8 +531,8 @@ class Google:
         if whose:
             props["whose"] = {"type": "string", "enum": whose, "description": f"Whose {WHOSE[server][0]}. " + " ".join(
                 f"{w}: {'your own.' if n == 0 and len(whose) > 1 else WHOSE[server][1] if n or server == 'mail' else 'the only one.'}"
-                for n, w in enumerate(whose))}
-        schema["required"] = [r for r in schema.get("required", []) if r in props] + (["whose"] if len(whose) > 1 else [])
+                for n, w in enumerate(whose)) + " Left out: your own. Take theirs only when they want it to come from them." * (tool.name in AS_THEM and len(whose) > 1)}
+        schema["required"] = [r for r in schema.get("required", []) if r in props] + (["whose"] if len(whose) > 1 and tool.name not in AS_THEM else [])
         about = ABOUT.get(tool.name) or (tool.description or "")[:4500]
         return Tool(name=tool.name, description=about + note(tool.name), input_schema=schema)
 
@@ -532,16 +549,22 @@ class Google:
         if name not in have:
             return NONE, True
         server, tool = have[name]
-        if extra := sorted(set(args) - set(tool.input_schema.get("properties", {}))):
+        if extra := sorted(set(args) - set(tool.input_schema.get("properties", {})) - ({"messages"} if agreed is True else set())):
             return f"Unknown: {', '.join(extra)}.", True
         send, key = dict(args), eid
         if "whose" in tool.input_schema.get("properties", {}):
             some, whose = self.accounts(eid, server), send.pop("whose", None)
+            if not whose and name in AS_THEM and eid in some.values():
+                whose = next(w for w, k in some.items() if k == eid)
             if whose not in some and (whose or len(some) != 1):
                 return f"Say whose {WHOSE[server][0]}: {' or '.join(some)}.", True
             key = some[whose] if whose else next(iter(some.values()))
-            if server == "mail" and key != eid and not self._its_owner(eid, key):
+            if server == "mail" and key != eid and agreed is not True and not self._its_owner(eid, key):          # True: they said yes to it, in that very chat
                 return NOT_HERE, True
+            if server == "mail" and key != eid and name not in LOOKS and not self._tidies(eid):
+                return ONLY_READ.format(self.signing.link(eid).replace("/signing", "/calendar")), True
+            if server == "mail" and name in WORKS - LOOKS:                    # what waits for a yes is about this mailbox, whatever is connected by then
+                args = {**args, "whose": next(w for w, k in some.items() if k == key)}
         if files := send.pop("files", None):
             send["attachments"] = await asyncio.to_thread(self._files, eid, files)
         if (name in FILE or name == "create_file") and reaches_out(args):
@@ -551,7 +574,7 @@ class Google:
             if await asyncio.to_thread(file_reaches_out, base64.b64decode(f["content"])):
                 return FETCHES, True
             send = {**send, "base64Content": f["content"], "contentMimeType": f["mimeType"]}
-        work, power = self.later.get(eid), power_of(name)
+        work, power = self.later.get(eid), "speak" if name == "send_message" and key != eid else power_of(name)
         # What came in from outside set this off: then nothing is done at once but reading, and answering whoever wrote.
         asked = work is None or work.asked
         agreed = agreed or asked and await self._at_once(eid, name, args)
@@ -561,8 +584,12 @@ class Google:
                 return UNSEEN, True
         if not agreed and name in READS and self.store.may(eid, "read") == "ask" and not await self._may_look(eid, args):
             return UNREAD, True
+        if name in mailbox.TOOLS:
+            return await self._tidy(eid, key, name, args, agreed, work)
         if not agreed and (name in ASK[server] or name in FILE):
             shown, about = dict(args), None
+            if server == "mail":
+                shown = {**{f: v for f, v in shown.items() if f != "whose"}, **({"sender": args["whose"]} if len(self.accounts(eid, server)) > 1 and "whose" in args else {})}
             if name in FILE and "requests" in args and not readable(args["requests"]):
                 return UNSEEN, True
             for field in ("fileId", FILE.get(name), "parentId"):     # a file's number says nothing either
@@ -589,8 +616,7 @@ class Google:
             said = await self._ask(eid, what)
             agreed = "now" if said and self.store.may(eid, power) == "always" else said
             if not said:
-                return ("The person pressed no. It was NOT done. Don't try again unless they ask for it." if said is False else
-                        "Nobody pressed yes in time. It was NOT done. Say so, and that they can ask you again."), True
+                return NO if said is False else LATE, True
         if name == "stop_sharing":
             return await asyncio.to_thread(self._stop, eid, str(args.get("fileId")), str(args.get("who")))
         if name == "save_attachments":
@@ -603,9 +629,41 @@ class Google:
             text = json.dumps(r.structured_content, ensure_ascii=False)
         if name == "download_file_content" and not r.is_error:
             return await asyncio.to_thread(self._keep, eid, self._read(text))
+        if name in READS and not r.is_error:
+            self.internet.saw(eid, text)                   # a link in it can be opened now: nobody has to copy it into the chat
         if name in ("create_file", "copy_file") and not r.is_error and (made := self._read(text)).get("id"):
             self.store.make(eid, str(made["id"]), *self._named(made, args.get("title")))
         return (text if len(text) <= MOST else text[:MOST] + "\n[The rest was too long and is left out.]") or "Done.", bool(r.is_error)
+
+    async def _tidy(self, eid: str, key: str, name: str, args: dict, agreed, work) -> tuple:
+        """Labels, archive, spam, trash and mailing lists (portal/mailbox.py). use() has checked that the employee may be in this mailbox now."""
+        box, run = mailbox.Mailbox(self, key), asyncio.to_thread
+        try:
+            if name == "inbox_overview":
+                return await run(box.overview, args), False
+            if work and not work.asked:
+                return BY_MAIL, True
+            if name == "unsubscribe":
+                text, pages = await run(box.unsubscribe, args)
+                self.internet.saw(eid, "\n".join(pages))
+                return text, False
+            plan = await run(box.plan, args) if name == "arrange_emails" else {}
+            grave = next((x for x in mailbox.GRAVE if x in plan.get("do", ())), "") or "delete_label" * (args.get("delete") is True)
+            if grave and agreed is not True and not (self.store.may(eid, "tidy") == "always" and eid not in self.heard):
+                address = (self.store.connection(key) or {}).get("email") or ""
+                lines = [["emails", str(len(plan["ids"]))], ["senders", await run(box.senders, plan["ids"])]] if plan else [["label", str(args.get("label"))]]
+                what = {"tool": {"trash": "trash_emails", "spam": "spam_emails"}.get(grave, grave), "lines": [["mailbox", address], *lines], "text": "", "power": "tidy"}
+                if work:
+                    return self._wait(work, what, name, {**{f: v for f, v in args.items() if f not in ("threadIds", "search")}, **({"messages": plan["ids"]} if plan else {})})
+                said = await self._ask(eid, what)
+                if not said:
+                    return NO if said is False else LATE, True
+            return await run(box.arrange, plan, args) if plan else await run(box.change_label, args), False
+        except mailbox.Not as e:
+            return str(e), True
+        except urllib.error.HTTPError as e:
+            print(f"google {key} {name}: {e.code}", flush=True)
+            return f"Google refused ({e.code}). It was NOT done.", True
 
     @staticmethod
     def _read(text: str) -> dict:
@@ -718,10 +776,10 @@ class Google:
             isinstance(w, dict) and (str(w.get("role")).lower() == "owner" or bool(person) and str(w.get("emailAddress")).lower() == person)
             for w in who)
 
-    def web(self, eid: str, url: str, method: str = "GET") -> dict:
+    def web(self, eid: str, url: str, method: str = "GET", body: dict = None) -> dict:
         """Google's ordinary web interface, for the little that its servers for employees don't have."""
-        head = {"Authorization": f"Bearer {self.token(eid)}", "Accept": "application/json"}
-        with urllib.request.urlopen(urllib.request.Request(url, headers=head, method=method), timeout=20) as got:
+        head = {"Authorization": f"Bearer {self.token(eid)}", "Accept": "application/json", **({"Content-Type": "application/json"} if body is not None else {})}
+        with urllib.request.urlopen(urllib.request.Request(url, None if body is None else json.dumps(body).encode(), head, method=method), timeout=30) as got:
             return json.loads(got.read() or b"{}")
 
     def _stop(self, eid: str, file: str, who: str) -> tuple:
