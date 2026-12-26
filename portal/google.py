@@ -113,25 +113,38 @@ class Google:
         self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did
         self.waiting = concurrent.futures.ThreadPoolExecutor(64, "ask")    # each open question holds one thread
         self.port, self.server = 0, None
+        if self.box:
+            self._name_owners()
 
     @property
     def on(self) -> bool:
         return self.box is not None
 
-    def _seal(self, d: dict) -> str:
-        return self.box.encrypt(json.dumps(d).encode()).decode()
+    def _seal(self, d: dict, owner: str) -> str:
+        """owner: whose it is, inside the lock too. A key that ends up under somebody else's name does not open there."""
+        return self.box.encrypt(json.dumps({**d, "owner": owner}).encode()).decode()
 
-    def _open(self, text: str) -> dict:
+    def _open(self, text: str, owner: str) -> dict:
+        got = self._inside(text)
+        return got if got.get("owner") == owner else {}
+
+    def _inside(self, text: str) -> dict:
         try:
             return json.loads(self.box.decrypt(text.encode())) if text else {}
         except InvalidToken:
             return {}
 
+    def _name_owners(self) -> None:
+        """What was locked before the owner stood inside."""
+        for table, column, id, owner, sealed in self.store.locked():
+            if (got := self._inside(sealed)) and "owner" not in got:
+                self.store.lock_again(table, column, id, self._seal(got, owner), sealed)
+
     # ---- connecting ----
 
     def client(self) -> dict:
         """The product's own Google app, one for every company; {} until we have set it."""
-        return self._open(self.store.google_app()) if self.on else {}
+        return self._open(self.store.google_app(), "google") if self.on else {}
 
     def may_set(self, word: str) -> bool:
         """Our link opens until it has been used once. A new word in the settings makes a new link."""
@@ -142,7 +155,7 @@ class Google:
         cid, secret = cid.strip(), secret.strip()
         if not cid.endswith(".apps.googleusercontent.com") or not 10 < len(secret) < 200 or len(cid) > 200:
             raise GoogleError("The client ID ends with .apps.googleusercontent.com, and the secret is next to it.")
-        self.store.set_google_app(self._seal({"id": cid, "secret": secret, "word": self.settings.google_setup}))
+        self.store.set_google_app(self._seal({"id": cid, "secret": secret, "word": self.settings.google_setup}, "google"))
 
     def begin(self, eid: str, account: str, back: str, person: bool = False, then: str = "tools", by: str = "") -> str:
         """-> the address at Google where someone says yes. person: for the calendar and the mailbox of the person, not for the
@@ -183,7 +196,7 @@ class Google:
         except (KeyError, IndexError, ValueError):
             email = ""
         old = self.store.connection(key)
-        self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app, "by": by}))
+        self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app, "by": by}, key))
         self.forget(eid)
         self._revoke(old)
 
@@ -233,7 +246,7 @@ class Google:
 
     def _revoke(self, c: dict) -> None:
         """Google takes back everything a person gave our app at once, so not while a colleague uses the same mailbox."""
-        if c and not self.store.uses(c["email"]) and (key := self._open(c["secret"]).get("refresh")):
+        if c and not self.store.uses(c["email"]) and (key := self._open(c["secret"], c["employee"]).get("refresh")):
             post(REVOKE, {"token": key})
 
     def forget(self, eid: str) -> None:
@@ -250,7 +263,7 @@ class Google:
         if have and have[1] > time.time() + 60:
             return have[0]
         c = self.store.connection(key_of)
-        key = self._open(c["secret"]) if c and c["status"] == "on" else {}
+        key = self._open(c["secret"], key_of) if c and c["status"] == "on" else {}
         if not key:
             raise GoogleError(GONE)
         got = post(TOKEN, {"grant_type": "refresh_token", "refresh_token": key["refresh"],
@@ -629,7 +642,7 @@ class Google:
 
     def _its_owner(self, eid: str, key: str) -> bool:
         """Is the employee with whoever connected this mailbox, and with nobody else? Not in a group, not with another manager, and not because an email came in."""
-        by, work = self._open((self.store.connection(key) or {}).get("secret") or "").get("by"), self.later.get(eid)
+        by, work = self._open((self.store.connection(key) or {}).get("secret") or "", key).get("by"), self.later.get(eid)
         return bool(by) and self.alone_with(eid) == by and (work is None or work.asked)
 
     def _person(self, eid: str) -> str:

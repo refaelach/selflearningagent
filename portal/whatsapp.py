@@ -3,7 +3,7 @@
     a phone  <->  a WhatsApp gateway (holds one number)  <->  /api/whatsapp/<line>, and `going` here  <->  the office
 
 Every employee has a number of their own, like any employee: a "line", with its own gateway address, secrets and count of messages. We put
-lines in stock (`stock`, then the one-time page for the secrets); a free one becomes the employee's the moment someone connects, and stays theirs until they are let go.
+lines in stock (`stock`, then the one-time page for the secrets); a free one becomes the employee's the moment someone connects, and stays theirs until they are let go, and with their company after that.
 Whoever is logged in presses Connect and sends the code that is already written: that proves the phone is theirs. Every person of the company can connect one,
 and each has a private conversation with the employee: the same one as on the page. Every group is a conversation of its own too. So is that with anyone else who writes to the number (outside.py):
 those get an answer, unless it was switched off on the Channels page, once an admin has a phone here who can be asked. The same phone can talk to several employees, each in a chat of its own.
@@ -38,6 +38,7 @@ from portal.store import chat_of
 
 TOGETHER, LONGEST = 3, 12           # seconds: people send one thought in several messages; how long it waits for more
 CODE_FOR = 3600                     # seconds that a code to connect works
+OUR_CODE = re.compile(r"(?:My code|הקוד שלי): [A-Z0-9]{8}\b")
 WORD_FOR = 7 * 86400                # seconds that the page for the secrets of a new number opens
 LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"         # without those that look alike
 AN_HOUR = 60                        # answers one phone can set off
@@ -274,8 +275,9 @@ class WhatsApp:
     def bring(self, eid: str, url: str, number: str, key: str, secret: str) -> None:
         """A company's admin brings a number for this employee, with its secrets: it is theirs alone, and never goes in stock."""
         url, number = self.right(url, number)
-        sealed = self.checked(url, key, secret)
-        if not self.store.own_line(secrets.token_hex(8), eid, number, url, sealed):
+        line = secrets.token_hex(8)
+        sealed = self.checked(line, url, key, secret)
+        if not self.store.own_line(line, eid, number, url, sealed):
             raise ValueError("This number already works here.")
         self.wake.set()
 
@@ -288,10 +290,10 @@ class WhatsApp:
 
     def set_secrets(self, word: str, key: str, secret: str) -> None:
         line = self.new_line(word)
-        self.store.line_ready(line["id"], self.checked(line["url"], key, secret))
+        self.store.line_ready(line["id"], self.checked(line["id"], line["url"], key, secret))
         self.wake.set()
 
-    def checked(self, url: str, key: str, secret: str) -> str:
+    def checked(self, line: str, url: str, key: str, secret: str) -> str:
         """Does the service know this key? -> both secrets, locked."""
         key, secret = key.strip(), secret.strip()
         if not 8 <= len(secret) <= 500 or not 8 <= len(key) <= 500 or not (key + secret).isascii():
@@ -300,24 +302,24 @@ class WhatsApp:
             self.ask(url, key, "GET", "/v1/session")
         except GatewayError as e:
             raise ValueError("The WhatsApp service did not accept this key." if e.status in (401, 403) else "The WhatsApp service did not answer. Try again.") from e
-        return self.office.google._seal({"key": key, "secret": secret})
+        return self.office.google._seal({"key": key, "secret": secret}, line)
 
     def secret(self, line: str) -> str:
         """What the messages of this line are signed with; "" when there is no such line."""
         got = self.store.line(line)
-        return self.office.google._open(got["sealed"]).get("secret", "") if got else ""
+        return self.office.google._open(got["sealed"], line).get("secret", "") if got else ""
 
     def call(self, line: str, method: str, path: str, body: dict = None, raw: bool = False):
         got = self.store.line(line)
         if not got or not got["sealed"]:
             raise GatewayError(0, "no line")
-        return self.ask(got["url"], self.office.google._open(got["sealed"]).get("key", ""), method, path, body, raw)
+        return self.ask(got["url"], self.office.google._open(got["sealed"], line).get("key", ""), method, path, body, raw)
 
     # ---- connecting a phone ----
 
     def view(self, e: dict, person: str = ""):
         """For the Channels page of this person; None when there is no number for them yet."""
-        line, p = self.store.line_of(e["id"]) or self.store.free_line(), self.store.phone(e["id"], person)
+        line, p = self.store.line_of(e["id"]) or self.store.free_line(e["account"]), self.store.phone(e["id"], person)
         if not line:
             return None
         if not p and (known := (self.store.person(person or e["account"]) or {}).get("phone")) and self.store.line_owner(line["id"]) == e["id"]:
@@ -362,6 +364,9 @@ class WhatsApp:
             self.store.add_phone(e["id"], who["id"], line, chat, phone)
             self.say(e, "hello", self.store.phone(e["id"], who["id"]), name=e["profile"]["name"])
             return True
+        if not self.store.phone_of(line, chat) and (hit or OUR_CODE.search(m.get("text") or "")):
+            # The code of another company's page: this person looks for somebody else, and what they write next is not for whoever works here.
+            self.store.hush(line, chat, time.time() + 86400)
         if any(w in m["text"] for w in words) and re.search(r"code|קוד", m["text"], re.I) and not self.store.phone_of(line, chat):
             if time.time() - self.told.get((line, chat), 0) > 600:
                 self.told[line, chat] = time.time()
@@ -715,7 +720,7 @@ class WhatsApp:
                 continue
             p = next(iter(self.store.phones_on(line)), None) if group else self.store.phone_of(line, chat)
             if not p:
-                strange += [m] * (not group)
+                strange += [m] * (not group and not self.store.hushed(line, chat))
                 continue
             e, own = self.store.employee(p["employee"]), p
             if group:
@@ -1047,7 +1052,7 @@ class WhatsApp:
 
     def read(self, eid: str, ref: str) -> bytes:
         if m := re.fullmatch(r"look/([\w-]+)/(\d+)\.jpg", ref):
-            return self.office.google.signing.page(m[1], int(m[2]))
+            return self.office.google.signing.page(m[1], int(m[2]), eid)
         folder, path = self.office.folders.place(self.store.employee(eid)["account"], ref)
         with folder.open(path) as f:
             return f.read(LARGE + 1)

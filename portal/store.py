@@ -63,7 +63,8 @@ create table if not exists phones(
   asked real not null default 0, owes integer not null default 0, trouble text not null default '', created real, primary key(employee, person), unique(line, chat));
 create table if not exists lines(
   id text primary key, number text not null, url text not null, sealed text not null default '', word text not null default '',
-  employee text not null default '', created real);
+  employee text not null default '', created real, own text not null default '', account text not null default '');
+create table if not exists hushed(line text not null, chat text not null, until real not null, primary key(line, chat));
 create table if not exists seen(person text not null, employee text not null, room text not null, last integer not null, primary key(person, employee, room));
 create table if not exists links(
   id text primary key, word text not null, kind text not null, person text not null default '', company text not null default '', name text not null default '', email text not null default '',
@@ -119,13 +120,14 @@ class Store:
             shown = self._db.execute("select 1 from sqlite_master where name='shown'").fetchone()
             self._db.executescript(SCHEMA)
             for table, column, empty in (("accounts", "about", "{}"), ("accounts", "paused", ""), ("accounts", "test", ""), ("accounts", "model", ""),
-                                         ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
+                                         ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
                                          ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("people", "role", "admin"),
                                          ("invites", "role", "admin"), ("people", "phone", ""), ("invites", "phone", ""), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
+            self._db.execute("update lines set account=(select account from employees where id=employee) where account='' and exists(select 1 from employees where id=employee)")
             # Whoever opened a company is its first person, under the company's own id. So were all those from before there were more.
             self._db.execute("insert or ignore into people(id,account,email,password,created) select id,id,email,password,created from accounts")
             self._db.execute("update logins set person=account where person=''")
@@ -199,7 +201,7 @@ class Store:
         return p["name"] if p else ""
 
     def invites(self, account: str) -> list:
-        return self._all("select id, name, email, role, expires from invites where account=? and expires>? and email not in (select email from people) order by created", account, time.time())
+        return self._all("select id, name, email, role, expires from invites where account=? and expires>? and email not in (select email from people where account=?) order by created", account, time.time(), account)
 
     def invite(self, account: str, name: str, email: str, role: str = "admin", days: int = 7, phone: str = "") -> str:
         """-> the word that opens the invitation, once. Inviting the same address again ends the link before.
@@ -235,14 +237,14 @@ class Store:
                 return ""
             if there := self._one("select id from people where email=? and account=? and password=''", i["email"], i["account"]):
                 self._db.execute("update people set password=? where id=?", (secret, there["id"]))
-                self._db.execute("delete from invites where email=?", (i["email"],))
+                self._db.execute("delete from invites where account=? and email=?", (i["account"], i["email"]))
                 return there["id"]
             pid = secrets.token_hex(8)
             try:
                 self._db.execute("insert into people(id,account,name,email,password,created,role) values(?,?,?,?,?,?,?)", (pid, i["account"], i["name"], i["email"], secret, time.time(), i["role"]))
             except sqlite3.IntegrityError:
                 raise ValueError("There is already an account with this email.") from None
-            self._db.execute("delete from invites where email=?", (i["email"],))
+            self._db.execute("delete from invites where account=? and email=?", (i["account"], i["email"]))
         return pid
 
     # ---- for us, who run this business (portal/house.py) ----
@@ -366,7 +368,7 @@ class Store:
         return out
 
     def all_lines(self) -> list:
-        return self._all("select id, number, sealed, employee, created from lines order by created")
+        return self._all("select id, number, sealed, employee, account, created from lines order by created")
 
     def drop_line(self, id: str) -> None:
         """A number that never started to work: a mistake in it, or its link has ended."""
@@ -408,7 +410,8 @@ class Store:
         return bool(self._one("select 1 as x from messages where room=? and who='person'", pid))
 
     def role(self, account: str, pid: str, role: str) -> None:
-        self._do("update people set role=? where account=? and id=? and id!=account", role, account, pid)
+        if not self._do("update people set role=? where account=? and id=? and id!=account", role, account, pid).rowcount:
+            return                                                             # nobody of this company
         for s in self._all("select employee from shown where person=? and since<0", pid) if role != "admin" else []:       # a user's chat can't be private: only from now on
             self.private(s["employee"], pid, False)
 
@@ -537,7 +540,7 @@ class Store:
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
             self._db.execute("delete from folders where owner=?", (eid,))
             self._db.execute("delete from lines where employee=? and own!=''", (eid,))          # a number that the company brought is never anybody else's
-            self._db.execute("update lines set employee='' where employee=?", (eid,))           # one of ours goes back in stock
+            self._db.execute("update lines set employee='' where employee=?", (eid,))           # one of ours stays with this company: people still write to it
             self._db.execute("delete from employees where id=?", (eid,))
 
     # ---- shared folders (portal/folders.py) ----
@@ -591,8 +594,8 @@ class Store:
     def own_line(self, id: str, eid: str, number: str, url: str, sealed: str) -> bool:
         """A number that the company brought for this employee. -> False when the employee has one, or this one already works here."""
         with self._lock, self._db:
-            return self._db.execute("insert into lines(id,number,url,sealed,employee,own,created) select ?,?,?,?,?,'1',? where not exists(select 1 from lines where employee=? or sealed!='' and (url=? or number=?))",
-                                    (id, number, url, sealed, eid, time.time(), eid, url, number)).rowcount > 0
+            return self._db.execute("insert into lines(id,number,url,sealed,employee,own,created,account) select ?,?,?,?,?,'1',?,(select account from employees where id=?) where not exists(select 1 from lines where employee=? or sealed!='' and (url=? or number=?))",
+                                    (id, number, url, sealed, eid, time.time(), eid, eid, url, number)).rowcount > 0
 
     def drop_own_line(self, eid: str) -> None:
         with self._lock, self._db:
@@ -617,14 +620,25 @@ class Store:
         """The number of an employee, or None."""
         return self._one("select * from lines where employee=? and sealed!=''", eid)
 
-    def free_line(self):
-        return self._one("select * from lines where employee='' and sealed!='' order by created limit 1")
+    def account_name(self, account: str) -> str:
+        return (self._one("select company from accounts where id=?", account) or {"company": ""})["company"]
+
+    def free_line(self, account: str):
+        """One that this company had before, or a new one. Never one that worked for another company: its people still write to it."""
+        return self._one("select * from lines where employee='' and sealed!='' and account in ('',?) order by account='', created limit 1", account)
+
+    def hush(self, line: str, chat: str, until: float) -> None:
+        self._do("insert or replace into hushed values(?,?,?)", line, chat, until)
+
+    def hushed(self, line: str, chat: str) -> bool:
+        """Did this phone just show that it looks for another company? Then what it writes here is nobody's to read."""
+        return bool(self._one("select 1 as x from hushed where line=? and chat=? and until>?", line, chat, time.time()))
 
     def take_line(self, id: str, eid: str) -> bool:
         """From now on this is the employee's own number, unless it is somebody else's, or they have another."""
         with self._lock, self._db:
-            return self._db.execute("update lines set employee=? where id=? and employee in ('',?) and not exists(select 1 from lines where employee=? and id!=?)",
-                                    (eid, id, eid, eid, id)).rowcount > 0
+            return self._db.execute("update lines set employee=?, account=(select account from employees where id=?) where id=? and employee in ('',?) and account in ('',(select account from employees where id=?))"
+                                    " and not exists(select 1 from lines where employee=? and id!=?)", (eid, eid, id, eid, eid, eid, id)).rowcount > 0
 
     def phone(self, eid: str, person: str = ""):
         """person: "" is whoever opened the company."""
@@ -754,6 +768,20 @@ class Store:
 
     def gone(self, n: int) -> None:
         self._do("delete from going where id=?", n)
+
+    # ---- what is locked with our key (portal/google.py) ----
+
+    def locked(self) -> list:
+        """[(table, column, id, whose it is, sealed)]"""
+        out = []
+        for table, column, sealed in (("connections", "employee", "secret"), ("lines", "id", "sealed"), ("ours", "name", "value"), ("signatures", "owner", "sealed")):
+            with self._lock:
+                out += [(table, column, r[0], r[0], r[1]) for r in self._db.execute(f"select {column}, {sealed} from {table} where {sealed}!=''" + " and name='google'" * (table == "ours")).fetchall()]
+        return out
+
+    def lock_again(self, table: str, column: str, id: str, sealed: str, was: str) -> None:
+        name = {"connections": "secret", "lines": "sealed", "ours": "value", "signatures": "sealed"}[table]
+        self._do(f"update {table} set {name}=? where {column}=? and {name}=?", sealed, id, was)
 
     # ---- Google ----
 

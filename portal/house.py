@@ -64,7 +64,8 @@ class House:
         out = []
         for x, state in zip(all_, states):
             e = who.get(x["employee"])
-            out.append({"id": x["id"], "number": x["number"], "state": state, "eid": x["employee"], "employee": e and e["profile"].get("name", ""), "account": e and e["account"], "company": e and e["company"]})
+            out.append({"id": x["id"], "number": x["number"], "state": state, "eid": x["employee"], "employee": e and e["profile"].get("name", ""), "account": e and e["account"], "company": e and e["company"],
+                        "kept": "" if e or not x["account"] else self.store.account_name(x["account"])})      # it worked there before, and is never another company's
         return out
 
     def troubles(self, e: dict, line: dict) -> list:

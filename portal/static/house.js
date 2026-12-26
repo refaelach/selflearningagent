@@ -59,8 +59,8 @@ async function customer(id) {
 async function numbers() {
   const { lines } = await api('house'), made = h('div'), f = {}, box = (id, name, a) => f[id] = h('input', { id, required: true, dir: 'ltr', placeholder: t(name), ariaLabel: t(name), ...a });
   manage('/numbers', h('h1', {}, t('WhatsApp numbers')), h('p', {}, t('Every employee has a number of their own. Whoever connects WhatsApp gets the next free one.')),
-    h('.facts', {}, fact(lines.filter(x => !x.eid && x.state !== 'waiting').length, t('free')), fact(lines.filter(x => x.eid).length, t('in use'))),
-    lines.map(x => h('.learned', {}, h('.line', {}, h('bdi', { dir: 'ltr' }, '+' + x.number), h('small' + (x.state === 'off' ? '.wrong' : ''), {}, t(LINES[x.state]), x.eid ? [' · ', auto(x.employee), ' · ', auto(x.company)] : x.state !== 'waiting' && [' · ', t('Free')])),
+    h('.facts', {}, fact(lines.filter(x => !x.eid && !x.kept && x.state !== 'waiting').length, t('free')), fact(lines.filter(x => x.eid).length, t('in use'))),
+    lines.map(x => h('.learned', {}, h('.line', {}, h('bdi', { dir: 'ltr' }, '+' + x.number), h('small' + (x.state === 'off' ? '.wrong' : ''), {}, t(LINES[x.state]), x.eid ? [' · ', auto(x.employee), ' · ', auto(x.company)] : x.state !== 'waiting' && [' · ', x.kept ? t('Kept for {company}', { company: x.kept }) : t('Free')])),
       x.state === 'waiting' && h('button.link', { onclick: act(async () => { if (await sure(t('Remove this number?'), t('Remove'))) { await api('house', { action: 'unline', id: x.id }); await numbers(); } }) }, t('Remove')))),
     h('form.invite', { onsubmit: act(async () => {
       const link = `${location.origin}/#/whatsapp-setup/${(await api('house', { action: 'line', number: f.number.value, url: f.url.value })).word}`;

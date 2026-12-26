@@ -83,7 +83,7 @@ class Signing:
         if not (20 <= w <= 2000 and 10 <= h <= 2000):
             raise ValueError("This picture can't be used. Try another one.")
         # Whose it is stands inside the lock too: a picture that ends up under somebody else's name does not open there.
-        self.store.keep_signature(owner, self.google._seal({"owner": owner, "png": base64.b64encode(picture).decode()}))
+        self.store.keep_signature(owner, self.google._seal({"png": base64.b64encode(picture).decode()}, owner))
         with self.lock:
             waiting = self.wanted.get(owner, set()).copy()
         for eid in waiting:                                # an employee stands still for it, in the chat
@@ -92,8 +92,7 @@ class Signing:
                     self.google.decide(eid, a["id"], True)
 
     def picture(self, owner: str) -> bytes:
-        got = self.google._open(self.store.signature(owner))
-        return base64.b64decode(got["png"]) if got.get("owner") == owner else b""
+        return base64.b64decode(self.google._open(self.store.signature(owner), owner).get("png", ""))
 
     def link(self, eid: str) -> str:
         return f"{self.settings.site}/#/e/{eid}/tools/signing" if self.settings.site else ""
@@ -239,9 +238,11 @@ class Signing:
                 raise ValueError("This question is already closed.")
         return self.page(token, page)
 
-    def page(self, token: str, page: int) -> bytes:
+    def page(self, token: str, page: int, eid: str = "") -> bytes:
+        """eid: only when it is this employee who asks."""
         with self.lock:
-            got = next((jpg for n, jpg in self.waits.get(token, {"looks": []})["looks"] if n == page), None)
+            w = self.waits.get(token) or {"looks": [], "eid": eid}
+            got = next((jpg for n, jpg in w["looks"] if n == page and eid in ("", w["eid"])), None)
         if not got:
             raise ValueError("This question is already closed.")
         return got

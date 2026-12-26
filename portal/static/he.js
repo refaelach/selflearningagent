@@ -487,6 +487,7 @@ const HE = {
   'free': 'פנויים',
   'in use': 'בשימוש',
   'Free': 'פנוי',
+  'Kept for {company}': 'שמור ל{company}',
   'Connected': 'מחובר',
   'Disconnected': 'מנותק',
   'Waiting for its keys': 'מחכה למפתחות',

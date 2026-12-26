@@ -196,7 +196,7 @@ class Books:
             raise BooksError("iFreelance can't be reached right now. Try again in a minute.") from e
         if not word:
             raise BooksError("iFreelance didn't accept this. Check the email and the key.")
-        self.store.connect(account + MARK, email, ["books"], self.google._seal({"key": key}))
+        self.store.connect(account + MARK, email, ["books"], self.google._seal({"key": key}, account + MARK))
         with self.lock:
             self.ids[account] = (word, time.time() + HOUR)
 
@@ -219,7 +219,7 @@ class Books:
         if not c or c["status"] != "on":
             raise BooksError(GONE)
         try:
-            word = self._enter(c["email"], self.google._open(c["secret"]).get("key", ""))
+            word = self._enter(c["email"], self.google._open(c["secret"], account + MARK).get("key", ""))
         except Silent as e:
             raise BooksError(DOWN) from e
         if not word:

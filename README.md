@@ -137,6 +137,10 @@ an email, a group or a planned job can't start it. Whoever has no signature yet 
 A signature opens only for the person whose it is, and only at an employee of their own company. The original stays as it was, and who signed what and when is kept with a fingerprint of both files. PDFs are
 opened only on a locked computer without internet. It is an ordinary electronic signature, not a certified one. Not in it: collecting somebody else's signature.
 
+**Customers never meet** (`tests/test_portal_isolation.py`): a WhatsApp number that worked for one company never goes to another, a phone that shows another company's code
+is not read, every key and signature is locked together with whose it is, and each request is checked against the company of whoever asks. Employees' files are
+opened on a locked computer that has only their own company's folders. Still shared: all employees run under one user on one server, so a break-in there would reach all of them.
+
 **Tools are found when needed** (`in_view` in `portal/hermes_launch.py`): reminders, the internet and the folders are always in view. Of Google, the books and
 signing only the names are; the employee looks a tool up when a job needs it, and before saying that something can't be done.
 

@@ -210,7 +210,7 @@ def test_a_company_brings_a_number_for_its_employee(tmp_path, monkeypatch):
         assert bring(number="+972500000002").status_code == 400                                    # she has one
         assert bring(other).status_code == 400 == bring(other, number="+972500000002").status_code   # nor can another company take it
         assert web.post(f"/api/employees/{eid}/whatsapp/number", json={"action": "remove"}).status_code != 200 and o.store.line_of(eid)
-        assert web.get(f"/api/employees/{other}").json()["whatsapp"] is None and o.store.free_line() is None
+        assert web.get(f"/api/employees/{other}").json()["whatsapp"] is None and o.store.free_line("x") is None
         assert deliver(web, g.message(MAYA, seen.json()["whatsapp"]["text"]), line=line) == 200
         turn(o)
         assert o.store.phone(eid)["line"] == line
@@ -302,8 +302,8 @@ def test_a_silent_number_does_not_hold_up_another(at, capsys):
     connect(o, g, web, eid)
     add(o, "+972 50-000-0003")
     o.store._do("update lines set url='https://dead.example' where number='972500000003'")
-    o.store.came(o.store.free_line()["id"], 7, "x", {})
-    o.store.came_done(o.store.free_line()["id"], 7)
+    o.store.came(o.store.free_line("x")["id"], 7, "x", {})
+    o.store.came_done(o.store.free_line("x")["id"], 7)
 
     def ask(url, *a, **k):
         if "dead" in url:
@@ -328,8 +328,10 @@ def test_disconnecting(at):
 def test_letting_someone_go_forgets_the_phone(at):
     o, g, eid, web = at
     connect(o, g, web, eid)
+    account, line = o.store.employee(eid)["account"], line_of(web)
     o.store.remove(eid)
-    assert not o.store.phone_of(line_of(web), MAYA) and o.store.free_line()["id"] == line_of(web)        # and the number is free for someone else
+    assert not o.store.phone_of(line, MAYA) and o.store.free_line(account)["id"] == line         # the next employee of this company gets the number
+    assert o.store.free_line("another company") is None
     come(o, g, web, MAYA, "Hello?")
     assert not g.sent
 
