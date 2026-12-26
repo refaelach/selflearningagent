@@ -643,6 +643,7 @@ const HE = {
   'Learning: the nights, writing skills, hiring, and reading the website.': 'למידה: הלילות, כתיבת סקילים, הגיוס וקריאת האתר.',
   'Server and infrastructure: shared equally by all the employees who worked on that day. Test companies don’t pay for it.': 'שרת ותשתית: מתחלק שווה בשווה בין כל מי שהועסק באותו יום. חברות בדיקה לא משתתפות.',
   'All at Amazon’s list prices, before credits and discounts. What was spent on a company that was deleted stays here.': 'הכול לפי המחירון של אמזון, לפני קרדיטים והנחות. מה שהוצאנו על חברה שנמחקה נשאר כאן.',
+  'Searching the internet is not here: Amazon gives 5,000 free searches a month.': 'חיפוש באינטרנט לא נספר כאן: באמזון 5,000 חיפושים בחודש הם בחינם.',
   'For example, the WhatsApp service': 'למשל, שירות הוואטסאפ',
   'What is it?': 'מה זה?',
   'Dollars a month': 'דולרים בחודש',
