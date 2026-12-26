@@ -301,6 +301,7 @@ form.line textarea{font-size:19px;line-height:1.4}
 /* a channel's page is a tool's page */
 .tool a.go{color:#fff;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}.tool .power+p{margin-top:12px}
 .two-steps .row{margin-top:14px}.two-steps .row+p{margin-top:16px}.two-steps code{margin-top:10px;font:15px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;text-align:start;user-select:all}
+[dir=rtl] .two-steps code{text-align:right}
 [dir=rtl] .two-steps input[dir=ltr],[dir=rtl] .two-steps input[dir=ltr]:placeholder-shown{direction:ltr;text-align:right}
 .pad{display:block;width:100%;max-width:600px;aspect-ratio:1200/440;margin-top:12px;border:2px solid var(--ink);border-radius:8px;background:linear-gradient(#e4e4e1,#e4e4e1) 50% 78%/86% 2px no-repeat;touch-action:none;cursor:crosshair}
 .sign{display:block;max-width:min(300px,80%);max-height:130px;margin-top:12px}.tool .own .row,.tool .sign+.row{margin-top:14px}.tool h2+.own>p,.tool .soft{color:var(--soft);font-size:17px}.tool ul~.soft,.tool .row~.soft{margin-top:28px}.tool .soft+.soft{margin-top:8px}

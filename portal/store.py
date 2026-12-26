@@ -123,7 +123,7 @@ class Store:
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
-                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("people", "role", "admin"),
+                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("lines", "ref", ""), ("people", "role", "admin"),
                                          ("invites", "role", "admin"), ("people", "phone", ""), ("invites", "phone", ""), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
@@ -591,11 +591,15 @@ class Store:
         """A number, not yet working: its secrets are still to come."""
         self._do("insert into lines(id,number,url,word,created) values(?,?,?,?,?)", id, number, url, word, time.time())
 
-    def own_line(self, id: str, eid: str, number: str, url: str, sealed: str) -> bool:
-        """A number that the company brought for this employee. -> False when the employee has one, or this one already works here."""
+    def service(self) -> str:
+        """The address of the WhatsApp service: one for everybody, and we put it in with the numbers of our own. "" before there is any."""
+        return (self._one("select url from lines where own='' order by created desc limit 1") or {"url": ""})["url"]
+
+    def own_line(self, id: str, eid: str, number: str, ref: str, url: str, sealed: str) -> bool:
+        """A number that the company brought for this employee; ref is what the service calls it. -> False when the employee has one, or this one already works here."""
         with self._lock, self._db:
-            return self._db.execute("insert into lines(id,number,url,sealed,employee,own,created,account) select ?,?,?,?,?,'1',?,(select account from employees where id=?) where not exists(select 1 from lines where employee=? or sealed!='' and (url=? or number=?))",
-                                    (id, number, url, sealed, eid, time.time(), eid, eid, url, number)).rowcount > 0
+            return self._db.execute("insert into lines(id,number,ref,url,sealed,employee,own,created,account) select ?,?,?,?,?,?,'1',?,(select account from employees where id=?) where not exists(select 1 from lines where employee=? or sealed!='' and (ref=? or number!='' and number=?))",
+                                    (id, number, ref, url, sealed, eid, time.time(), eid, eid, ref, number)).rowcount > 0
 
     def drop_own_line(self, eid: str) -> None:
         with self._lock, self._db:

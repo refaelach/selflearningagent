@@ -33,16 +33,16 @@ class Gateway:
     """What the real one does, without WhatsApp."""
 
     def __init__(self, url="https://gateway.example"):
-        self.url = url
+        self.url, self.known = url, {KEY: {}}
         self.calls, self.sent, self.keys, self.stored, self.media, self.fail, self.seq, self.how = [], [], {}, [], {}, [], 100, "sent"
 
     def __call__(self, url, key, method, path, body=None, raw=False):
         assert url == self.url
         self.calls.append((method, path))
-        if key != KEY:
+        if key not in self.known:
             raise w.GatewayError(401, "unauthorized")
         if path == "/v1/session":
-            return {"state": "connected"}
+            return {"state": "connected", **self.known[key]}
         if path == "/v1/messages" and method == "POST":
             if self.fail:
                 e = self.fail.pop(0)
@@ -200,29 +200,38 @@ def test_a_company_brings_a_number_for_its_employee(tmp_path, monkeypatch):
     with TestClient(create(o, watch=False)) as web:
         def bring(e=eid, **b):
             web.cookies.set("portal", o.store.log_in(o.store.employee(e)["account"]))
-            return web.post(f"/api/employees/{e}/whatsapp/number", json={"url": "https://gateway.example", "number": "+972 50-000-0001", "key": KEY, "secret": SECRET, **b})
+            return web.post(f"/api/employees/{e}/whatsapp/number", json={"number_id": "num-1", "key": KEY, "secret": SECRET, **b})
+        assert "not ready" in bring().json()["error"]                                              # the service is ours, and not there yet
+        o.whatsapp.stock("https://gateway.example", "+972500000009")
+        g.known[KEY] = {"number": "+972 50-000-0001"}
         page = lambda e: (web.cookies.set("portal", o.store.log_in(o.store.employee(e)["account"])), web.get(f"/api/employees/{e}").json())[1]
         address = page(eid)["hook"]                                                                 # there before the number is, and another one for everybody
         assert re.fullmatch(r"http://testserver/api/whatsapp/[0-9a-f]{16}", address) and address != page(other)["hook"]
         assert web.post(address, json={"event": "message.received"}).status_code == 401
-        assert "accept this key" in bring(key="another-key").json()["error"] and bring(url="http://gateway.example").status_code == 400 == bring(secret="x").status_code
+        assert "accept this key" in bring(key="another-key").json()["error"] and bring(number_id="").status_code == 400 == bring(secret="x").status_code
         assert o.store.line_of(eid) is None and bring().status_code == 200
         seen = web.get(f"/api/employees/{eid}")
         line = o.store.line_of(eid)["id"]
         assert seen.json()["whatsapp"]["number"] == NUMBER and seen.json()["whatsapp"]["hook"] == address == f"http://testserver/api/whatsapp/{line}"
         assert KEY not in seen.text and SECRET not in seen.text
-        assert bring(number="+972500000002").status_code == 400                                    # she has one
-        assert bring(other).status_code == 400 == bring(other, number="+972500000002").status_code   # nor can another company take it
+        g.known["second-key-456"] = {}
+        assert bring(number_id="num-2", key="second-key-456").status_code == 400                   # she has one
+        assert bring(other, key="second-key-456").status_code == 400 == bring(other, number_id="num-2").status_code   # nor can another company take her number, or her key
+        assert bring(other, number_id="num-2", key="second-key-456").status_code == 200            # the same service, another number: it is one service for all
+        there = page(other)["whatsapp"]
+        assert there["number"] == "" and there["code"] and o.store.drop_own_line(other) is None    # the service did not say which number: the page does without
         assert web.post(f"/api/employees/{eid}/whatsapp/number", json={"action": "remove"}).status_code != 200 and o.store.line_of(eid)
         assert web.get(f"/api/employees/{other}").json()["whatsapp"] is None and o.store.free_line("x") is None
         assert deliver(web, g.message(MAYA, seen.json()["whatsapp"]["text"]), line=line) == 200
         turn(o)
         assert o.store.phone(eid)["line"] == line
+        body = lambda ref: json.dumps({"event": "message.received", "number_id": ref, "message": g.message(MAYA, "hi")}).encode()
+        assert deliver(web, None, line=line, body=body("num-2")) == 409 and deliver(web, None, line=line, body=body("num-1")) == 200      # only her own number's messages
         assert bring(action="remove").status_code == 200 and not o.store.line_of(eid) and not o.store.phone(eid)
         assert page(eid)["hook"] == address and not o.store.last_came(line)                       # nobody has to register her again
         assert bring().status_code == 200
         o.let_go(eid)
-        assert o.store.all_lines() == []                                                           # not in stock for the next company
+        assert [x["number"] for x in o.store.all_lines()] == ["972500000009"]                                                           # not in stock for the next company
     o.close()
 
 

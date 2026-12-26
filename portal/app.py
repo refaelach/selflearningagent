@@ -369,6 +369,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return Response(status_code=401)
         try:
             said = json.loads(bytes(raw))
+            ref = (store.line(line) or {"ref": ""})["ref"]
+            if ref and str(said.get("number_id") or ref) != ref:                  # another number's message at this address: never this company's
+                return Response(status_code=409)
             if said.get("event") == "message.received":
                 await run_in_threadpool(office.whatsapp.came, line, said["message"])
         except (ValueError, KeyError, AttributeError):
@@ -398,7 +401,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise ValueError("This can't be done right now.")
         if body.get("action") == "remove":
             return office.whatsapp.leave(e["id"])
-        office.whatsapp.bring(e["id"], *(str(body.get(f, ""))[:600] for f in ("url", "number", "key", "secret")))
+        office.whatsapp.bring(e["id"], *(str(body.get(f, ""))[:600] for f in ("number_id", "key", "secret")))
 
     def number_of(request, e, person: str, admin: bool):
         """For the Channels page. An admin also sees where the service has to send what comes in, when the company brought the number itself."""
