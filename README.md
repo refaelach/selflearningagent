@@ -147,9 +147,11 @@ reach another. Still shared: one server and its Linux kernel, and the portal its
 **Tools are found when needed** (`in_view` in `portal/hermes_launch.py`): reminders, the internet and the folders are always in view. Of Google, the books and
 signing only the names are; the employee looks a tool up when a job needs it, and before saying that something can't be done.
 
-**New email** (`portal/inbox.py`): the portal looks in the employee's own inbox once a minute, without the model. When something came in, the
+**New email** (`portal/inbox.py`): the portal looks in the employee's own inbox and in the connected mailbox of the person it works for, once a minute, without the model. When something came in, the
 employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
-the message until someone presses yes, for days if need be. Newsletters and notices are left out. At most 40 times a day, so strangers can't run up the bill.
+the message until someone presses yes, for days if need be. Newsletters and notices are left out. After 40 times a day in one mailbox it
+gathers for half an hour, so strangers can't run up the bill. What came to a person's own mailbox is told to that person alone; there the employee opens only what came in, and never answers without a yes.
+Asked about email, it searches all the mailboxes it may see in that chat (`_in_both` in `portal/google.py`).
 
 **Queue**: you can write while an employee is still working. The message waits on the server (shown under the conversation, can be deleted)
 and goes in when the answer is done; several go in together. The employee is told it was written before its last answer was read, so a "yes" in it

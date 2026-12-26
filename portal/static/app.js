@@ -443,6 +443,7 @@ const PAGES = {
       half(g) && [h('p', {}, t(mail ? 'Your calendar isn’t connected yet.' : '{name} sees only your calendar, not your email. Connect again and tick everything.', e)), h('.row', {}, toGoogle(e, 'theirs', 'tools', t(mail ? 'Add my calendar' : 'Add my email')))],
       reading(g) && [h('p', {}, t('Until now {name} could only read your email. Connect again once, and {name} can also put it in order, delete and send.', e)), h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect again')))],
       mail && (mine.mine ? [h('p', {}, t(mine.shared ? 'You and the other managers can ask {name} about your email, each in their own chat.' : 'Only you can ask {name} about your email, in your own chat.', e)),
+        h('p', {}, t('New email in it: {name} looks every minute, and writes to you alone in the chat when something needs you.', e)),
         !mine.alone && h('button.power', { role: 'switch', ariaChecked: String(mine.shared), onclick: act(async () => { await api(`employees/${e.id}/google`, { action: 'share', on: !mine.shared }); await route(); }) }, h('span', {}, t('The other managers may ask about my email too')), h('i'))]
         : h('p', {}, h('bdi', {}, mine.whose || mine.email), ': ', t(mine.shared ? 'This email is open to all managers. You can ask {name} about it in your own chat.' : 'This email is open only to whoever connected it. They can open it to you, here on this page.', e))),
       choices(e, { ...(mail && read && { read }), ...(mail && speak && { speak, tidy }), ...(dates && meet && { meet, cancel }) }, 'google'),

@@ -50,6 +50,7 @@ class FakeGoogle:
         self.me = me
         self.box, self.labels, self.did_mail = {}, {}, []          # access key's last figure -> {email: (thread, labels, headers)}; -> {number: name}; what was sent to Gmail itself
         self.threads = {}                    # what get_thread gives
+        self.their_mails, self.cc = [], {}      # the same in the mailbox of the person; who else got it: {subject: addresses}
         self.mails, self.forgot = [], 0           # (labels, from, subject); places up to `forgot` are too old for Google's list
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -71,8 +72,8 @@ class FakeGoogle:
         monkeypatch.setattr(google, "SERVERS", {n: f"{self.url}/{n}" for n in APPS})
         return self
 
-    def mail(self, who: str, subject: str, *labels) -> None:
-        self.mails.append((list(labels) or ["INBOX", "UNREAD"], who, subject))
+    def mail(self, who: str, subject: str, *labels, theirs: bool = False) -> None:
+        (self.their_mails if theirs else self.mails).append((list(labels) or ["INBOX", "UNREAD"], who, subject))
 
     def did(self, name: str) -> list:
         return [a for n, a in self.calls if n == name]
@@ -105,7 +106,8 @@ class FakeGoogle:
             return JSONResponse({})
 
         async def gmail(request):                   # mail n came in at place n + 1 of the list
-            q, what, now = request.query_params, request.path_params["what"], len(self.mails) + 1
+            mails = self.their_mails if request.headers["authorization"][-1] == "2" else self.mails
+            q, what, now = request.query_params, request.path_params["what"], len(mails) + 1
             if (whose := request.headers["authorization"][-1]) in self.box and "gmail" not in self.off:
                 return await self.gmail(whose, what, request)
             if what.startswith(("threads/", "messages/a")) and "gmail" not in self.off:          # an own list: {whose: {thread: [payload]}}
@@ -116,7 +118,7 @@ class FakeGoogle:
                 if what[8:] not in mine:
                     return JSONResponse({"error": {"message": "Requested entity was not found."}}, 404)
                 return JSONResponse({"messages": [{"id": f"a{n}", "payload": p} for n, p in enumerate(mine[what[8:]])]})
-            if request.headers["authorization"] != "Bearer access-1" or "gmail" in self.off:
+            if "gmail" in self.off:
                 return JSONResponse({"error": {"message": "no"}}, 403)
             if what == "profile":
                 return JSONResponse({"historyId": str(now)})
@@ -125,15 +127,15 @@ class FakeGoogle:
                 if at <= self.forgot:
                     return JSONResponse({"error": {"message": "Requested entity was not found."}}, 404)
                 some = [{"id": str(n + 2), "messagesAdded": [{"message": {"id": f"m{n}", "threadId": f"t{n}"}}]}
-                        for n, m in enumerate(self.mails) if n + 2 > at and "INBOX" in m[0]]
+                        for n, m in enumerate(mails) if n + 2 > at and "INBOX" in m[0]]
                 more = {"nextPageToken": some[2]["id"]} if len(some) > 3 else {}
                 return JSONResponse({"historyId": str(now), **({"history": some[:3]} if some else {}), **more})
             if what == "messages":
-                return JSONResponse({"messages": [{"id": f"m{n}"} for n in range(len(self.mails))]})
+                return JSONResponse({"messages": [{"id": f"m{n}"} for n in range(len(mails))]})
             n = int(what.split("/m")[1])
-            labels, who, subject = self.mails[n]
+            labels, who, subject = mails[n]
             return JSONResponse({"id": f"m{n}", "threadId": f"t{n}", "labelIds": labels, "payload": {"headers": [
-                {"name": "From", "value": who}, {"name": "Subject", "value": subject}]}})
+                {"name": "From", "value": who}, {"name": "Subject", "value": subject}, {"name": "To", "value": self.cc.get(subject, "x@x.example")}]}})
 
         def rights(request):
             return self.files.get(request.path_params["file"], {}).get("who")

@@ -14,8 +14,8 @@ from zoneinfo import ZoneInfo
 from portal import clock, hire, howto, inbox, knowledge as k, night, whatsapp
 from portal.brain import Brain, BrainError
 from portal.folders import Folders
-from portal.google import Alone, Google
-from portal.hire import works_with_google
+from portal.google import PERSON, Alone, Google
+from portal.hire import looks_after, works_with_google
 from portal.runtime import Building, DeskError, computers_off
 from portal.settings import Settings
 from portal.store import Store, chat_of
@@ -652,33 +652,60 @@ class Office:
 
     # ---- new email ----
 
+    def boxes(self, e: dict) -> list:
+        """The mailboxes it watches: [(connection, address, the conversation that hears of it)]. Its own, told in the one with whoever it works for, and that of the
+        person who connected theirs, told to that person alone, also when the other managers may ask about it."""
+        out = [(e["id"], "", "")] if "mail" in works_with_google(e) else []
+        if looks_after(e, "mail"):
+            by = self.google.whose(e["id"])
+            at = next((a for a, key in self.google.accounts(e["id"], "mail").items() if key != e["id"]), "")
+            if at and by and (self.store.person(by) or {}).get("account") == e["account"] and self.admin(by):
+                out.append((e["id"] + PERSON, at, by))
+        return out
+
     def mail(self, eid: str) -> None:
-        """Is there new email? Then the employee reads it now, and writes in the chat what matters."""
+        """Is there new email, in any of its mailboxes? Then the employee reads it now, and writes in the chat what matters."""
+        e = self.store.employee(eid)
+        for box in self.boxes(e) if e["status"] == "working" else ():
+            self.look_in(eid, *box)
+
+    def look_in(self, eid: str, key: str, address: str, room: str) -> None:
         lock = self.lock(eid)
-        if time.time() < self.not_before.get(eid, 0) or not lock.acquire(blocking=False):
+        if time.time() < self.not_before.get(key, 0) or not lock.acquire(blocking=False):
             return
         try:
-            e, was = self.store.employee(eid), self.store.inbox(eid)
+            e, was = self.store.employee(eid), self.store.inbox(key)
+            if (key, address, room) not in self.boxes(e):              # disconnected while the other one was read
+                return
             began, day = time.time(), inbox.today()
             turns = was["turns"] if was["day"] == day else 0
-            self.where.pop(eid, None)                  # email is for the person it works for, in their conversation
-            if e["status"] != "working" or "mail" not in works_with_google(e) or turns >= inbox.A_DAY:
+            self.where[eid] = room, room               # "": email is for the person it works for, in their conversation
+            late = turns >= inbox.A_DAY
+            if late and began < was["seen"] + inbox.LATER:
                 return
-            place, mails = inbox.new(self.google, eid, was["place"], was["seen"] or began)
+            place, mails = inbox.new(self.google, key, was["place"], was["seen"] or began, inbox.GATHERED if late else inbox.AT_ONCE,
+                                     e["google_email"] or "" if address else "", room == e["account"] and "mail" in works_with_google(e))
             if mails:
-                self.read(eid, mails)
-            self.store.read_to(eid, place, began, day, turns + bool(mails))
+                self.read(eid, [{**m, "mailbox": address} for m in mails] if address else mails)
+            self.store.read_to(key, place, began, day, turns + bool(mails))
         except Exception as x:                     # the place stays where it was: the same email again, a little later
-            self.not_before[eid] = time.time() + 300
-            print(f"mail {eid}: {x!r}"[:400], flush=True)
+            self.not_before[key] = time.time() + 300
+            print(f"mail {key}: {x!r}"[:400], flush=True)
         finally:
             lock.release()
 
     def read(self, eid: str, mails: list, may_read: bool = False) -> None:
         """may_read: the person said yes to reading these, after Google had asked."""
-        work = Alone(mails, may_read)
-        hebrew, final, did = self.by_herself(eid, work, "mail", lambda hebrew: inbox.task(
-            mails, "Hebrew" if hebrew else "the language they write in", self.store.may(eid, "send") == "always"))
+        key, address, room = eid, mails[0].get("mailbox", ""), ""
+        if address:
+            key, _, room = next((b for b in self.boxes(self.store.employee(eid)) if b[1] == address), ("", "", ""))
+            if not key:                            # not connected any more
+                return
+        work = Alone(mails, may_read, box=key if address else "")
+        def told(hebrew):
+            language = "Hebrew" if hebrew else "the language they write in"
+            return inbox.theirs(mails, language, address, bool(looks_after(self.store.employee(eid), "tidy"))) if address else inbox.task(mails, language, self.store.may(eid, "send") == "always")
+        hebrew, final, did = self.by_herself(eid, work, "mail", told, room)
         unread = [m for m in mails if {m["threadId"], m["messageId"]} & work.unread]
         if unread and (len(unread) == len(mails) or inbox.nothing(final) and not work.prepared):
             final, did = "הגיע מייל חדש מבחוץ. אפשר לקרוא?" if hebrew else "New email came in from outside. May I read it?", []
@@ -687,7 +714,7 @@ class Office:
                 return
             final = "הגיע מייל, והכנתי תשובה:" if hebrew else "An email came in, and I prepared an answer:"
         shown = ", ".join(f"“{m['subject']}” ({m['from']})" for m in unread)
-        self.hand_over(eid, "mail", final, did, work, [["outside", shown]] if unread else [], unread)
+        self.hand_over(eid, "mail", final, did, work, [["outside", shown]] if unread else [], unread, room)
 
     def by_herself(self, eid: str, work: Alone, kind: str, prompt, room: str = "") -> tuple:
         """The employee works while nobody is in the chat. room: the conversation it is for. prompt: gets whether they talk Hebrew here. -> (that, what it wrote, what it used)"""
@@ -1008,7 +1035,8 @@ class Office:
                 sorry = "I couldn't read the email. You can ask me to try again."
                 if k.hebrew(self.store.employee(eid)["profile"]["job_title"]):
                     sorry = "לא הצלחתי לקרוא את המייל. אפשר לבקש ממני לנסות שוב."
-                self.whatsapp.tell(eid, self.store.say(eid, "employee", sorry))
+                room = next((b[2] for b in self.boxes(self.store.employee(eid)) if b[1] == mails[0].get("mailbox", "")), "")
+                self.whatsapp.tell(eid, self.store.say(eid, "employee", sorry, room=room))
 
     def may_decide(self, e: dict, n: int, person: str) -> bool:
         """A question is for whoever it was put to: in their own conversation, or in a group."""
@@ -1211,7 +1239,7 @@ class Office:
         while not self.closing.wait(every):
             try:
                 for e in self.store.employees():
-                    if "mail" in works_with_google(e) and not self.closing.is_set():
+                    if ("mail" in works_with_google(e) or looks_after(e, "mail")) and not self.closing.is_set():
                         self.mail(e["id"])
             except Exception as e:
                 print(f"watch mail: {e!r}", flush=True)

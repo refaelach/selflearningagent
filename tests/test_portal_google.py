@@ -393,11 +393,11 @@ def test_the_mailbox_of_the_person(o, eid, fake):
     have = asyncio.run(o.google.tools(eid))
     assert o.google.accounts(eid, "mail") == {HERS: eid, THEIRS: eid + g.PERSON}
     assert all(have[t][1].input_schema["properties"]["whose"]["enum"] == [HERS, THEIRS] for t in ("search_threads", "get_thread", "send_message", "create_draft", *TIDY))
-    assert all("whose" in have[t][1].input_schema["required"] for t in ("search_threads", *TIDY)) and "whose" not in have["send_message"][1].input_schema["required"]
+    assert all("whose" in have[t][1].input_schema["required"] for t in ("get_thread", *TIDY)) and not any("whose" in have[t][1].input_schema["required"] for t in ("send_message", "search_threads"))
     find = lambda whose=THEIRS: use(o, eid, "search_threads", query="invoices", whose=whose)
     o.where[eid] = boss, boss
     assert "December invoices" in find()[0] and "Gloves" in find(HERS)[0] and "whose" not in fake.did("search_threads")[0]
-    assert use(o, eid, "search_threads", query="x") == (f"Say whose mailbox: {HERS} or {THEIRS}.", True)
+    assert use(o, eid, "get_thread", threadId="x") == (f"Say whose mailbox: {HERS} or {THEIRS}.", True)
     for where in (("lee", "lee"), ("group:1@g.us", boss), ("guest:972", boss), (boss, "lee"), ("", ""), ("", boss)):
         o.where[eid] = where
         assert find() == (g.NOT_HERE, True), where
@@ -408,6 +408,13 @@ def test_the_mailbox_of_the_person(o, eid, fake):
     assert not find()[1]
     o.google.alone(eid)
     assert len(fake.did("search_threads")) == 3
+    # "Did I get an email?": nobody says where, so she looks in both.
+    text, bad = use(o, eid, "search_threads", query="invoices")
+    assert not bad and "Gloves" in text.split("The mailbox")[0] and "December invoices" in text.split("The mailbox")[1] and text.startswith(f"Your own mailbox {HERS}")
+    o.where[eid] = "lee", "lee"                                                          # with somebody else: only hers, and she says so
+    text, bad = use(o, eid, "search_threads", query="invoices")
+    assert not bad and "Gloves" in text and "December invoices" not in text and "You did NOT look" in text
+    o.where[eid] = boss, boss
     home = o.building.desk(eid).home
     assert f"search the mailbox of {THEIRS}" in (home / "work/AGENTS.md").read_text() and "mean theirs" in (home / "SOUL.md").read_text()
     o.disconnected(eid, person=True)
@@ -864,14 +871,81 @@ def test_new_email_that_nobody_needs(o, eid, fake):
         fake.mail("robot@x.example", f"Report {n}")
         o.mail(eid)
     assert len(desk.got) == 2 and len(o.store.messages(eid)) == had
-    o.store.read_to(eid, o.store.inbox(eid)["place"], 1, inbox.today(), inbox.A_DAY)
+    o.store.read_to(eid, o.store.inbox(eid)["place"], time.time(), inbox.today(), inbox.A_DAY)
     fake.mail("robot@x.example", "One too many")
     o.mail(eid)
-    assert len(desk.got) == 2
+    assert len(desk.got) == 2                                                               # a busy day: she gathers for half an hour
+    reads(o, eid, ([], "NOTHING"))
+    o.store.read_to(eid, o.store.inbox(eid)["place"], time.time() - inbox.LATER, inbox.today(), inbox.A_DAY)
+    o.mail(eid)
+    assert "One too many" in o.building.desk(eid).got[0] and o.store.inbox(eid)["turns"] == inbox.A_DAY + 1
+    fake.mail("robot@x.example", "The next day")
     o.store.read_to(eid, o.store.inbox(eid)["place"], 1, "2020-01-01", inbox.A_DAY)          # a new day
     reads(o, eid, ([], "It is urgent."))
     o.mail(eid)
     assert o.store.messages(eid)[-1]["text"] == "It is urgent." and o.store.inbox(eid)["turns"] == 1
+
+
+def test_new_email_in_the_mailbox_of_the_person(o, eid, fake):
+    """She watches both mailboxes. What came to a person's own is told to that person alone."""
+    boss = o.store.employee(eid)["account"]
+    o.store._do("insert into people(id,account,name,email,password,created,role) values('amos',?,'Amos','amos@a.example','x',0,'admin')", boss)
+    connect(o, eid, person=True, by="amos")
+    o.google.share(eid, "amos", True)
+    fake.mail("old@x.example", "From before", theirs=True)
+    o.mail(eid)
+    theirs = [{"threadId": "t1", "whose": THEIRS}, {"threadId": "t9", "whose": THEIRS}]
+    reply = {**REPLY, "whose": THEIRS}
+    always(o, eid, "send", "speak", "tidy")
+    desk = reads(o, eid, ([("get_thread", theirs[0]), ("get_thread", theirs[1]), ("search_threads", {"query": "salary", "whose": THEIRS}), ("send_message", reply),
+                           ("arrange_emails", {"threadIds": ["t1"], "do": ["trash"], "whose": THEIRS})], "Dana asks you for the prices."), ([], "Something for all."))
+    fake.mail("Dana <dana@medline.example>", "Prices", theirs=True)
+    fake.mail(f"Noa <{HERS}>", "Your reminder", theirs=True)                                  # what she sent herself wakes nobody
+    o.mail(eid)
+    assert THEIRS in desk.got[0] and "Prices" in desk.got[0] and "before" not in desk.got[0] and "Your reminder" not in desk.got[0]
+    assert not desk.got[1][1] and [desk.got[n] for n in (2, 3, 5)] == [(g.ONLY_THESE, True)] * 3   # a stranger's words don't send her through the rest
+    assert "NOT done yet" in desk.got[4][0] and not fake.did("send_message")                  # as the person: never without a yes, whatever is allowed for good
+    m = o.store.messages(eid, room="amos")[-1]
+    a, = o.store.asks(eid)
+    assert (m["text"], m["channel"]) == ("Dana asks you for the prices.", "mail") and a["message"] == m["id"]
+    assert not any("Dana asks" in x["text"] for x in o.store.messages(eid, room=boss))
+    e = o.store.employee(eid)
+    assert o.may_decide(e, a["id"], "amos") and not o.may_decide(e, a["id"], boss)
+    assert o.decide(eid, a["id"], True)["status"] == "yes" and fake.did("send_message") == [REPLY]
+    fake.mail("Dana <dana@medline.example>", "To her", theirs=False)                          # and her own goes on as before
+    o.mail(eid)
+    assert o.store.messages(eid, room=boss)[-1]["text"] == "Something for all." and len(o.store.messages(eid, room="amos")) == 1
+    o.store._do("update people set role='user' where id='amos'")                              # no manager any more: nobody hears of it
+    fake.mail("dana@medline.example", "Later", theirs=True)
+    o.mail(eid)
+    assert len(desk.got) == 7
+    o.disconnected(eid, person=True)
+    assert not o.store.inbox(eid + g.PERSON)["place"] and o.store.inbox(eid)["place"]
+
+
+def test_an_email_to_both_is_told_once(o, eid, fake):
+    boss = o.store.employee(eid)["account"]
+    connect(o, eid, person=True, by=boss)
+    o.mail(eid)
+    desk = reads(o, eid, ([], "Once."))
+    fake.cc["Both"] = f"Maya <{THEIRS}>, {HERS}"
+    for theirs in (True, False):
+        fake.mail("dana@medline.example", "Both", theirs=theirs)
+    o.mail(eid)
+    assert len(desk.got) == 1 and "in your own inbox" in desk.got[0]
+
+
+def test_only_the_mailbox_of_the_person_is_connected(o, fake):
+    eid, boss = only_their_mailbox(o, fake)
+    until(lambda: (o.mail(eid), o.store.inbox(eid + g.PERSON)["place"])[1])                     # she may still be busy with the new connection
+    fake.outside = True
+    desk = reads(o, eid, ([("get_thread", {"threadId": "t0"})], "I can't read it."), ([("get_thread", {"threadId": "t0"})], "Prices went up."))
+    fake.mail("Dana <dana@medline.example>", "Prices", theirs=True)
+    o.mail(eid)
+    a, = o.store.asks(eid)
+    o.decide(eid, a["id"], True)                                                              # Google asked first: she goes on in the same mailbox, in the same chat
+    until(lambda: o.store.messages(eid, room=boss)[-1]["text"] == "Prices went up.")
+    assert THEIRS in desk.got[2]
 
 
 def test_no_email_is_lost(o, eid, fake):

@@ -584,7 +584,8 @@ class Store:
         with self._lock, self._db:
             for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen", "judged", "shown"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
-            self._db.execute("delete from connections where employee=?", (eid + "+person",))
+            for table in ("connections", "inbox"):
+                self._db.execute(f"delete from {table} where employee=?", (eid + "+person",))
             self._db.execute("delete from sites where employee=?", (eid,))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
             self._db.execute("delete from folders where owner=?", (eid,))

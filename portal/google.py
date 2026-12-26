@@ -53,6 +53,7 @@ ONLY_READ = ("NOT done. This mailbox was connected before you could do more in i
 BY_MAIL = "Not now: an email that came in set this off, so nothing is moved, deleted or signed off. Tell the person what you suggest."
 NOT_HERE = ("You did NOT look: this mailbox is open only in the private chat of the person who connected it. Say so in one line, and tell nothing about what is in it. When a manager asks: whoever "
             "connected it can open it to the other managers too, on your Tools page under “Your email and calendar” (in Hebrew: ״המייל והיומן שלך״).")
+ONLY_THESE = "NOT done. You are reading new email now, and in this mailbox you can open only the conversations that you were given, and prepare an answer to them."
 SHARED = "shared mailbox"                  # in `allowed`: whoever connected their mailbox opened it to the other managers
 
 WAIT = 600                                  # seconds a question stays open
@@ -100,8 +101,9 @@ LIMITED = ("Not for the person you are talking with now: emails, meetings, Googl
 
 class Alone:
     """An employee works while nobody is in the chat: it reads new email, or (asked) does what a person asked for at this time."""
-    def __init__(self, mails: list = (), may_read: bool = False, asked: bool = False):
-        self.mails, self.may_read, self.asked = mails, may_read, asked
+    def __init__(self, mails: list = (), may_read: bool = False, asked: bool = False, box: str = ""):
+        """box: the connection, when the email came to the mailbox of the person it works for and not to its own."""
+        self.mails, self.may_read, self.asked, self.box = mails, may_read, asked, box
         self.prepared, self.unread = [], set()     # what waits for a yes; what Google would not show without one
 
 
@@ -534,8 +536,9 @@ class Google:
         if whose:
             props["whose"] = {"type": "string", "enum": whose, "description": f"Whose {WHOSE[server][0]}. " + " ".join(
                 f"{w}: {'your own.' if n == 0 and len(whose) > 1 else WHOSE[server][1] if n or server == 'mail' else 'the only one.'}"
-                for n, w in enumerate(whose)) + " Left out: your own. Take theirs only when they want it to come from them." * (tool.name in AS_THEM and len(whose) > 1)}
-        schema["required"] = [r for r in schema.get("required", []) if r in props] + (["whose"] if len(whose) > 1 and tool.name not in AS_THEM else [])
+                for n, w in enumerate(whose)) + (" Left out: your own. Take theirs only when they want it to come from them." if tool.name in AS_THEM else
+                                                 " Left out: all of them, one after the other. That is right unless they named one." if tool.name == "search_threads" else "") * (len(whose) > 1)}
+        schema["required"] = [r for r in schema.get("required", []) if r in props] + (["whose"] if len(whose) > 1 and tool.name not in AS_THEM | {"search_threads"} else [])
         about = ABOUT.get(tool.name) or (tool.description or "")[:4500]
         return Tool(name=tool.name, description=about + note(tool.name), input_schema=schema)
 
@@ -557,13 +560,19 @@ class Google:
         send, key = dict(args), eid
         if "whose" in tool.input_schema.get("properties", {}):
             some, whose = self.accounts(eid, server), send.pop("whose", None)
+            if name == "search_threads" and not whose and len(some) > 1 and not send.get("pageToken"):
+                return await self._in_both(eid, args, some, agreed)
             if not whose and name in AS_THEM and eid in some.values():
                 whose = next(w for w, k in some.items() if k == eid)
             if whose not in some and (whose or len(some) != 1):
                 return f"Say whose {WHOSE[server][0]}: {' or '.join(some)}.", True
             key = some[whose] if whose else next(iter(some.values()))
-            if server == "mail" and key != eid and agreed is not True and not self._its_owner(eid, key):          # True: they said yes to it, in that very chat
-                return NOT_HERE, True
+            if server == "mail" and key != eid and agreed is not True:          # True: they said yes to it, in that very chat
+                if (now := self.later.get(eid)) and now.box == key:
+                    if not self._came_in(now, name, args):
+                        return ONLY_THESE, True
+                elif not self._its_owner(eid, key):
+                    return NOT_HERE, True
             if server == "mail" and key != eid and name not in LOOKS and not self._tidies(eid):
                 return ONLY_READ.format(self.signing.link(eid).replace("/signing", "/calendar")), True
             if server == "mail" and name in WORKS - LOOKS:                    # what waits for a yes is about this mailbox, whatever is connected by then
@@ -581,7 +590,7 @@ class Google:
         # What came in from outside set this off: then nothing is done at once but reading, and answering whoever wrote.
         asked = work is None or work.asked
         agreed = agreed or asked and await self._at_once(eid, name, args)
-        if not agreed and self.store.may(eid, power) == "always" and eid not in self.heard and (asked or power == "read" or self._an_answer(eid, name, args, work.mails)):
+        if not agreed and self.store.may(eid, power) == "always" and eid not in self.heard and (asked or power == "read" or not work.box and self._an_answer(eid, name, args, work.mails)):
             agreed = "always"
             if name in FILE and "requests" in args and not readable(args["requests"]):
                 return UNSEEN, True
@@ -699,6 +708,24 @@ class Google:
             with self.lock:
                 self.looks[eid] = mid
         return bool(said)
+
+    @staticmethod
+    def _came_in(work: Alone, name: str, args: dict) -> bool:
+        """New email in the mailbox of the person: the employee opens what came in, and prepares answers. A stranger's words can't send it looking through the rest."""
+        given = {m[f] for m in work.mails for f in ("threadId", "messageId")}
+        asks = [str(args[f]) for f in ("threadId", "messageId", "replyThreadId") if args.get(f)]
+        return name in ("get_thread", "get_message", "save_attachments", "send_message") and bool(asks) and set(asks) <= given
+
+    async def _in_both(self, eid: str, args: dict, some: dict, agreed) -> tuple:
+        """Nobody said which mailbox: then it is looked up in all that the employee may see now, so that "nothing came in" is never said after one."""
+        out, bad = [], []
+        for address, key in some.items():
+            text, wrong = await self.use(eid, "search_threads", {**args, "whose": address}, agreed)
+            out.append(f"{'Your own mailbox' if key == eid else 'The mailbox'} {address}:\n{text}")
+            bad.append(wrong)
+            if text in (UNREAD, LATE):
+                break
+        return "\n\n".join(out), all(bad)
 
     def _an_answer(self, eid: str, name: str, args: dict, mails: list) -> bool:
         """Does this email go only to who wrote in that conversation, and to the person here, with no file on it?"""

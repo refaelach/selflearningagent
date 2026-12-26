@@ -276,6 +276,7 @@ const HE = {
   'Friday': 'שישי',
   'Saturday': 'שבת',
   'This is no longer planned.': 'זה כבר לא מתוכנן.',
+  'New email in it: {name} looks every minute, and writes to you alone in the chat when something needs you.': 'מייל חדש אצלך: {name} {בודקת|בודק} כל דקה, {וכותבת|וכותב} רק לך בצ׳אט כשמשהו צריך אותך.',
   'New email: {name} looks every minute, and writes to you in the chat when something needs you.': 'מייל חדש: {name} {בודקת|בודק} כל דקה, {וכותבת|וכותב} לך בצ׳אט כשמשהו צריך אותך.',
   'You said yes, but Google refused. Nothing was sent or changed.': 'אישרת, אבל Google סירבה. שום דבר לא נשלח ולא השתנה.',
   'Add what’s missing': 'להוסיף מה שחסר',
