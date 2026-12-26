@@ -936,7 +936,7 @@ class Google:
                 return self.port
             import uvicorn
             from mcp.server.lowlevel import Server
-            from mcp_types import CallToolResult, ListToolsResult, TextContent, Tool
+            from mcp_types import CallToolResult, ImageContent, ListToolsResult, TextContent, Tool
 
             def counter(ctx) -> str:
                 """The same gate has more counters: Google and the books, for who is connected, and the clock, the folders and the internet, for everyone."""
@@ -950,7 +950,7 @@ class Google:
                 return ListToolsResult(tools=[t for _, t in (await self.tools(self._who(ctx))).values()])
 
             async def called(ctx, params):
-                eid = self._who(ctx)
+                eid, seen = self._who(ctx), []
                 try:
                     if counter(ctx) not in ("clock", "internet") and self.limited(eid):
                         text, bad = LIMITED, True
@@ -965,7 +965,7 @@ class Google:
                     elif counter(ctx) == "signing":
                         text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.signing.use, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "browser":
-                        text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.browser.use, eid, params.name, params.arguments or {})
+                        text, bad, *seen = await asyncio.get_running_loop().run_in_executor(self.waiting, self.browser.see, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "clock":
                         text, bad = self.clock.use(eid, params.name, params.arguments or {}, time.time())
                     else:
@@ -975,7 +975,8 @@ class Google:
                 except Exception as e:
                     print(f"google {eid} {params.name}: {e!r}"[:600], flush=True)
                     text, bad = {"books": "iFreelance", "signing": "The signing tool", "browser": "The browser", "skillmaker": "The try-out"}.get(counter(ctx), "Google") + " didn't answer. It is not known whether it was done: look before you try again.", True
-                return CallToolResult(content=[TextContent(type="text", text=text)], is_error=bad)
+                # Hermes shows no picture with an error, and a step that didn't work is just when she has to look.
+                return CallToolResult(content=[TextContent(type="text", text=text), *(ImageContent(type="image", data=x, mime_type="image/jpeg") for x in seen if x)], is_error=bad and not any(seen))
 
             app = Server("google", on_list_tools=listed, on_call_tool=called).streamable_http_app(
                 json_response=True, stateless_http=True)

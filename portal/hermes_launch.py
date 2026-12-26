@@ -3,7 +3,7 @@
   python hermes_launch.py run    the employee's gateway (chat over HTTP on 127.0.0.1)
   python hermes_launch.py scan   stdin: JSON list of texts; stdout: the positions Hermes would block
 
-Hermes is used as it is, but for six things. The newest Claude models can't have thinking turned off, which
+Hermes is used as it is, but for seven things. The newest Claude models can't have thinking turned off, which
 this Hermes version does not know yet (it would send the setting and get an error). And an employee opens its
 skills but does not write them with Hermes's own tool: ours are tried first (portal/howto.py). And Hermes's own skill about setting
 up Hermes, which it calls essential, is not in the employee's list. And a few of the texts Hermes adds to our
@@ -11,7 +11,8 @@ instructions are written for a programmer's assistant that writes its own skills
 note how a job is done here, to repair skills with a tool it doesn't have, and to send people to Hermes's
 website; `our_words` puts ours in their place. And its tool for looking at pictures also opens web addresses: the
 employee's computer has no internet, and an address is a way to send something out, so it only opens files. And of all the connected tools it would hide every one behind a search: those for everyday
-work stay in view, the others are found when they are needed."""
+work stay in view, the others are found when they are needed. And it has a browser of its own, which comes on with ours because
+both are called "browser": it runs programs beside Hermes, and has no internet here. It is taken away."""
 import json
 import sys
 
@@ -71,6 +72,26 @@ EVERYDAY = ("mcp__clock__", "mcp__internet__", "mcp__folders__",      # small, a
             "mcp__google__search_threads", "mcp__google__get_thread", "mcp__google__list_events")      # asked for most: looking them up first took seconds each time
 
 
+def no_paths() -> None:
+    """A picture that a tool shows is also kept beside Hermes, and its path stood in the answer: no use to an employee, who can't open it."""
+    import re
+
+    from tools.mcp import handlers, schema
+    theirs = schema._mcp_result_with_native_images               # fails loudly when Hermes does this somewhere else now
+
+    def seen(text, paths):
+        got = theirs(text, paths)
+        if isinstance(got, dict):
+            for part in got["content"]:
+                if part["type"] == "text":
+                    part["text"] = re.sub(r"(\\n)?MEDIA:[^\s\"\\]+", "", part["text"])
+            got["text_summary"] = re.sub(r"(\\n)?MEDIA:[^\s\"\\]+", "", got["text_summary"])
+        return got
+    schema._mcp_result_with_native_images = seen
+    if hasattr(handlers, "_mcp_result_with_native_images"):
+        handlers._mcp_result_with_native_images = seen
+
+
 def in_view() -> None:
     """The rest (Google, the books, signing) is a list of names; what a tool takes is read when it is needed."""
     from tools import deferral as d
@@ -121,6 +142,8 @@ def doors() -> None:
 
 def run() -> None:
     import os
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != here]          # our browser.py is not Hermes's `browser`
     if "PORTAL_DOORS" in os.environ:
         doors()
     from agent import anthropic_adapter as a
@@ -128,10 +151,14 @@ def run() -> None:
     import tools.skill_manager_tool  # noqa: F401  (registers the tool, so that it can be taken away)
     from tools.registry import registry
     registry.deregister("skill_manage")
+    from tools import browser_cdp_tool, browser_dialog_tool, browser_use_cli, browser_vault_tool  # noqa: F401  (the same)
+    for name in [n for n in registry.get_all_tool_names() if n.startswith("browser_")]:
+        registry.deregister(name)
     import agent.skill_utils
     agent.skill_utils.ESSENTIAL_SKILLS = frozenset()         # or "disabled" in the settings leaves it in the list
     our_words()
     only_files()
+    no_paths()
     in_view()
     sys.argv = ["hermes", "gateway", "run"]
     from hermes_cli.main import main

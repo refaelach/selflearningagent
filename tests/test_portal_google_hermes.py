@@ -1,6 +1,8 @@
 """The real Hermes with Google connected: it finds the tools at the gate, and an email waits for a person. Needs
 HERMES_PYTHON (Hermes with its `mcp` extra); skipped without it."""
 import asyncio
+import base64
+import io
 import json
 import os
 import threading
@@ -14,6 +16,7 @@ pytest.importorskip("mcp")
 if not os.environ.get("HERMES_PYTHON"):
     pytest.skip("HERMES_PYTHON is not set", allow_module_level=True)
 
+from portal import hire
 from portal.office import Office
 from portal.settings import Settings
 from tests import portal_script as story
@@ -35,6 +38,33 @@ def reply(body):
         name, _, args = said[5:].partition(" ")
         return [{"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": name, "input": json.JSONDecoder().raw_decode(args)[0]}]
     return story.reply(body)
+
+
+def test_she_sees_what_is_on_her_screen(tmp_path, monkeypatch):
+    """The picture of a page reaches the model as a picture, and Hermes's own browser is not there."""
+    image = pytest.importorskip("PIL.Image")
+    fake = FakeBedrock(reply)
+    for name, value in {"AWS_ACCESS_KEY_ID": "fake", "AWS_SECRET_ACCESS_KEY": "fake", "AWS_ENDPOINT_URL": fake.url, "ANTHROPIC_BEDROCK_BASE_URL": fake.url, "NO_PROXY": "127.0.0.1"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(hire, "browses", lambda *a: True)
+    o = Office(Settings(data=Path(tmp_path), hermes_python=os.environ["HERMES_PYTHON"], key="k" * 32))
+    try:
+        eid, shot = hired(o), io.BytesIO()
+        image.effect_noise((1280, 800), 30).convert("RGB").save(shot, "JPEG", quality=30)
+        assert 110_000 < len(shot.getvalue()) < 190_000                                # as large as it gets (portal/surf.py)
+        o.google.browser.see = lambda eid, name, args: ("That did not work. [1 button: Go]", True, base64.b64encode(shot.getvalue()).decode())
+        talk(o, eid, "CALL tool_call " + json.dumps({"calls": [{"name": "mcp__browser__open_website", "arguments": {"url": "https://shop.example"}}]}))
+        chat = next(r for r in reversed(fake.requests) if r.get("tools"))
+        result, = [b for b in chat["messages"][-1]["content"] if b["type"] == "tool_result"]
+        words, picture = "\n".join(b.get("text", "") for b in result["content"]), [b for b in result["content"] if b["type"] == "image"]
+        assert "[1 button: Go]" in words and "MEDIA:" not in words and len(picture) == 1
+        assert image.open(io.BytesIO(base64.b64decode(picture[0]["source"]["data"]))).size == (1280, 800)          # as it was: places in it are places on the page
+        menu = json.dumps(chat["tools"]) + "\n".join(b["text"] for b in chat["system"])
+        assert "mcp__browser__" in menu or "use_website" in menu
+        assert not any(x in menu for x in ("browser_exec", "browser_vault", "browser_cdp"))
+    finally:
+        o.close()
+        fake.close()
 
 
 def test_hermes_at_the_gate(tmp_path, monkeypatch):

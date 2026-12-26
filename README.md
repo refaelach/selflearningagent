@@ -200,7 +200,7 @@ the conversation it was said in, where only she can look it up. The model judges
 folder is one too: every admin can open it.
 Not there yet: reminders by email to anyone but the first, a forgotten password.
 
-**A browser** (`portal/browser.py`, `portal/surf.py`, `deploy/browser/`): Chromium with Playwright, on our own server. An employee opens a website, sees its words with
+**A browser, used like a computer** (`portal/browser.py`, `portal/surf.py`, `deploy/browser/`): Chromium with Playwright on a screen of its own (Xvfb), on our own server. An employee opens a website, gets a picture of the page after every step (1280x800, straight into the model), and has a mouse and a keyboard: a step goes to a place in the picture, or to a number. It also sees the words of the page with
 a number on everything that can be pressed, and presses, fills in, downloads and uploads. Each conversation gets a container of its own, thrown away after four quiet minutes: no network,
 only a socket behind which `browser.py` connects to public addresses. A form that was filled in, or a button that binds, waits for a yes on a card that shows exactly what goes where.
 Card numbers are never typed, and nothing runs because an email came in.

@@ -1,4 +1,5 @@
 """The browser of an employee, with a real Chromium and a small website on this machine. BROWSER_PYTHON is a Python with Playwright in it, CHROMIUM the browser when it is not the one Playwright looks for."""
+import base64
 import http.server
 import json
 import os
@@ -28,6 +29,13 @@ PAGES = {
     "/keep": "<title>Keep</title><script>document.cookie='who=me';document.write(document.cookie)</script>",
     "/login": """<title>Login</title><form method=post action=/in><label>User name <input name=user></label><label>Password <input type=password name=pw></label>
         <button type=button onclick="document.querySelector('[name=pw]').type='text'">Show</button><button>Sign in</button></form>""",
+    "/screen": """<title>Screen</title><body style="margin:0"><canvas id=c width=300 height=200 style="position:absolute;left:100px;top:100px;background:#ddd"></canvas>
+        <div style="position:absolute;left:500px;top:100px;width:100px;height:40px;cursor:pointer;background:#cfc" onmouseup="this.textContent='held'"></div>
+        <iframe src="/draw" style="position:absolute;left:100px;top:400px;width:400px;height:200px;border:5px solid"></iframe>
+        <form method=post action=/sent style="position:absolute;left:700px;top:100px"><input name=a style="display:block;width:200px;height:30px;margin:0"><input type=checkbox name=b style="display:block;margin:20px 0">
+        <button style="width:200px;height:40px"></button></form><p style="position:absolute;left:700px;top:400px;font-size:6px">small letters</p>
+        <script>c.onclick=e=>{document.title='canvas '+e.offsetX+' '+e.offsetY};c.ondblclick=()=>{document.title='twice'};c.oncontextmenu=e=>{e.preventDefault();document.title='right'}</script>""",
+    "/draw": """<body style="margin:0"><input id=i style="position:absolute;left:20px;top:20px;width:150px;height:30px" oninput="o.textContent=i.value+keys" onkeydown="keys++"><p id=o></p><script>var keys=0</script>""",
     "/spy": "<title>Spy</title><iframe src='http://evil.example:PORT/login'></iframe>",
     "/who": "<title>Who</title><script>document.write('cookie:'+document.cookie+'.')</script>"}
 
@@ -159,6 +167,47 @@ def test_a_day_at_the_browser(o, site):
     assert "no number 99" in step(("click", 99))[0]
 
 
+def picture(got):
+    from io import BytesIO
+    from PIL import Image
+    return Image.open(BytesIO(base64.b64decode(got[2])))
+
+
+@real
+def test_eyes_a_mouse_and_a_keyboard(o, site):
+    """She sees every page, and works by place where there is no number. What sends still waits for a yes, however it is pressed."""
+    eid, ask = hired(o), None
+    see = lambda name, **a: o.google.browser.see(eid, name, a)
+    got = see("open_website", url=site.url + "/screen")
+    assert picture(got).size == (1280, 800) and picture(got).getpixel((120, 120))[0] in range(215, 228)         # a place in the picture is a place on the page
+    do = lambda **s: see("use_website", steps=[s])
+    title = lambda got: got[0].split("\n")[3 if got[0].startswith("[") else 0]
+    assert "canvas 150 50" in do(do="click", at=[250, 150])[0] and "twice" in do(do="double_click", at=[250, 150])[0] and "right" in do(do="right_click", at=[250, 150])[0]
+    assert "held" in do(do="click", at=[550, 120])[0]
+    got = do(do="type", at=[200, 440], text="hello")                                           # in a page within the page, key after key
+    assert "hello6" in got[0]                                                                  # a Delete, and five letters
+    assert "hello!7" in do(do="type", text="!")[0]                 # where the cursor is
+    near = see("look_at_website", closer=[690, 390, 850, 490])
+    assert picture(near).size[0] > 600 and "website.jpg" not in near[0]
+    for bad in ([1280, 5], [5], "x"):
+        assert do(do="click", at=bad)[1]
+    assert "closer is" in see("look_at_website", closer=[5, 5, 6, 6])[0]
+    ask = Yes(o, False)
+    for card in ("4580 4580 4580 4581", "4111111111111111"):                                     # the second is how such a number is made
+        said = do(do="type", at=[800, 115], text=card)
+        assert ("never typed" in said[0]) == (card[1] == "1")
+    ask.seen.clear()
+    for s in ({"do": "click", "at": [800, 200]}, {"do": "type", "at": [800, 200], "text": "x"}, {"do": "press", "text": "Enter"}, {"do": "double_click", "at": [800, 200]}, {"do": "drag", "at": [800, 200], "to": [900, 200]}):
+        assert do(**s)[1] and site.got == [], s
+    do(do="click", at=[706, 158])                                                               # the checkbox: that is not sending
+    assert len(ask.seen) == 5
+    assert do(do="press", text="Enter")[1] and site.got == [] and len(ask.seen) == 6            # but Enter on it would send the form
+    do(do="press", text="Tab")
+    assert do(do="press", text="Space")[1] and site.got == [] and len(ask.seen) == 7            # and so would the space bar on the button
+    ask.says = True
+    assert "Thank you" in do(do="press", text="Space")[0] and len(site.got) == 1
+
+
 @real
 def test_everyone_has_their_own(o, site, monkeypatch):
     """Two companies, and two conversations with the same employee: no cookie of one is there for the other. More than two wait their turn."""
@@ -240,7 +289,7 @@ def test_logging_in(o, site, monkeypatch):
     said, bad = step(("password", number(page, "Password")))
     assert bad and "No login is saved for shop.example" in said
     L.keep(eid, "https://www.shop.example/login?x=1", "dana@a.example", SECRET)
-    assert o.google.browser.open == {}                                                         # a new login begins from the start
+    assert len(o.google.browser.open) == 1                                                     # she goes on where she is
     page = open_("/login")
     fill = lambda page: (("type", number(page, "User name"), "dana@a.example"), ("password", number(page, "Password")))
     said, bad = step(*fill(page))
@@ -299,6 +348,13 @@ def test_a_login_is_locked_and_belongs_to_one(o):
             L.keep(dana, bad, "dana", "x")
     with pytest.raises(ValueError):
         L.keep(dana, "x.example", "", "x")
+    # Newly saved for the whole website: an older login for a part of it is not typed instead. What came along when it was copied goes.
+    L.keep(avi, "pay.shop.example", "old", "old")
+    L.keep(avi, "shop.example", "\u200fnew ", " \u202bnew pass\u200e\n".replace("\n", ""))
+    got = L.at(avi, "pay.shop.example")
+    assert (got["username"], got["password"], len(L.all(avi))) == ("new", "new pass", 1)
+    L.keep(avi, "pay.shop.example", "other", "x")
+    assert L.at(avi, "pay.shop.example")["username"] == "other" and L.at(avi, "shop.example")["username"] == "new"
     o.store.remove(dana)
     assert o.store.sites(dana) == []
 

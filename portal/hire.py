@@ -273,6 +273,8 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         # Google's tools alone are longer than all the instructions: they come in when a job needs them, and until then
         # only their names are there. Everyday tools stay in view: in_view in hermes_launch.py. []: so do Hermes's own.
         "tools": {"tool_search": {"enabled": "on", "defer": []}},
+        # A picture of its screen arrives as it is: made smaller, the places in it would not be those on the page.
+        "vision": {"embed_target_bytes": 600_000},
         # The notebook only has to last until the night. The pilot's was 2,200 characters: it filled up
         # by day 3 and notes were lost.
         "memory": {"memory_char_limit": 12000, "user_char_limit": 4000},

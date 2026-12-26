@@ -1,11 +1,14 @@
-"""Runs inside the browser's own container (portal/browser.py starts it, one for each conversation): opens pages, says what is on them with a number on
-everything that can be pressed or filled in, and presses and fills in. One JSON line in, one out. It holds nothing of ours, and its only way out is the door."""
+"""Runs inside the browser's own container (portal/browser.py starts it, one for each conversation): a real Chromium on a screen of its own, used with a mouse and
+a keyboard. After every step there is a picture of the page, and its words with a number on everything that can be pressed or filled in: a step goes to a number,
+or to a place in the picture. One JSON line in, one out. It holds nothing of ours, and its only way out is the door."""
 import base64
 import html
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 from urllib.parse import quote, quote_plus, urlsplit
@@ -13,6 +16,8 @@ from urllib.parse import quote, quote_plus, urlsplit
 from playwright.sync_api import Error, TimeoutError as Late, sync_playwright
 
 LARGE = 25_000_000
+WIDE, HIGH = 1280, 800                      # the page, and the picture of it: a place in one is a place in the other
+DOES = """a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[role=combobox],[role=textbox],[contenteditable=""],[contenteditable=true],[onclick]"""
 SEARCH = re.compile(r"search|query|find|filter|keyword|\bq\b|חיפוש|חפש|סינון", re.I)
 PRIVATE = re.compile(r"\S@\S+\.\w|\d{8,}")
 # What binds or can't be undone is asked for, also when nothing was filled in.
@@ -21,11 +26,14 @@ GRAVE = re.compile(r"\b(pay|buy|purchase|order now|place (the |your )?order|chec
 LEAVE = re.compile(r"unsubscribe|opt.?out|הסר|ביטול הרשמה|להסיר", re.I)
 PASSWORD = "A password is never typed by you: use the step password, which types the saved one."
 CARD = "Card numbers are never typed by you. The person does this part themselves."
-KEYS = {"Enter", "Escape", "Tab", "PageDown", "PageUp", "ArrowDown", "ArrowUp", "Backspace"}
+KEYS = {"Enter", "Escape", "Tab", "Shift+Tab", "Space", "PageDown", "PageUp", "Home", "End", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Backspace", "Delete", "ControlOrMeta+A"}
+SENDS = {"Enter", "Space"}
+WAYS = {"down": (0, 1), "up": (0, -1), "right": (1, 0), "left": (-1, 0)}
+WRITTEN = {"", "text", "email", "tel", "search", "password", "url"}
 
 SEE = r"""(from) => {
   const out = [], skip = {SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, HEAD:1, IFRAME:1, OBJECT:1}, line = /^(P|DIV|LI|TR|H[1-6]|SECTION|ARTICLE|TABLE|DT|DD|UL|OL|FORM|FIELDSET|HEADER|FOOTER|NAV|MAIN|LABEL|BR)$/;
-  const does = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[role=combobox],[role=textbox],[contenteditable=""],[contenteditable=true],[onclick]';
+  const does = DOES;
   const tidy = s => (s || '').replace(/\s+/g, ' ').trim();
   let n = from;
   const label = el => el.labels && [...el.labels].map(l => { const c = l.cloneNode(true); c.querySelectorAll('select,textarea,input,button,script,style').forEach(x => x.remove()); return c.textContent; }).join(' ');          // without what is chosen or written in the field itself
@@ -70,12 +78,16 @@ SEE = r"""(from) => {
   document.querySelectorAll('[data-n]').forEach(x => x.removeAttribute('data-n'));
   if (document.body) walk(document.body);
   return [out.join('').replace(/[ \t]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').trim(), n];
-}"""
+}""".replace("DOES", json.dumps(DOES))
 ABOUT = r"""el => { const t = s => (s || '').replace(/\s+/g, ' ').trim(), type = (el.type || '').toLowerCase(), tag = el.tagName;
   const label = el => el.labels && [...el.labels].map(l => { const c = l.cloneNode(true); c.querySelectorAll('select,textarea,input,button,script,style').forEach(x => x.remove()); return c.textContent; }).join(' ');
   const near = t([el.getAttribute('aria-label'), label(el), el.placeholder, el.title, /^(INPUT|SELECT|TEXTAREA)$/.test(tag) ? (/^(submit|button)$/.test(type) ? el.value : '') : el.innerText].filter(Boolean)[0]).slice(0, 120);
   return { type, tag, name: near || t(el.name), ids: [el.name, el.id, el.getAttribute('role'), near, type].join(' '), fill: el.autocomplete || '', href: tag === 'A' ? el.getAttribute('href') || '' : '',
-    form: el.form ? t(el.form.innerText).slice(0, 300) : '' }; }"""
+    form: el.form ? t(el.form.innerText).slice(0, 300) : '', edits: el.isContentEditable,
+    // Words that nothing can be done with, or a place that a program on the page listens to?
+    live: el.matches(DOES) || /^(CANVAS|EMBED|OBJECT|VIDEO)$/.test(tag) || getComputedStyle(el).cursor === 'pointer' }; }""".replace("DOES", json.dumps(DOES))
+AT = r"""([x, y]) => { let el = document.elementFromPoint(x, y), i; while (el?.shadowRoot && (i = el.shadowRoot.elementFromPoint(x, y)) && i !== el) el = i; return el; }"""
+FOCUS = r"""() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el === document.body ? null : el; }"""
 
 
 def road(door: str) -> int:
@@ -111,6 +123,26 @@ def road(door: str) -> int:
     return s.getsockname()[1]
 
 
+def screen() -> str:
+    """A screen for the browser to be on, or "" where there is none (then it runs without one)."""
+    if not shutil.which("Xvfb"):
+        return ""
+    read, write = os.pipe()
+    subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", f"{WIDE + 20}x{HIGH + 120}x24", "-nolisten", "tcp"], pass_fds=[write], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.close(write)
+    with os.fdopen(read) as f:
+        n = f.readline().strip()
+    return f":{n}" if n else ""
+
+
+def payment(text: str) -> bool:
+    """Is this the number of a card? They end in a figure that the others add up to."""
+    if not re.fullmatch(r"\d(?:[ -]?\d){12,18}", text.strip()):
+        return False
+    figures = [int(c) for c in text if c.isdigit()][::-1]
+    return (sum(figures[::2]) + sum(sum(divmod(2 * d, 10)) for d in figures[1::2])) % 10 == 0
+
+
 class No(Exception):
     """Carries the sentence for the employee."""
 
@@ -121,12 +153,15 @@ class Key(Exception):
 
 class Surf:
     def __init__(self, play, port: int, language: str):
-        browser = play.chromium.launch(executable_path=os.environ.get("CHROMIUM") or None, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],         # the container is the sandbox
+        self.screen = screen()
+        browser = play.chromium.launch(executable_path=os.environ.get("CHROMIUM") or None, headless=not self.screen, env={**os.environ, "DISPLAY": self.screen},
+                                       args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--window-position=0,0", f"--window-size={WIDE + 20},{HIGH + 120}"],         # the container is the sandbox
                                        proxy={"server": f"http://127.0.0.1:{port}", "bypass": "<-loopback>"})
-        self.context = browser.new_context(locale=language, viewport={"width": 1280, "height": 900}, accept_downloads=True)
+        self.context = browser.new_context(locale=language, viewport={"width": WIDE, "height": HIGH}, accept_downloads=True)
         self.context.set_default_timeout(8000)
         self.context.on("page", self.new)
         self.where, self.filled, self.picked, self.notes, self.files, self.asked = {}, {}, set(), [], [], None
+        self.closer, self.choosing = None, False
         self.keyed, self.secrets, self.logins, self.key, self.inside = set(), set(), [], None, set()          # fields that are only about logging in; what is never told; whose logins there are; websites it logged in to
         self.page = self.context.new_page()
 
@@ -134,6 +169,7 @@ class Surf:
         self.page = page
         page.on("dialog", self.dialog)
         page.on("download", self.files.append)
+        page.on("filechooser", lambda _: self.choosing or self.notes.append("This button takes a file. Use the step file on it, with the path of the file."))
         page.on("framenavigated", lambda f: (self.filled.clear(), self.keyed.clear()) if f == page.main_frame else None)
         page.on("close", lambda _: self.back_to())
 
@@ -182,6 +218,44 @@ class Surf:
             title = ""
         return {"url": self.page.url, "title": title[:200], "text": "\n".join(text)[:300_000]}
 
+    # ---- which thing a step is about ----
+
+    @staticmethod
+    def place(at) -> tuple:
+        if not (isinstance(at, list) and len(at) == 2 and all(isinstance(v, (int, float)) for v in at) and 0 <= at[0] < WIDE and 0 <= at[1] < HIGH):
+            raise No(f"A place is [x, y] in the picture, from [0, 0] at the top left to [{WIDE - 1}, {HIGH - 1}].")
+        return tuple(at)
+
+    def under(self, x: float, y: float) -> tuple:
+        """What is there, also inside a page within the page. -> (frame, thing)"""
+        frame = self.page.main_frame
+        while True:
+            el = frame.evaluate_handle(AT, [x, y]).as_element()
+            inner = el and el.content_frame()
+            if not inner:
+                return frame, el and el.evaluate_handle("(el, does) => el.closest(does) || el", DOES).as_element()
+            left, top = el.evaluate("el => { const r = el.getBoundingClientRect(); return [r.left + el.clientLeft, r.top + el.clientTop]; }")
+            frame, x, y = inner, x - left, y - top
+
+    def cursor(self) -> tuple:
+        """What is being written in now."""
+        frame = self.page.main_frame
+        while True:
+            el = frame.evaluate_handle(FOCUS).as_element()
+            inner = el and el.content_frame()
+            if not inner:
+                return frame, el
+            frame = inner
+
+    def meant(self, step: dict) -> tuple:
+        """By its number, by its place in the picture, or neither: where the cursor is. -> (frame, thing)"""
+        if step.get("on") is not None:
+            el = self.thing(step)
+            return self.where[step["on"]], el
+        if step.get("at") is not None:
+            return self.under(*self.place(step["at"]))
+        return self.cursor()
+
     def thing(self, step: dict):
         n = step.get("on")
         if n not in self.where:
@@ -197,7 +271,7 @@ class Surf:
             return False
         # Logging in sends nothing but what was saved for this very website. Enter doesn't say what it does, so that one is asked for.
         rest = [k for k in self.filled if k not in self.keyed]
-        return bool(rest or GRAVE.search(what["name"]) or self.filled and what["name"] == "Enter")
+        return bool(rest or GRAVE.search(what["name"]) or self.filled and what["name"] in SENDS)
 
     # ---- logging in ----
 
@@ -210,9 +284,8 @@ class Surf:
         some = [x for x in self.logins if self.host(url) == x["site"] or self.host(url).endswith("." + x["site"])]
         return max(some, key=lambda x: len(x["site"]), default={})
 
-    def password(self, step: dict, el, what: dict) -> None:
+    def password(self, step: dict, frame, el, what: dict) -> None:
         """The portal gives it when it is needed, for one website. It goes into a password field on that website, and nowhere else."""
-        frame = self.where[step["on"]]
         if what["type"] != "password":
             raise No("This is not a password field.")
         if not self.key:
@@ -223,16 +296,19 @@ class Surf:
         if len(key["password"]) > 3:
             self.secrets.add(key["password"])
         try:
-            el.fill(key["password"])
+            self.write(el, what, key["password"])
+            whole = el.input_value() == key["password"]
         except Error:
             raise No("The password field did not take it.") from None          # what Playwright says may have it in it
+        if not whole:
+            raise No("The field took only a part of the password: the saved one is longer than this website allows, or has a letter in it that can't be typed there.")
         self.filled[what["name"] or "password"] = "••••"
         self.keyed.add(what["name"] or "password")
         self.inside.add(key["site"])
 
-    def code(self, step: dict, el, what: dict) -> None:
+    def code(self, step: dict, frame, el, what: dict) -> None:
         text = re.sub(r"[\s-]", "", str(step.get("text") or ""))
-        site = self.login(self.where[step["on"]].url).get("site")
+        site = self.login(frame.url).get("site")
         if not site or not re.fullmatch(r"[A-Za-z0-9]{4,10}", text):
             raise No("A code is 4 to 10 letters or figures, and it only goes to a website that there is a login for.")
         el.click()
@@ -241,6 +317,19 @@ class Surf:
         self.filled[what["name"] or "code"] = text
         self.keyed.add(what["name"] or "code")
         self.inside.add(site)
+
+    def write(self, el, what: dict, text: str) -> None:
+        """Key after key, like a person: some pages only notice that. What was in the field goes."""
+        if what["tag"] == "INPUT" and what["type"] not in WRITTEN or what["edits"] or len(text) > 300 or "\n" in text:
+            return el.fill(text)
+        try:
+            el.click(timeout=2000)
+        except Error:                                          # something lies over it
+            el.focus()
+        el.fill("")
+        self.page.keyboard.type(text, delay=12)
+        if el.input_value() != text and (what["type"] == "password" or not el.input_value()):
+            el.fill(text)
 
     def clean(self, got):
         """A page can show a password again, also in its address. Nobody reads it there."""
@@ -265,7 +354,22 @@ class Surf:
                     cover += [fields.nth(i) for i in range(fields.count()) if any(x in fields.nth(i).input_value(timeout=1000) for x in self.secrets)]
                 except Error:
                     continue
-        return self.page.screenshot(type="jpeg", quality=70, mask=cover)
+        if not self.closer:
+            for quality in (65, 40, 20):                       # a larger one is made smaller on its way, and then its places are not those of the page
+                got = self.page.screenshot(type="jpeg", quality=quality, mask=cover, scale="css")
+                if len(got) < 190_000:
+                    break
+            return got
+        if cover:
+            raise No("The password stands on this page, so it can't be seen from closer.")
+        (x, y), (right, low) = self.closer
+        left, top = self.page.evaluate("[scrollX, scrollY]")
+        clip = {"x": left + x, "y": top + y, "width": right - x, "height": low - y, "scale": min(WIDE / (right - x), HIGH / (low - y), 4)}
+        s = self.context.new_cdp_session(self.page)
+        try:
+            return base64.b64decode(s.send("Page.captureScreenshot", {"format": "jpeg", "quality": 75, "clip": clip})["data"])
+        finally:
+            s.detach()
 
     def remembered(self) -> list:
         """What the website knows this login by, for the next time."""
@@ -280,27 +384,62 @@ class Surf:
         if do == "back":
             self.page.go_back(wait_until="domcontentloaded")
         elif do == "scroll":
-            self.page.mouse.wheel(0, 2500)
-            self.page.wait_for_timeout(700)
+            if step.get("text", "down") not in WAYS:
+                raise No("scroll goes down, up, left or right.")
+            if step.get("at") is not None:                     # a list or a map that moves by itself
+                self.page.mouse.move(*self.place(step["at"]))
+            x, y = WAYS[step.get("text", "down")]
+            self.page.mouse.wheel(x * 640, y * 640)
+            self.page.wait_for_timeout(500)
         elif do == "wait":
             self.page.wait_for_timeout(4000)
         elif do == "press":
             if step.get("text") not in KEYS:
                 raise No(f"These keys can be pressed: {', '.join(sorted(KEYS))}.")
-            if step["text"] == "Enter":
-                self.ask({"name": "Enter"}, True, yes)
+            _, el = self.cursor()
+            what = el.evaluate(ABOUT) if el else {}
+            writes = what and (what["edits"] or what["tag"] == "TEXTAREA" or what["tag"] == "INPUT" and what["type"] in WRITTEN)
+            if step["text"] == "Enter" or step["text"] in SENDS and not writes and what.get("type") not in ("checkbox", "radio"):
+                button = bool(what) and not writes and self.submits(what)          # then the key presses it. Enter in any field sends the form it is in
+                there = bool(what) and what["href"] and not button
+                self.ask({"name": button and what["name"] or step["text"]}, not there and (button or step["text"] == "Enter" or not what), yes)
             self.page.keyboard.press(step["text"])
         elif do in ("password", "code"):
-            el = self.thing(step)
-            getattr(self, do)(step, el, el.evaluate(ABOUT))
-        elif do in ("click", "type", "choose", "check", "uncheck", "file"):
-            el = self.thing(step)
-            what = el.evaluate(ABOUT)
-            if do == "click":
-                # A link to another page sends nothing that was filled in; a link that only the page's own program answers may.
-                self.ask(what, not (what["href"] and not what["href"].startswith(("#", "javascript:"))) and not what["type"] in ("checkbox", "radio") and what["tag"] != "SUMMARY", yes)
+            frame, el = self.meant(step)
+            if not el:
+                raise No("There is no field there.")
+            getattr(self, do)(step, frame, el, el.evaluate(ABOUT))
+        elif do == "hover":
+            if step.get("on") is not None:
+                self.thing(step).hover()
+            else:
+                self.page.mouse.move(*self.place(step.get("at")))
+            self.page.wait_for_timeout(300)
+        elif do == "drag":
+            a, z = self.place(step.get("at")), self.place(step.get("to"))
+            self.ask({"name": "?"}, True, yes)                 # it may be a "slide to confirm"
+            self.page.mouse.move(*a)
+            self.page.mouse.down()
+            self.page.mouse.move(*z, steps=15)
+            self.page.mouse.up()
+        elif do in ("click", "double_click", "right_click", "type", "choose", "check", "uncheck", "file"):
+            frame, el = self.meant(step)
+            if not el and do != "type":
+                raise No("Say on what: its number, or its place in the picture.")
+            what = el.evaluate(ABOUT) if el else {"type": "", "tag": "", "name": "", "ids": "", "fill": "", "href": "", "form": "", "edits": False, "live": True}
+            if do.endswith("click"):
+                self.click(step, el, what, yes)
                 login = self.filled and self.keyed >= set(self.filled)
-                el.click()
+                if what["tag"] == "SELECT":                    # its list is drawn by the system, not by the page
+                    self.notes.append("This is a list to choose from. Use the step choose, with the words of the one you want.")
+                    el.focus()
+                elif step.get("on") is not None and do == "click":
+                    el.click()
+                else:
+                    x, y = self.place(step["at"]) if step.get("on") is None else self.middle(el)
+                    self.page.mouse.move(x, y, steps=6)
+                    self.page.mouse.click(x, y, click_count=2 if do == "double_click" else 1, button="right" if do == "right_click" else "left")
+                login = login and self.submits(what)
                 if login:
                     self.filled.clear()                       # it was sent. What comes now on the same page is something else
                     self.keyed.clear()
@@ -309,19 +448,37 @@ class Surf:
                 if what["type"] == "file":
                     el.set_input_files(f)
                 else:
-                    with self.page.expect_file_chooser() as c:
-                        el.click()
-                    c.value.set_files(f)
+                    self.choosing = True
+                    try:
+                        with self.page.expect_file_chooser() as c:
+                            el.click()
+                        c.value.set_files(f)
+                    finally:
+                        self.choosing = False
                 self.filled[what["name"] or "file"] = step["name"]
             elif do == "type":
                 if what["type"] == "password" or what["fill"].startswith("cc-") or re.search(r"card.?(number|num|no)\b|cvv|cvc|מספר כרטיס|אשראי", what["ids"], re.I):
                     raise No(PASSWORD if what["type"] == "password" else CARD)
                 text = str(step.get("text") or "")
-                el.fill(text)
+                if payment(text):
+                    raise No(CARD)
+                here = step.get("on") is None and step.get("at") is None
+                if here or what["tag"] not in ("INPUT", "TEXTAREA"):          # where the cursor is, or in a page that is one big document
+                    if step.get("at") is not None:
+                        self.click(step, el, what, yes)
+                        self.page.mouse.click(*self.place(step["at"]))
+                    if step.get("on") is not None:
+                        el.fill(text)
+                    elif len(text) < 300 and "\n" not in text:
+                        self.page.keyboard.type(text, delay=12)
+                    else:                                      # a new line is not the key Enter, which may send it
+                        self.page.keyboard.insert_text(text)
+                else:
+                    self.write(el, what, text)
                 if text and (not SEARCH.search(what["ids"]) or PRIVATE.search(text)):
                     self.filled[what["name"] or "field"] = text
                     self.keyed.discard(what["name"] or "field")
-                    if text == self.login(self.where[step["on"]].url).get("username"):
+                    if text == self.login(frame.url).get("username"):
                         self.keyed.add(what["name"] or "field")
             elif do == "choose":
                 try:
@@ -334,7 +491,23 @@ class Surf:
             else:
                 el.set_checked(do == "check", force=True)
         else:
-            raise No("do is one of: click, type, password, code, choose, check, uncheck, file, press, scroll, back, wait.")
+            raise No("do is one of: click, double_click, right_click, hover, drag, type, password, code, choose, check, uncheck, file, press, scroll, back, wait.")
+
+    @staticmethod
+    def submits(what: dict) -> bool:
+        """Can pressing this send something? A link to another page sends nothing that was filled in; a link that only the page's own program answers may."""
+        field = what["edits"] or what["tag"] in ("TEXTAREA", "SELECT", "SUMMARY") or what["tag"] == "INPUT" and what["type"] not in ("submit", "button", "image", "reset")
+        return what["live"] and not field and not (what["href"] and not what["href"].startswith(("#", "javascript:")))
+
+    def click(self, step: dict, el, what: dict, yes) -> None:
+        self.ask({**what, "name": what["name"] or "?"}, self.submits(what), yes)
+
+    def middle(self, el) -> tuple:
+        el.scroll_into_view_if_needed()
+        box = el.bounding_box()
+        if not box:
+            raise No("It can't be seen on the page.")
+        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
     def ask(self, what: dict, submits: bool, yes: bool) -> None:
         """yes: the person said so, to what was on the card. When the page is another one by now, they are asked again."""
@@ -357,7 +530,7 @@ class Surf:
             except Error as e:
                 print(f"step {s.get('do')}: {str(e)[:150]!r}", file=sys.stderr, flush=True)
                 return {"no": f"This did not work: {'it took too long, or something covers it' if isinstance(e, Late) else 'the page did not take it'}.", "at": n}
-            if s["do"] in ("click", "press", "back"):
+            if s["do"] in ("click", "double_click", "right_click", "press", "back", "drag"):
                 self.page.wait_for_timeout(250)
                 self.settle()
         return {}
@@ -389,8 +562,17 @@ class Surf:
             self.open(job["url"])
         elif job["do"] == "steps":
             out = self.steps(job["steps"], job.get("begin", 0), job.get("yes"))
-        if job.get("picture"):
-            out["picture"] = base64.b64encode(self.picture()).decode()
+        if job.get("picture") and "stopped" not in out:
+            z = job.get("closer")
+            try:
+                self.closer = (self.place(z[:2]), self.place(z[2:])) if z else None
+                if z and (z[2] - z[0] < 20 or z[3] - z[1] < 20):
+                    raise No("closer is [left, top, right, bottom] in the picture, at least 20 wide and 20 high.")
+                out["picture"] = base64.b64encode(self.picture()).decode()
+            except No as e:
+                self.notes.append(str(e))
+            except Error:
+                self.notes.append("No picture could be taken this time.")
         if "stopped" not in out:
             out["view"] = self.view()
         seen = out.pop("picture", None)

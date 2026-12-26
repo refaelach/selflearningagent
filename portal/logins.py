@@ -17,10 +17,13 @@ REMEMBERED = 200_000             # letters of cookies of one website
 ENDS = re.compile(r"(co|com|org|net|gov|ac|edu|muni|k12|idf|ltd|plc|gob|or|ne|go)\.[a-z]{2}")          # the end of many people's addresses, not the address of a website
 
 NOT_NOW = "The person didn't want to save a login now. Don't ask again before they say so."
-WITH = "Now open the page and log in: type the user name, and use the step `password` on the password field."
+WITH = ("Now log in (open the page again if it closed): type the user name, and use the step `password` on the password field. If the website refuses it, don't type it again and don't guess why: "
+        "say what the website wrote, in its own words, and ask two things: is the password on the card right (“Show” lets them see it), and at which address do they log in themselves, because it may be another page.")
+# What comes along when text is copied from a chat, and nobody sees: marks for the direction of writing, and spaces around it.
+UNSEEN = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
 WITHOUT = "There is no password: this website sends a code."
 LATE = "Nobody saved the login in time.{link} Say it in one line, and go on when they tell you that it is there."
-IN_PRIVATE = "This is not the place to ask for a login: somebody who manages you adds it in your private chat, or on your Tools page, under “Browser” (in Hebrew: בעמוד הכלים, ״דפדפן״).{link}"
+IN_PRIVATE = "This is not the place to ask for a login: somebody who manages you adds it in your private chat, or on your Tools page, under “Internet” (in Hebrew: בעמוד הכלים, ״אינטרנט״).{link}"
 
 
 def website(text: str) -> str:
@@ -44,11 +47,13 @@ class Logins:
         return bool(self.google.settings.key)
 
     def keep(self, eid: str, site: str, username: str, password: str) -> None:
-        site, username = website(site), " ".join(str(username or "").split())
-        password = str(password or "")
+        site, username = website(site), " ".join(UNSEEN.sub("", str(username or "")).split())
+        password = UNSEEN.sub("", str(password or "")).strip()
         if not self.on or not username or len(username) > 200 or len(password) > 500 or "\n" in password:
             raise ValueError("Fill in the website and the user name.")
-        self.forget(eid, site)
+        # It holds for everything under this address: an older one for a part of it would be typed there instead.
+        for old in [x["site"] for x in self.store.sites(eid) if self.fits(site, x["site"])]:
+            self.forget(eid, old)
         self.store.keep_site(eid, site, self.google._seal({"username": username, "password": password}, f"{eid}/{site}"))
         for a in self.store.asks(eid):                     # the employee stands still for it, in the chat
             if a["status"] == "open" and a["what"]["tool"] == "save_login" and self.fits(site, dict(a["what"]["lines"])["site"]):
@@ -97,7 +102,7 @@ class Logins:
 
     def link(self, eid: str) -> str:
         site = self.google.settings.site
-        return f"{site}/#/e/{eid}/tools/browser" if site else ""
+        return f"{site}/#/e/{eid}/tools/internet" if site else ""
 
     def want(self, eid: str, host: str, here: bool) -> tuple:
         """The person fills it in where the question is, and the employee goes on. here: is this a private chat with somebody in it?"""

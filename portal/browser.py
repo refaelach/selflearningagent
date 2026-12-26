@@ -1,7 +1,8 @@
-"""A real browser for an employee: opens a website, reads it, presses and fills in, like a person who sits at one.
+"""A real browser for an employee, used like a person uses one: it sees the screen, and has a mouse and a keyboard.
 
     Hermes  ->  the gate (portal/google.py)  ->  here  ->  Chromium in a locked container (portal/surf.py)  ->  the door here  ->  the website
 
+- After every step it gets a picture of the page and the words on it. A step goes to a number that stands in the words, or to a place in the picture.
 - Every conversation has a browser of its own, with its own cookies. It is thrown away a few minutes after it was last used, so nothing that one
   person, or one company, did in it is there for the next.
 - The container has no network. It only has a door: we connect for it, to public addresses alone, so nobody gets from a website into this server.
@@ -53,22 +54,25 @@ WHAT = f"Give steps, up to {STEPS}. Nothing was done."
 NONE = "There is no such tool."
 NO_LOGIN = "No login is saved for {site}, so nothing was typed. Ask for it with save_login: the person fills it in on a card, not in the chat."
 NO_PASSWORD = "The login for {site} has no password: this website sends a code. Ask the person for the code when the page asks for it."
-TOO_OFTEN = "The password for {site} was typed several times in the last hour, and once more could lock the account. Tell the person: the login may be wrong, and they can change it on your Tools page, under “Browser”."
+TOO_OFTEN = "The password for {site} was typed several times in the last hour, and once more could lock the account. Tell the person: the login may be wrong, and they can change it on your Tools page, under “Internet”."
 NOT_IN = "The person pressed no. The password was NOT typed."
 
 _step = {"type": "object", "properties": {
-    "do": {"type": "string", "enum": ["click", "type", "password", "code", "choose", "check", "uncheck", "file", "press", "scroll", "back", "wait"]},
-    "on": {"type": "integer", "description": "The number that stands on the page in front of it."},
-    "text": {"type": "string", "description": "type: what to write. choose: which one, as it stands there. code: the code that was sent to the person for this login, as they told you. password takes no text: the saved one is typed, and you never see it. press: a key, such as Enter. file: the path of the file, like /private/offer.pdf."}}, "required": ["do"]}
+    "do": {"type": "string", "enum": ["click", "double_click", "right_click", "hover", "drag", "type", "password", "code", "choose", "check", "uncheck", "file", "press", "scroll", "back", "wait"]},
+    "on": {"type": "integer", "description": "On what: the number that stands in front of it in the words of the page. The surest way, wherever there is one."},
+    "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "Or where in the last picture: [x, y] in pixels from its top left, the middle of the thing. For what has no number: a map, a drawing, a date in a calendar, a menu. With neither, type and press go to where the cursor is."},
+    "to": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "drag: where it is let go."},
+    "text": {"type": "string", "description": "type: what to write. choose: which one, as it stands there. code: the code that came for this login, as the person told you, or from the email that brought it to a mailbox you may read. password takes no text: the saved one is typed, and you never see it. press: a key, such as Enter, Tab, Escape, ArrowDown. scroll: down, up, left or right (with at: a list or a map that moves by itself). file: the path of the file, like /private/offer.pdf."}}, "required": ["do"]}
 TOOLS = [
-    ("open_website", "Opens a website in your own browser, to do something there: press buttons, fill in a form, get off a mailing list, download a file. Also for a page that read_page can't show. "
+    ("open_website", "Opens a website in your own browser, on your own screen, and shows it to you, to do something there: press buttons, fill in a form, get off a mailing list, download a file. Also for a page that read_page can't show. "
      "To only look something up, search and read_page are faster. Links in emails you open with this too: people never have to press or copy them for you.",
      {"url": {"type": "string", "description": "As it stands in the email, the search or the chat, or the front page of a website you know."}}, ["url"]),
-    ("use_website", "Does things on the page that is open, one after the other, and gives the page as it is after that. Numbers change with every answer, so take them from the last one. "
+    ("use_website", "Your mouse and keyboard on the page that is open: does the steps one after the other, and shows you the page after them, as a picture and in words. Numbers and places change with every step that moves the page, so take them from the last answer, and look before you go on. "
      "Before a form is sent, an order made or anything else that binds, the person here sees it and presses yes or no, unless they allowed it for good: you don't ask for it yourself.",
      {"steps": {"type": "array", "items": _step, "minItems": 1, "maxItems": STEPS}}, ["steps"]),
-    ("look_at_website", "The page that is open, once more: the next part of a long one, or as a picture in your folder, when the words are not enough or somebody wants to see it.",
-     {"part": {"type": "integer", "description": "2 for the next part, and so on."}, "picture": {"type": "boolean"}}, []),
+    ("look_at_website", "The page that is open, once more: as it is now, a part of the picture from closer, the next part of its words, or the picture kept in your folder, for somebody who wants to see it.",
+     {"part": {"type": "integer", "description": "2 for the next part, and so on."}, "closer": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[left, top, right, bottom] in the last picture: this part, large. For small letters. Places for the next step still count in the whole picture."},
+      "picture": {"type": "boolean", "description": "Also keep the picture in your folder."}}, []),
     ("save_login", "Asks the person here for a user name and a password that you need on a website: a card opens, they fill it in, and you go on. Also when a login is wrong or has changed. They never write a password in the chat.",
      {"site": {"type": "string", "description": "The address of the page where you have to log in, as it is open now."}}, ["site"]),
     ("saved_logins", "For which websites you have a login, and with which user name.", {}, [])]
@@ -278,6 +282,10 @@ class Browser:
 
     def use(self, eid: str, name: str, args: dict) -> tuple:
         """-> (the answer in text, did it go wrong)"""
+        return self.see(eid, name, args)[:2]
+
+    def see(self, eid: str, name: str, args: dict) -> tuple:
+        """-> (the answer in text, did it go wrong), and what is on the screen (JPEG in base64) when there is a page"""
         if name not in OURS:
             return NONE, True
         e, work = self.store.employee(eid), self.google.later.get(eid)
@@ -311,11 +319,11 @@ class Browser:
                     at = logins.at(eid, urlsplit(url).hostname) if eid not in self.google.heard else {}
                     bring = at["cookies"] if at and at["site"] not in s.brought else []
                     s.brought |= {at["site"]} if at else set()
-                    return self.told(e, s, s.do(do="open", url=url, cookies=bring, logins=self.names(eid)))
+                    return self.told(e, s, s.do(do="open", url=url, cookies=bring, logins=self.names(eid), picture=True))
             s = self.session(key)
             with s.lock:
                 if name == "look_at_website":
-                    return self.told(e, s, s.do(do="look", picture=args.get("picture") is True), args.get("part"))
+                    return self.told(e, s, s.do(do="look", picture=True, closer=args.get("closer")), args.get("part"), args.get("picture") is True)
                 return self.steps(e, s, args.get("steps"), work)
         except (Not, internet.Closed) as x:
             return str(x), True
@@ -353,14 +361,14 @@ class Browser:
             raise Not(WHAT)
         jobs = []
         for x in steps:
-            x = {f: x[f] for f in ("do", "on", "text") if f in x}
+            x = {f: x[f] for f in ("do", "on", "at", "to", "text") if f in x}
             if x["do"] == "file":
                 f, = self.google._files(e["id"], [str(x.get("text") or "")])
                 x = {**x, "name": f["filename"], "kind": f["mimeType"], "data": f["content"]}
             jobs.append(x)
         at, yes, last, key, names = 0, None, None, None, self.names(e["id"])
         while True:
-            got = s.do(do="steps", steps=jobs, begin=at, yes=yes if yes is not None else self.free(e["id"]) or None, key=key, logins=names)
+            got = s.do(do="steps", steps=jobs, begin=at, yes=yes if yes is not None else self.free(e["id"]) or None, key=key, logins=names, picture=True)
             key = None
             if "stopped" not in got:
                 return self.told(e, s, got)
@@ -374,7 +382,7 @@ class Browser:
             if work:
                 raise Not(ALONE + done)
             text = "\n".join(f"{str(k)[:80]}: {str(v)[:600]}" for k, v in about["fields"].items())
-            card = {"tool": "send_form", "power": "web", "lines": [["site", about["site"]], ["button", about["button"]]], "text": text}
+            card = {"tool": "send_form", "power": "web", "lines": [["site", about["site"]], *([["button", about["button"]]] if about["button"] != "?" else [])], "text": text}
             said = self.google.ask(e["id"], card)
             s.used = time.time()
             if not said:
@@ -384,13 +392,13 @@ class Browser:
     def free(self, eid: str) -> bool:
         return self.store.may(eid, "web") == "always" and eid not in self.google.heard
 
-    def told(self, e: dict, s: Session, got: dict, part=None) -> tuple:
+    def told(self, e: dict, s: Session, got: dict, part=None, keep: bool = False) -> tuple:
         """What the browser said, for the employee to read."""
         if got.get("broken"):
             self.shut(lambda key, x: x is s)
             raise Not(BROKEN)
         top, folder = [], None
-        for f in [*got.get("files", []), *([{"name": "website.jpg", "data": got["picture"]}] if got.get("picture") else [])]:
+        for f in [*got.get("files", []), *([{"name": "website.jpg", "data": got["picture"]}] if keep and got.get("picture") else [])]:
             folder = folder or self.google.folders.own(e)
             try:
                 if "data" not in f:
@@ -418,5 +426,5 @@ class Browser:
         text, size = v["text"], internet.PART
         parts = max(1, -(-len(text) // size))
         n = min(max(part, 1), parts) if isinstance(part, int) else 1
-        page = f"{v['url'][:500]}\n{v['title']}" + f"\nPart {n} of {parts}" * (parts > 1) + "\n\n" + (text[(n - 1) * size:n * size] or "(There are no words on this page. Take a picture of it with look_at_website.)")
-        return "\n".join(top) + "\n\n" * bool(top) + internet.THEIRS + page, bool(got.get("no"))
+        page = f"{v['url'][:500]}\n{v['title']}" + f"\nPart {n} of {parts}" * (parts > 1) + "\n\n" + (text[(n - 1) * size:n * size] or "(There are no words on this page: look at the picture.)")
+        return "\n".join(top) + "\n\n" * bool(top) + internet.THEIRS + page, bool(got.get("no")), got.get("picture")

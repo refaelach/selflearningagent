@@ -387,8 +387,7 @@ const TOOLS = {
   books: ['iFreelance', 'Invoices, receipts and expenses', 'Who hasn’t paid yet?', 'Make a price quote for a customer'],
   files: ['Files', 'Opens yours, and makes Word, Excel and PDF files', 'Make an Excel file for tracking expenses', 'Go over the last file I added and tell me what matters'],
   signing: ['Sign documents', 'Signs PDF files for you, after your yes', 'I have a PDF to sign. What do you need from me?'],
-  internet: ['Internet', 'Prices, exchange rates, laws and opening hours', 'What is the dollar rate today?'],
-  browser: ['Browser', 'Opens websites, fills in forms and gets you off mailing lists', 'Take me off this mailing list', 'Fill in the form at this link for me'],
+  internet: ['Internet', 'Finds things online, and works on websites with a browser of their own', 'What is the dollar rate today?', 'Take me off this mailing list', 'Fill in the form at this link for me'],
   reminders: ['Reminders', 'At the time you say, once or every week', 'Remind me every Sunday at 9:00 to check who hasn’t paid'],
 };
 const LATER = ['Email', 'Calendar', 'Files', 'Invoices', 'Payroll'];
@@ -417,7 +416,7 @@ function standing(e) {
   const state = (id, status, wrong, word) => ({ id, group: status === 'ended' || wrong ? 'needs' : status === 'on' ? 'on' : 'add', word: status === 'ended' ? 'Connect again' : wrong || word || (status === 'on' ? 'On' : 'Connect') });
   return [g && state('google', g.status, g.status === 'on' && (g.yours ? 'Wrong address' : lacks(g).length ? 'Something is missing' : broken.some(x => x !== 'theirs') && 'Google says no'), g.status === 'on' && busy),
     g && state('calendar', g.theirs.status, g.theirs.status === 'on' && (broken.includes('theirs') ? 'Google says no' : reading(g) && 'Connect again'), g.theirs.status === 'on' && (busy || half(g))),
-    b && state('books', b.status), me.computer && state('files', 'on'), e.signing && state('signing', e.signing.mine ? 'on' : '', '', !e.signing.mine && 'Add your signature'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'), e.browser && state('browser', 'on'),
+    b && state('books', b.status), me.computer && state('files', 'on'), e.signing && state('signing', e.signing.mine ? 'on' : '', '', !e.signing.mine && 'Add your signature'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'),
     state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
 }
 const refused = e => h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(e.google.trouble)));
@@ -462,9 +461,8 @@ const PAGES = {
   files: folders,
   signing,
   internet: e => [h('p', {}, t('{name} looks up what changes, such as exchange rates, prices, laws and opening hours, and gives a link to the source.', e)),
-    h('button.power', { role: 'switch', ariaChecked: String(e.internet), onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); await route(); }) }, h('span', {}, t('{name} may look things up online', e)), h('i'))],
-  browser: e => [h('p', {}, t('{name} has a browser of their own: opens links, presses buttons, fills in forms and downloads files. Payments stay with you.', e)), e.logins && logins(e), choices(e, e.browser, 'browser'),
-    h('p.soft', {}, t('It goes on and off together with the internet.'))],
+    h('button.power', { role: 'switch', ariaChecked: String(e.internet), onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); await route(); }) }, h('span', {}, t('{name} may use the internet', e)), h('i')),
+    e.browser && [h('h2', {}, t('Browser')), h('p', {}, t('{name} has a screen, a mouse and a keyboard: opens websites, presses buttons, fills in forms and downloads files. Payments stay with you.', e)), e.logins && logins(e), choices(e, e.browser, 'browser')]],
   // What they will do or write at a set time, by themselves.
   reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
     e.plans.length > 0 && [h('h2', {}, t('What is planned')), h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text), whoGets(e, p),
@@ -513,6 +511,7 @@ const kitPage = (x, back, all, parts, more) => { const end = parts.at(-1)?.match
   return h('.sheet.tool', {}, h('a.up', { href: back }, lang === 'he' ? '→ ' : '← ', t(all)), h('.head', {}, icon(x.id), h('h1', {}, x.title)), parts, more, end); };
 let draft = '';                                  // what to write, brought to the chat from another page
 async function tools(e, paper, which) {
+  if (which === 'browser') which = 'internet';   // one tool since then; old links still lead here
   const g = e.google, all = standing(e), back = `#/e/${e.id}/tools`, one = all.find(x => x.id === which);
   if (g?.said) toast(t(g.said));
   if (g?.checking) every(2500, async () => { if (!(await api('employees/' + e.id)).google.checking) { route(); return false; } });
@@ -576,8 +575,9 @@ function drawOne(after, ...more) {
 // ---- logins for websites: they go in here, and a password never comes out again ----
 function loginForm(e, site, then, ...more) {     // site: the one that is asked for, or empty
   const f = {}, field = (k, label, type, a) => h('label', {}, t(label), f[k] = h('input', { type, required: true, autocomplete: 'off', dir: 'ltr', ...a }));
+  const eye = h('button.link', { type: 'button', onclick: () => { const hidden = f.password.type === 'password'; f.password.type = hidden ? 'text' : 'password'; eye.textContent = t(hidden ? 'Hide' : 'Show'); } }, t('Show'));
   return h('form.login', { onsubmit: act(async () => { await api(`employees/${e.id}/browser`, { action: 'login', site: f.site.value, username: f.username.value, password: f.password.value }); toast(t('Saved')); await then(); }) },
-    field('site', 'Website', 'text', { value: site, inputMode: 'url' }), field('username', 'User name', 'text'), field('password', 'Password', 'password', { required: false, autocomplete: 'new-password' }),
+    field('site', 'Website', 'text', { value: site, inputMode: 'url' }), field('username', 'User name', 'text'), field('password', 'Password', 'password', { required: false, autocomplete: 'new-password' }), h('.row.eye', {}, eye),
     h('p.soft', {}, t('Leave the password empty if the website only sends a code.')), h('p.soft', {}, t('It stays locked here, and is typed only on this website. {name} never sees the password.', e)),
     h('.row', {}, h('button.go', {}, t('Save')), more));
 }
