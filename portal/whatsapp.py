@@ -272,14 +272,28 @@ class WhatsApp:
             raise ValueError("A line needs an https address and a number with its country code.")
         return url, number
 
-    def bring(self, eid: str, url: str, number: str, key: str, secret: str) -> None:
-        """A company's admin brings a number for this employee, with its secrets: it is theirs alone, and never goes in stock."""
-        url, number = self.right(url, number)
-        line = self.address(eid)
+    def bring(self, eid: str, ref: str, key: str, secret: str) -> None:
+        """A company's admin connects a number for this employee, with the three things that the service shows for it: it is theirs alone, and
+        never goes in stock. The service is one for everybody, so nobody is asked for its address."""
+        ref, line, url = ref.strip(), self.address(eid), self.store.service()
+        if not re.fullmatch(r"[\x21-\x7e]{1,100}", ref):
+            raise ValueError("The number_id is not right.")
+        if not url or not self.office.google.on:
+            raise ValueError("WhatsApp is not ready here yet.")
         sealed = self.checked(line, url, key, secret)
-        if not self.store.own_line(line, eid, number, url, sealed):
+        taken = any(hmac.compare_digest(self.office.google._open(x["sealed"], x["id"]).get("key", "").encode(), key.strip().encode()) for x in self.store.lines())
+        if taken or not self.store.own_line(line, eid, self.number(url, key), ref, url, sealed):
             raise ValueError("This number already works here.")
         self.wake.set()
+
+    def number(self, url: str, key: str) -> str:
+        """The phone number, when the service tells it; "" when it does not, and then the page does without."""
+        try:
+            got = self.ask(url, key.strip(), "GET", "/v1/session")
+        except GatewayError:
+            return ""
+        said = [got.get(k) for k in ("number", "phone", "phone_number")] if isinstance(got, dict) else []
+        return next((n for n in (re.sub(r"[\s()+-]", "", x) for x in said if isinstance(x, str)) if re.fullmatch(r"[1-9]\d{7,14}", n, re.A)), "")
 
     def address(self, eid: str) -> str:
         """The line this employee gets with a number of the company's own. It is known before there is a number: the service asks where to send
@@ -306,6 +320,7 @@ class WhatsApp:
         try:
             self.ask(url, key, "GET", "/v1/session")
         except GatewayError as e:
+            print(f"whatsapp {line}: the service said {e.status} {e.code!r}", flush=True)
             raise ValueError("The WhatsApp service did not accept this key." if e.status in (401, 403) else "The WhatsApp service did not answer. Try again.") from e
         return self.office.google._seal({"key": key, "secret": secret}, line)
 

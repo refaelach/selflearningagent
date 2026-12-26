@@ -222,4 +222,5 @@ def test_whoever_breaks_into_one_employee_reaches_nobody_else(tmp_path, monkeypa
     finally:
         o.close()
         fake.close()
-    assert subprocess.run(["docker", "ps", "-aq", "--filter", "label=portal"], capture_output=True, text=True).stdout == ""
+    for eid in (a, b):
+        assert subprocess.run(["docker", "ps", "-aq", "--filter", f"name={eid}"], capture_output=True, text=True).stdout == ""

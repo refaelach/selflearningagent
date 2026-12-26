@@ -618,7 +618,7 @@ function whatsapp(e) {
   const drop = w?.hook && admin() && ask(t('Remove this number? {name} will no longer be on WhatsApp.', e), t('Remove'), t('Remove this number'), () => call('number', { action: 'remove' }));
   if (e.status === 'paused') return [h('p', {}, t(SAYS.paused))];
   if (w?.on) return [w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
-    h('dl.apps', {}, h('div', {}, h('dt', {}, t('{name}’s number', e)), h('dd', {}, tel(w.number))), w.phone && h('div', {}, h('dt', {}, t('Your phone')), h('dd', {}, tel(w.phone)))),
+    h('dl.apps', {}, w.number && h('div', {}, h('dt', {}, t('{name}’s number', e)), h('dd', {}, tel(w.number))), w.phone && h('div', {}, h('dt', {}, t('Your phone')), h('dd', {}, tel(w.phone)))),
     h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)),
     admin() && [h('h2', {}, t('Who gets an answer?')),
       h('button.power', { role: 'switch', ariaChecked: String(e.strangers), onclick: act(async () => { await call('strangers', { on: !e.strangers }); await route(); }) }, h('span', {}, t('{name} answers anyone who writes to this number', e)), h('i')),
@@ -626,7 +626,8 @@ function whatsapp(e) {
       h('h2', {}, t('In groups')), h('p', {}, t('In a group that you are in, {name} answers whoever writes “{name}”, also without a tag, and takes in the photos and files that were sent there. Emails, the calendar and files stay closed to others: you are asked first.', e))],
     h('.row.last', {}, ask(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'), t('Disconnect'), () => call('off', {})), drop)];
   if (w) {
-    const mine = [h('p', {}, t('Your own chat, from your phone. Press, and send the message that is already written.')),
+    const mine = !w.number ? [h('p', {}, t('Your own chat. From your phone, send this code to {name}’s number:', e)), h('p', {}, h('bdi', { dir: 'ltr' }, w.code))]
+      : [h('p', {}, t('Your own chat, from your phone. Press, and send the message that is already written.')),
       h('.row', {}, h('a.go', { href: `https://wa.me/${w.number}?text=${encodeURIComponent(w.text)}`, target: '_blank', rel: 'noopener' }, t('Connect WhatsApp'))),
       h('p.soft', {}, t('Or from the phone itself, send this code:'), ' ', h('bdi', { dir: 'ltr' }, w.code), h('br'), t('{name}’s number:', e), ' ', tel(w.number))];
     return !w.hook ? mine : [h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Pass on this address')), h('p', {}, t('It is only for {name}. Whoever runs the WhatsApp service sets it as WEBHOOK_URL.', e)), h('code', { dir: 'ltr' }, w.hook), h('.row', {}, copy(() => w.hook))),
@@ -635,10 +636,9 @@ function whatsapp(e) {
   if (!admin()) return [h('p', {}, t('{name} has no WhatsApp number yet. Someone who manages {name} can add one here.', e))];
   const f = {}, field = (k, label, type, more) => h('label', {}, t(label), f[k] = h('input', { type, required: true, autocomplete: 'off', dir: 'ltr', ...more }));
   return [h('p', {}, t('Write to {name} from your phone, in private or in a group.', e)),
-    h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Get {name} a number', e)), h('p', {}, t('A phone number with a WhatsApp account of its own. Whoever runs your WhatsApp service gives you the other details.'))),
-      e.hook && h('li', {}, h('b', {}, t('Pass on this address')), h('p', {}, t('It is only for {name}. Whoever runs the WhatsApp service sets it as WEBHOOK_URL.', e)), h('code', { dir: 'ltr' }, e.hook), h('.row', {}, copy(() => e.hook))),
-      h('li', {}, h('b', {}, t('Fill in the details')), h('form', { onsubmit: act(async () => { await call('number', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); await route(); toast(t('Saved')); }) },
-        field('number', 'Phone number, with country code', 'tel', { placeholder: '+972 50 000 0000' }), field('url', 'Address of the service', 'url', { placeholder: 'https://' }), field('key', 'AGENT_API_KEY', 'password'), field('secret', 'WEBHOOK_SECRET', 'password'),
+    h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Register {name} at the WhatsApp service', e)), h('p', {}, t('With this address as the WEBHOOK_URL. It is only for {name}.', e)), h('code', { dir: 'ltr' }, e.hook), h('.row', {}, copy(() => e.hook))),
+      h('li', {}, h('b', {}, t('Copy three things from there')), h('form', { onsubmit: act(async () => { await call('number', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); await route(); toast(t('Saved')); }) },
+        field('key', 'The agent’s key (AGENT_API_KEY)', 'password'), field('secret', 'The signing secret (WEBHOOK_SECRET)', 'password'), field('number_id', 'The number’s ID (number_id)', 'text'),
         h('p.soft', {}, t('The secrets stay locked here. Nobody sees them again, {name} included.', e)), h('button.go', {}, t('Go on')))))];
 }
 function channels(e, paper, which) {

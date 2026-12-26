@@ -48,7 +48,7 @@ async function customer(id) {
   manage(null, h('h1', {}, auto(c.company)), h('p', {}, c.test && t('A test company') + ' · ', c.paused ? t('On hold') : t('Here since {day}', { day: new Date(c.created * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'long' }) })),
     h('h2', {}, t('Employees')), !c.employees.length && h('p', {}, t('Nobody hired yet')),
     c.employees.map(e => h('.worker', {}, h('.pic.c' + e.face, {}, face(e.face)), h('div', {}, h('b', {}, auto(e.name)), h('small', {}, [STATUS[e.status], t('Messages this week: {n}', { n: e.week }), t('This month: {cost}', { cost: dollars(e.cost) }), t('Last message: {when}', { when: ago(e.last) })].filter(Boolean).join(' · ')),
-      h('small', {}, 'Google: ', t(e.google === 'on' ? 'connected' : e.google === 'ended' ? 'disconnected' : 'not connected'), ' · WhatsApp: ', e.number ? h('bdi', { dir: 'ltr' }, '+' + e.number) : t('not connected')), e.wrong.map(w => h('small.wrong', {}, trouble(w)))))),
+      h('small', {}, 'Google: ', t(e.google === 'on' ? 'connected' : e.google === 'ended' ? 'disconnected' : 'not connected'), ' · WhatsApp: ', e.number ? h('bdi', { dir: 'ltr' }, (/^\d{8,15}$/.test(e.number) ? '+' : '') + e.number) : t('not connected')), e.wrong.map(w => h('small.wrong', {}, trouble(w)))))),
     h('h2', {}, t('People')), c.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.name && [h('bdi', {}, p.email), ' · '], t(p.first ? 'Opened the company' : p.role === 'admin' ? 'Admin' : 'User'), ' · ', p.joined ? t('Last here: {when}', { when: ago(p.seen) }) : t('Invitation open'))),
       p.joined && h('button.link', { onclick: reset(p) }, t('New password')))), made,
     c.did.length > 0 && [h('h2', {}, t('What we did here')), c.did.map(d => h('.learned', {}, h('.line', {}, t(DID[d.act], d), h('small', {}, auto(d.who), ' · ', lately(d.at)))))],
@@ -60,7 +60,7 @@ async function numbers() {
   const { lines } = await api('house'), made = h('div'), f = {}, box = (id, name, a) => f[id] = h('input', { id, required: true, dir: 'ltr', placeholder: t(name), ariaLabel: t(name), ...a });
   manage('/numbers', h('h1', {}, t('WhatsApp numbers')), h('p', {}, t('Every employee has a number of their own. Whoever connects WhatsApp gets the next free one.')),
     h('.facts', {}, fact(lines.filter(x => !x.eid && !x.kept && x.state !== 'waiting').length, t('free')), fact(lines.filter(x => x.eid).length, t('in use'))),
-    lines.map(x => h('.learned', {}, h('.line', {}, h('bdi', { dir: 'ltr' }, '+' + x.number), h('small' + (x.state === 'off' ? '.wrong' : ''), {}, t(LINES[x.state]), x.eid ? [' · ', auto(x.employee), ' · ', auto(x.company)] : x.state !== 'waiting' && [' · ', x.kept ? t('Kept for {company}', { company: x.kept }) : t('Free')])),
+    lines.map(x => h('.learned', {}, h('.line', {}, h('bdi', { dir: 'ltr' }, (/^\d{8,15}$/.test(x.number) ? '+' : '') + x.number), h('small' + (x.state === 'off' ? '.wrong' : ''), {}, t(LINES[x.state]), x.eid ? [' · ', auto(x.employee), ' · ', auto(x.company)] : x.state !== 'waiting' && [' · ', x.kept ? t('Kept for {company}', { company: x.kept }) : t('Free')])),
       x.state === 'waiting' && h('button.link', { onclick: act(async () => { if (await sure(t('Remove this number?'), t('Remove'))) { await api('house', { action: 'unline', id: x.id }); await numbers(); } }) }, t('Remove')))),
     h('form.invite', { onsubmit: act(async () => {
       const link = `${location.origin}/#/whatsapp-setup/${(await api('house', { action: 'line', number: f.number.value, url: f.url.value })).word}`;
