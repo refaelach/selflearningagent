@@ -27,7 +27,7 @@ function h(tag, a = {}, ...kids) {
     else if (k in el && k !== 'list') el[k] = v;
     else if (v != null) el.setAttribute(k, v);
   }
-  el.append(...kids.flat().filter(x => x != null && x !== false));
+  el.append(...kids.flat(Infinity).filter(x => x != null && x !== false));
   return el;
 }
 const show = (...x) => page.replaceChildren(...x);
