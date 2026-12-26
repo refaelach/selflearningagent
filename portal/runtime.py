@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from portal import hire, howto
+from portal import hire, howto, site
 from portal.folder import Folder
 from portal.folders import Folders
 from portal.settings import Settings
@@ -80,7 +80,7 @@ class Desk:
             self.files.put(path, text)
             if path == "config.yaml":
                 self.note_computer(text)
-        have = {s["id"] for s in e.get("skills", [])}
+        have = {s["id"] for s in e.get("skills", [])} | ({site.SKILL} if (e.get("website") or {}).get("topics") else set())
         for old in Folder(self.home / "skills").dirs():
             if old not in have and (old.startswith("how-") or howto.MARKED in self.files.read(f"skills/{old}/SKILL.md")):
                 shutil.rmtree(self.home / "skills" / old, ignore_errors=True)

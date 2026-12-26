@@ -93,7 +93,7 @@ create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
 TITLE = 80                              # letters of what somebody does at the company
-JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "did", "files", "report", "before", "shared", "skills", "can", "their_can", "what", "days", "goes"}
+JSON_COLUMNS = {"about", "website", "answers", "profile", "knowledge", "did", "files", "report", "before", "shared", "skills", "can", "their_can", "what", "days", "goes"}
 
 
 def _row(r) -> dict:
@@ -137,7 +137,7 @@ class Store:
             seen = self._db.execute("select 1 from sqlite_master where name='seen'").fetchone()
             shown = self._db.execute("select 1 from sqlite_master where name='shown'").fetchone()
             self._db.executescript(SCHEMA)
-            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "paused", ""), ("accounts", "test", ""), ("accounts", "model", ""),
+            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "website", "{}"), ("accounts", "paused", ""), ("accounts", "test", ""), ("accounts", "model", ""),
                                          ("connections", "person", ""), ("connections", "tells", ""), ("accounts", "boss", ""), ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
@@ -508,6 +508,16 @@ class Store:
     def share(self, account: str, lines: list) -> None:
         self._do("update accounts set shared=? where id=?", json.dumps(lines, ensure_ascii=False), account)
 
+    def site(self, account: str) -> dict:
+        """What was read on the company's website (portal/site.py), and how the reading goes."""
+        return self._one("select website from accounts where id=?", account)["website"]
+
+    def put_site(self, account: str, site: dict) -> None:
+        self._do("update accounts set website=? where id=?", json.dumps(site, ensure_ascii=False), account)
+
+    def company(self, account: str) -> str:
+        return self._one("select company from accounts where id=?", account)["company"]
+
     def put_on(self, email: str, model: str) -> str:
         """The model this company's employees run on; "" = the usual one. -> the company's id."""
         a = self._one("select id from accounts where email=?", email.lower())
@@ -517,7 +527,7 @@ class Store:
         return a["id"]
 
     def model_of(self, eid: str) -> str:
-        r = self._one("select a.model from employees e join accounts a on a.id=e.account where e.id=?", eid)
+        r = self._one("select a.model from employees e join accounts a on a.id=e.account where e.id=?", eid) or self._one("select model from accounts where id=?", eid)
         return r["model"] if r else ""
 
     def log_out(self, token: str) -> None:
@@ -571,7 +581,7 @@ class Store:
         return eid
 
     # An employee always comes with what its whole company knows.
-    WHO = ("select e.*, a.shared, a.company, a.email as company_email, c.email as google_email, c.can, c.status as google, "
+    WHO = ("select e.*, a.shared, a.website, a.company, a.email as company_email, c.email as google_email, c.can, c.status as google, "
            "t.email as their_email, t.status as their_calendar, t.can as their_can, b.status as books, t.person as their_person, c.tells as tells, t.tells as their_tells "
            "from employees e join accounts a on a.id=e.account left join connections c on c.employee=e.id "
            "left join connections t on t.employee=e.id||'+person' left join connections b on b.employee=e.account||'+books' ")
@@ -1108,5 +1118,8 @@ class Store:
         self._do("update messages set status='failed' where status='typing'")
         self._do("update asks set status='late' where status='open' and call=''")
         self._do("update nights set status='failed', ended=? where status='asleep'", time.time())
+        for a in self._all("select id, website from accounts where website like '%\"reading\"%'"):
+            if a["website"].get("status") == "reading":
+                self.put_site(a["id"], {**a["website"], "status": "failed", "error": "Something went wrong. Try again."})
         self._do("update employees set status='failed', error='The portal restarted while writing the files.' "
                  "where status='writing'")

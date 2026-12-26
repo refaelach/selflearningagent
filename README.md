@@ -184,6 +184,14 @@ WhatsApp can ban it, and it sends up to 200 messages a day).
   counts. About 1 to 2 seconds for a short one. $0.02 a minute ($0.01 per language), up to 10 minutes each and 60 an hour. Shown with 🎤; the recording isn't kept here.
   A spoken yes answers a yes/no question, but never "always".
 
+**Settings** (admins) are three pages beside each other: *About the company*, *Users* (a list, and a page for each person) and, apart from them, *My account*. Tools, skills and logins are the company's, never one person's.
+
+**The company's website** (`portal/site.py`): when a company joins, and later in *About the company*, its website is read once: up to nine pages of the same host, public addresses only, and pages that are empty without
+JavaScript are drawn by our own browser. One call of the model turns them into lines, and code checks each one: its quote has to stand on the site word for word, and so does every number. Bank details are left out.
+- **What always stands in the handbook** (`AGENTS.md`): up to 14 short lines, in a paragraph of their own that says where they came from and that they can be out of date.
+- **What is opened only when needed**: prices, services and common questions, as the skill `company-website`. Only its name and topics are in the context.
+- What people wrote or taught wins over the website. A line that somebody deleted or changed does not come back. The last reading can be undone. Ten readings a day for each company. Not for pages on social networks.
+
 **Users** (Settings → Users): an admin invites others with a link that works once, for a week, and they choose a password. An **admin** does
 everything, and can read all the chats, but not one that another admin made private (a line under your own chat). What was written while it was
 private stays hidden also after it is opened again. A **user** only has a chat of their own with each

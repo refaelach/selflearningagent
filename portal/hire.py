@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from portal import howto, knowledge as k
+from portal import howto, knowledge as k, site
 from portal.brain import Shape
 from portal.folders import mounts
 from portal.store import called
@@ -171,9 +171,10 @@ def files(e: dict, settings, work: str) -> dict:
     return {
         "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on", signs(settings), browses(settings, e.get("internet", True))),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
-                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("people", []), (e.get("told") or "", e.get("their_told") or ""), e.get("team", []), bool(looks_after(e, "tidy")), browses(settings, e.get("internet", True))),
+                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("people", []), (e.get("told") or "", e.get("their_told") or ""), e.get("team", []), bool(looks_after(e, "tidy")), browses(settings, e.get("internet", True)), e.get("website") or {}),
         **{f: x for f, x in READY.items() if settings.computer or f.startswith("skills/skill-creator/")},
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
+        **({f"skills/{site.SKILL}/SKILL.md": site.skill(e["website"], e.get("company") or p["company"])} if (e.get("website") or {}).get("topics") else {}),
         "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
     }

@@ -28,7 +28,7 @@ from portal import knowledge as k
 from portal.brain import BrainError, Shape
 
 MOST = 30
-OURS = {"office-files", "skill-creator"}       # the ones everyone gets (portal/skills)
+OURS = {"office-files", "skill-creator", "company-website"}       # the ones everyone gets (portal/skills)
 
 
 class HowTo(Shape):

@@ -103,7 +103,7 @@ def standing(p: dict) -> str:
 
 
 def handbook(profile: dict, items: list, shared: list = (), computer: bool = False,
-             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, people: list = (), told: tuple = ("", ""), team: list = (), tidies: bool = False, browser: bool = False) -> str:
+             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, people: list = (), told: tuple = ("", ""), team: list = (), tidies: bool = False, browser: bool = False, site: dict = {}) -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
            "This is what you know about this business. It was checked, and it is newer than anything you "
@@ -123,7 +123,10 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
     if shared:
         out += ["", f"## What everyone at {profile['company']} knows",
                 "If one of your own lines below says something else, this is the right version.",
-                *[f"- {i['text']}" for i in shared]]
+                *[f"- {i['text']}" for i in shared if i["source"] != "site"]]
+        if read := [i for i in shared if i["source"] == "site"]:
+            out += ["", f"From the company's website{', ' + site['address'] if site.get('address') else ''}. It can be out of date: when another line here or a person says otherwise, they are right.",
+                    *[f"- {i['text']}" for i in read]]
     known = {flat(i["text"]) for i in shared}
     for kind, title in KINDS.items():
         lines = [f"- {i['text']}" for i in items if i["kind"] == kind and flat(i["text"]) not in known]

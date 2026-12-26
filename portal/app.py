@@ -249,6 +249,20 @@ def create(office: Office, watch: bool = True) -> Starlette:
         given = body.get("answers")
         store.tell(account["id"], hire.clean(given if isinstance(given, dict) else {}, hire.COMPANY))
 
+    def company_site(request, body, account, e):
+        """What the company's own website says, for everyone who works here."""
+        if body.get("action") == "read":
+            office.sites.start(account["id"], body.get("address"), body.get("lang") if body.get("lang") in ("he", "en") else "")
+        elif body.get("action") == "undo":
+            office.sites.undo(account["id"])
+        elif body.get("action") == "forget":
+            office.sites.forget(account["id"])
+        elif body:
+            raise ValueError("Not a valid request.")
+        got = office.sites.view(account["id"])
+        host = account["email"].split("@")[-1].lower()              # the business's own email says which website it is
+        return {**got, "suggested": "" if got["address"] or hire.ANYONES.search("@" + host) else host}
+
     def company_knows(request, body, account, e):
         if request.method == "GET":
             return unquoted(store.shared(account["id"]))
@@ -350,7 +364,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return {**card(e), **mine}
         return {**card(e), **mine, "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
                 "knowledge": unquoted(office.fresh(e) + e["knowledge"] + e["shared"]),
-                 "how_tos": e["skills"], "made": e["made"],
+                 "website": [x["title"] for x in e["website"].get("topics", [])], "how_tos": e["skills"], "made": e["made"],
                 "internet": e["internet"], "strangers": bool(e["strangers"]),
                 "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days", "whose", "to")} for p in office.planned(e, person)],
                 "me": person, "reach": [x for x in office.reachable(e["id"]) if x["kind"] != "guest"],
@@ -687,6 +701,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/house/customer/{id}", api(customer, ours=True)),
         Route("/api/join", api(join, public=True), methods=["POST"]),
         Route("/api/company", api(company), methods=["POST"]),
+        Route("/api/company/site", api(company_site), methods=["GET", "POST"]),
         Route("/api/company/knowledge", api(company_knows), methods=["GET", "POST"]),
         Route("/api/signature", api(signature, upload=PICTURE), methods=["POST"]),
         Route("/api/signature", api(signature), methods=["GET", "DELETE"]),

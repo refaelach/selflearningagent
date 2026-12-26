@@ -18,6 +18,7 @@ from portal.google import PERSON, Alone, Google
 from portal.hire import looks_after, works_with_google
 from portal.runtime import Building, DeskError, computers_off
 from portal.settings import Settings
+from portal.site import Sites
 from portal.store import Store, chat_of
 from sleepcycle.config import EMPLOYEE_TEST_MODELS
 
@@ -44,6 +45,7 @@ class Office:
         self.brain = brain or Brain(settings, self.store.used, self.settings_of)
         self.building = building or Building(settings, self.settings_of)
         self.google = self.building.google = Google(self.store, settings)
+        self.sites = Sites(self)
         self.locks, self.guard, self.closing = {}, threading.Lock(), threading.Event()
         self.now, self.line = {}, threading.RLock()        # what each employee is answering: {id: of the reply, text: so far}
         self.brought = set()
@@ -281,6 +283,8 @@ class Office:
             raise ValueError("This line is no longer there.")
         new = [] if action == "remove" else [k.for_all(kind, self.a_line(kind, text), "you")]
         self.change_shared(account, new, [old] if old else [])
+        if old and (not new or new[0]["text"] != old["text"]):
+            self.sites.struck(account, old)
 
     def change_shared(self, account: str, add: list, remove: list = ()) -> None:
         """All or nothing: when a line to remove was changed by someone else in the meantime, nothing happens."""
