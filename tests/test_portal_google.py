@@ -151,6 +151,37 @@ def test_a_service_that_is_switched_off(o, fake):
     assert "search_threads" in asyncio.run(o.google.tools(eid))                            # the email works all the same
 
 
+def test_a_fault_of_our_own_is_tried_again_and_is_not_put_on_google(o, fake, monkeypatch):
+    eid = hired(o)
+    real, tried = o.google._session, []
+
+    async def once(who, key, server, *more, **rest):
+        tried.append(server)
+        if tried.count(server) == 1:
+            raise RuntimeError("two threads loaded the same thing")
+        return await real(who, key, server, *more, **rest)
+    monkeypatch.setattr(o.google, "_session", once)
+    connect(o, eid)
+    assert eid not in o.google.trouble and o.google.down[eid] == [] and tried.count("mail") == 2
+
+    async def never(*_, **__):
+        raise RuntimeError("away")
+    monkeypatch.setattr(o.google, "_session", never)
+    o.google.forget(eid)
+    o.google.check(eid)
+    assert o.google.trouble[eid] == g.AWAY
+
+
+def test_everything_is_loaded_before_the_first_thread(o, monkeypatch):
+    import portal.app
+    order = []
+    monkeypatch.setattr(portal.app, "load", lambda: order.append("loaded"))
+    monkeypatch.setattr(o, "refresh_all", lambda: order.append("started"))
+    with TestClient(create(o, watch=True)):
+        pass
+    assert order == ["loaded", "started"]
+
+
 def test_without_a_key_there_is_no_google(tmp_path):
     o = office(tmp_path)
     eid = hired(o)

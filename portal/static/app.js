@@ -495,7 +495,8 @@ function standing(e) {
     b && state('books', b.status), me.computer && state('files', 'on'), e.signing && state('signing', e.signing.mine ? 'on' : '', '', !e.signing.mine && 'Add your signature'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'),
     state('skills', 'on', '', '{n} skills'), state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
 }
-const refused = e => h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(e.google.trouble)));
+const AWAY = 'Google can\'t be reached right now.';
+const refused = e => e.google.trouble === AWAY ? h('p', {}, t('We couldn’t check with Google just now. We’re trying again, there’s nothing to do.')) : h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(e.google.trouble)));
 const hears = (e, whose, told) => [h('p', {}, t('{name} looks for new email every minute, and writes in the chat when something needs an answer.', e)),       // one person hears of it, whoever looks at this page
   e.google.managers.length > 1 && h('label.lets.hears', {}, h('span', {}, t('Who hears of it?')), h('select', { onchange: ev => act(async () => { await api(`employees/${e.id}/google`, { action: 'tell', whose, to: ev.target.value }); toast(t('Saved')); })() },
     e.google.managers.map(m => h('option', { value: m.id, selected: m.id === told }, m.name))))];
@@ -599,6 +600,7 @@ async function tools(e, paper, which) {
   const g = e.google, all = standing(e), back = `#/e/${e.id}/tools`, one = all.find(x => x.id === which);
   if (g?.said) toast(t(g.said));
   if (g?.checking) every(2500, async () => { if (!(await api('employees/' + e.id)).google.checking) { route(); return false; } });
+  else if (g?.trouble === AWAY) every(10000, async () => { const now = (await api('employees/' + e.id)).google; if (now.checking || now.trouble !== AWAY) { route(); return false; } });
   if (one) {
     const [, , ...tries] = TOOLS[which];
     return paper.append(kitPage({ id: which, title: t(TOOLS[which][0], e) }, back, 'Tools', (await PAGES[which](e)).flat(9).filter(Boolean),

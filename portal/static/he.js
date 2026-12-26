@@ -443,6 +443,7 @@ const HE = {
   'Everyone who has the link': 'כל מי שיש לו את הקישור',
   'Nothing was ticked at Google. Please connect again and tick the boxes.': 'שום דבר לא סומן ב-Google. צריך לחבר שוב ולסמן.',
   'The connection to Google has ended. Connect again to go on.': 'החיבור ל-Google נותק. צריך לחבר שוב כדי להמשיך.',
+  'We couldn’t check with Google just now. We’re trying again, there’s nothing to do.': 'לא הצלחנו לבדוק מול Google כרגע. מנסים שוב לבד, אין מה לעשות.',
   'Google doesn’t let {name} in yet:': 'Google עוד לא נותנת ל{name} להיכנס:',
   'Go on': 'להמשיך',
   'Our Google app': 'אפליקציית Google שלנו',

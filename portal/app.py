@@ -21,7 +21,7 @@ from portal import hire, whatsapp
 from portal.brain import BrainError
 from portal.costs import kind
 from portal.folder import MANY, ONE
-from portal.google import GoogleError
+from portal.google import GoogleError, load
 from portal.house import House
 from portal.knowledge import KINDS
 from portal.office import Office
@@ -762,6 +762,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     @contextlib.asynccontextmanager
     async def life(app):
+        if office.google.on:
+            load()
         if watch:
             office.refresh_all()
             threading.Thread(target=office.watch, daemon=True).start()

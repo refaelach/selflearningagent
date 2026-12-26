@@ -59,6 +59,7 @@ MOST = 60_000                               # letters of one answer from Google 
 
 
 # For the employee's eyes only.
+AWAY = "Google can't be reached right now."
 GONE = "The connection to Google has ended. A person has to connect it again on the Tools page."
 BIG = "The files are too big for one email."
 NONE = "There is no such tool."
@@ -73,6 +74,16 @@ OFFICE = {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "
 KINDS = {end: kind for kind, end in OFFICE.items()}
 LARGE = 25_000_000                          # bytes of one file from Drive or from an email
 NO_FILES = "There is no file on the emails of this conversation."
+
+
+def load() -> None:
+    """Before the first thread starts: two threads that load these at the same moment can fail each other (_DeadlockError),
+    and that looked as if Google had refused."""
+    import httpx2                                       # noqa: F401
+    import mcp.client.streamable_http                   # noqa: F401
+    import mcp.server.lowlevel                          # noqa: F401
+    import mcp_types                                    # noqa: F401
+    import uvicorn                                      # noqa: F401
 
 
 class GoogleError(ValueError):
@@ -291,7 +302,7 @@ class Google:
             if got.get("error") in ("invalid_grant", "invalid_client", "unauthorized_client"):
                 self.store.connection_status(key_of, "ended")
                 raise GoogleError(GONE)
-            raise GoogleError("Google can't be reached right now.")
+            raise GoogleError(AWAY)
         with self.lock:
             self.tokens[key_of] = (got["access_token"], time.time() + int(got.get("expires_in", 3600)))
         return got["access_token"]
@@ -449,15 +460,19 @@ class Google:
                     return got
 
         async def one(server, key):
-            refused = []
-            try:                                   # email may work while the calendar is not switched on yet
-                return await self._session(eid, key, server, every, refused)
-            except GoogleError:
-                raise
-            except Exception as e:
-                print(f"google {key} {server}: {e!r} {refused}"[:600], flush=True)
-                down.append(server if key == eid else "theirs")
-                why.extend(refused)
+            for last in (False, True):             # what Google didn't refuse itself may work a moment later
+                refused = []
+                try:                               # email may work while the calendar is not switched on yet
+                    return await self._session(eid, key, server, every, refused)
+                except GoogleError:
+                    raise
+                except Exception as e:
+                    print(f"google {key} {server}: {e!r} {refused}"[:600], flush=True)
+                    if refused or last:
+                        down.append(server if key == eid else "theirs")
+                        why.extend(refused)
+                        return None
+                    await asyncio.sleep(1)
         ended = None
         for key in dict.fromkeys(key for _, key in can):      # the key once, not once for every app
             try:
@@ -485,7 +500,7 @@ class Google:
         with self.lock:
             self.down[eid] = down
             if down:
-                self.trouble[eid] = why[0] if why else "Google can't be reached right now."
+                self.trouble[eid] = why[0] if why else AWAY
             else:
                 self.trouble.pop(eid, None)
             if out or not can:
