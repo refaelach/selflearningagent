@@ -197,7 +197,7 @@ class Signing:
         base = re.sub(r"\.pdf$", "", name, flags=re.I)
         kept = self.google.folders.own(e).add(f"{base} - {'חתום' if he else 'signed'}.pdf", done)
         self.store.sign(e["account"], eid, person, kept, time.time(), hashlib.sha256(pdf).hexdigest(), hashlib.sha256(done).hexdigest())
-        return f"Signed. The signed copy is /private/{kept}, and the person gets it with your answer. {name} is as it was. If they want it sent to somebody, you send the signed copy.", False
+        return f"Signed. The signed copy is /private/{kept}, and the person gets it with your answer. {name} is as it was. Offer to send it on only if you have an email address of your own.", False
 
     # ---- the card ----
 

@@ -126,7 +126,7 @@ form.line textarea{font-size:19px;line-height:1.4}
 /* the first minute, and when something went wrong */
 .full{flex:1;background:var(--c);display:flex;flex-direction:column;align-items:center;text-align:center;padding:clamp(28px,8vh,88px) 20px 0;gap:14px;min-height:100dvh;overflow:hidden}
 .steps.two{gap:26px;margin-top:18px;max-width:36em}.steps.two li{align-items:flex-start}.steps.two .mark{font-size:22px;line-height:1.35}.steps.two li:not(.done) .mark::before{content:"○"}
-.steps.two b{font-size:22px}.steps.two p{margin-top:4px;font-size:18px}.steps.two .row{margin-top:14px}.steps.two a,.google a,.msg a,.line a{color:var(--ink);text-underline-offset:4px}
+.steps.two b{font-size:22px}.steps.two p{margin-top:4px;font-size:18px}.steps.two .row{margin-top:14px}.steps.two a,.google a,.msg a,.line a,.ask a{color:var(--ink);text-underline-offset:4px}
 .sheet h2{margin-top:44px;font-size:clamp(21px,1.9vw,26px)}.sheet h2+p{margin-top:4px;color:var(--soft)}.sheet h2~.row{margin-top:18px}
 .files{list-style:none;padding:0;margin-top:14px}
 .files li{display:flex;gap:4px 16px;align-items:baseline;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #e4e4e1;font-size:18px}
