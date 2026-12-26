@@ -34,7 +34,12 @@ AT_ONCE, IDLE, A_DAY = 2, 240, 300          # browsers on this server; seconds u
 PORTS = (80, 443, 8080, 8443)
 IN, OUT = 400_000_000, 60_000_000           # bytes for one browser
 STEPS = 15
+ALL = 3                                     # with those that only wait for a code
 LOGGED_IN = 900                             # seconds, on a website that needs a login: somebody may be looking for the code that was sent to them
+HELD = 600                                  # seconds that a page which waits for a code is not given up for somebody else's
+WANTS = re.compile(r"קוד.{0,30}(אימות|חד.?פעמי|זיהוי|נשלח|הודעה|sms)|(אימות|נשלח).{0,40}קוד|one.?time|(verification|security|login|sign.?in|confirmation|access|digit).{0,3} code|code.{0,40}(sent|text message|sms|e-?mail)|(sent|enter).{0,40}code|passcode|\botp\b", re.I)
+CODE = ("This page asks for a code that was sent to somebody. That is an ordinary part of logging in, and no reason to stop: take it from the newest email if it went to a mailbox you may read, otherwise ask the person "
+        "you are talking with for it in one short line, now, with the website and the end of the phone number or the address if the page shows it. When they answer, type it here with the step code and go on. The page stays open for 15 minutes.")
 PLAIN = False                               # only the tests type a password without a safe connection
 
 OFF = internet.OFF
@@ -145,6 +150,7 @@ class Session:
         self.at.mkdir(parents=True)
         os.chmod(self.at, 0o711)
         self.lock, self.used, self.traffic, self.seen, self.answers = threading.Lock(), time.time(), {"in": 0, "out": 0}, None, queue.Queue()
+        self.waits = False                                            # for a code that somebody has to tell her
         self.known, self.brought = False, set()                       # is it at a website that there is a login for? whose cookies it has
         self.door = Door(self.at / "way.sock", way(self.traffic))
         os.chmod(self.at / "way.sock", 0o666)                        # it runs as nobody, who owns nothing on this server
@@ -232,10 +238,11 @@ class Browser:
         while True:                                    # this server is small: the one that was not used for longest makes room
             with self.lock:
                 gone = [k for k, x in self.open.items() if x.process.poll() is not None]
-                free = sorted((x.used, k) for k, x in self.open.items() if k not in gone and not x.lock.locked())
-                full = len(self.open) - len(gone) + self.starting >= AT_ONCE
-                if full and free and time.time() - free[0][0] > 20:
-                    gone.append(free[0][1])
+                here = {k: x for k, x in self.open.items() if k not in gone}
+                free = sorted((x.waits, x.used, k) for k, x in here.items() if not x.lock.locked() and time.time() - x.used > (HELD if x.waits else 20))
+                full = len(here) + self.starting >= ALL or sum(not x.waits for x in here.values()) + self.starting >= AT_ONCE
+                if full and free:
+                    gone.append(free[0][2])
                     full = False
                 old = [self.open.pop(k) for k in gone]
                 if not full:
@@ -262,7 +269,7 @@ class Browser:
     def watch(self) -> None:
         while not self.closed:
             time.sleep(15)
-            self.shut(lambda key, s: not s.lock.locked() and time.time() - s.used > (LOGGED_IN if s.known else IDLE))
+            self.shut(lambda key, s: not s.lock.locked() and time.time() - s.used > (LOGGED_IN if s.known or s.waits else IDLE))
 
     def shut(self, which=lambda key, s: True) -> None:
         with self.lock:
@@ -365,6 +372,8 @@ class Browser:
             if x["do"] == "file":
                 f, = self.google._files(e["id"], [str(x.get("text") or "")])
                 x = {**x, "name": f["filename"], "kind": f["mimeType"], "data": f["content"]}
+            if x["do"] == "code":
+                x |= {"told": self.told_here(e["id"], x.get("text")), "plain": PLAIN}
             jobs.append(x)
         at, yes, last, key, names = 0, None, None, None, self.names(e["id"])
         while True:
@@ -388,6 +397,13 @@ class Browser:
             if not said:
                 raise Not((NO if said is False else LATE) + done)
             yes, last = (True if self.free(e["id"]) else about), at
+
+    def told_here(self, eid: str, code) -> bool:
+        """Did a person write this code in this very conversation, just now? In a group it could be anybody."""
+        flat = lambda x: re.sub(r"[\s-]", "", str(x or "")).lower()
+        room = self.google.room_of(eid)
+        return bool(room and flat(code) and eid not in self.google.heard and any(
+            m["who"] == "person" and time.time() - m["created"] < 1800 and flat(code) in flat(m["text"]) for m in self.store.messages(eid, 0, 12, room)))
 
     def free(self, eid: str) -> bool:
         return self.store.may(eid, "web") == "always" and eid not in self.google.heard
@@ -428,6 +444,9 @@ class Browser:
             top.append(f"There is a login for this website: user name {mine['username']}" + (". To log in, type the user name, use the step password on the password field, and click the button." if mine["password"] else ", without a password: a code is sent."))
         elif "password field" in v["text"] and self.google.logins.on:
             top.append("There is no login for this website yet. When what you have to do needs one, ask for it with save_login.")
+        s.waits = bool(re.search(r"\[\d+ [^\]]*field", v["text"]) and WANTS.search(v["text"]))
+        if s.waits:
+            top.append(CODE)
         self.google.internet.know(e["id"], [v["url"]])                  # it may come back to this page later
         text, size = v["text"], internet.PART
         parts = max(1, -(-len(text) // size))

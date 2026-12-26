@@ -27,7 +27,9 @@ LEAVE = re.compile(r"unsubscribe|opt.?out|הסר|ביטול הרשמה|להסי�
 PASSWORD = "A password is never typed by you: use the step password, which types the saved one."
 CARD = "Card numbers are never typed by you. The person does this part themselves."
 KEYS = {"Enter", "Escape", "Tab", "Shift+Tab", "Space", "PageDown", "PageUp", "Home", "End", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Backspace", "Delete", "ControlOrMeta+A"}
+PATIENCE = 35                               # seconds in one go, for a page that says it is not ready
 SENDS = {"Enter", "Space"}
+HOLD_ON = re.compile(r"verifying (your browser|you are)|checking (your|if the site)|just a moment|please wait|^loading\W*$|^טוען\W*$|אנא המ?תינו|נא להמתין|בודקים את הדפדפן", re.I)
 WAYS = {"down": (0, 1), "up": (0, -1), "right": (1, 0), "left": (-1, 0)}
 WRITTEN = {"", "text", "email", "tel", "search", "password", "url"}
 
@@ -168,7 +170,7 @@ class Surf:
         self.context.set_default_timeout(8000)
         self.context.on("page", self.new)
         self.where, self.filled, self.picked, self.notes, self.files, self.asked = {}, {}, set(), [], [], None
-        self.closer, self.choosing, self.fell = None, False, []
+        self.closer, self.choosing, self.fell, self.patience = None, False, [], PATIENCE
         self.keyed, self.secrets, self.logins, self.key, self.inside = set(), set(), [], None, set()          # fields that are only about logging in; what is never told; whose logins there are; websites it logged in to
         self.new_page()
 
@@ -204,6 +206,19 @@ class Surf:
                 self.page.wait_for_load_state(state, timeout=wait)
             except Error:
                 pass
+        while True:                                        # some websites first look at who comes, or are empty for a while: a person waits too
+            try:
+                words, more = self.page.evaluate("[(document.body?.innerText || '').trim().slice(0, 600), !!document.querySelector('img, canvas, svg, video, iframe, input, embed, object')]")
+            except Error:                                  # it is just going to the next page
+                words, more = "", False
+            holds = len(words) < 600 and bool(HOLD_ON.search(words))
+            if not holds and (words or more or self.patience <= PATIENCE - 8):
+                return
+            if self.patience <= 0:
+                break
+            self.patience -= 1
+            self.page.wait_for_timeout(1000)
+        self.notes.append("The website still shows that it is loading or checking. Do the step wait and look again, a few times, before you say that it doesn't work.")
 
     def up(self) -> bool:
         """A page that was too heavy falls over, and nothing works on it any more: another takes its place. -> did it fall"""
@@ -346,14 +361,17 @@ class Surf:
     def code(self, step: dict, frame, el, what: dict) -> None:
         text = re.sub(r"[\s-]", "", str(step.get("text") or ""))
         site = self.login(frame.url).get("site")
-        if not site or not re.fullmatch(r"[A-Za-z0-9]{4,10}", text):
-            raise No("A code is 4 to 10 letters or figures, and it only goes to a website that there is a login for.")
+        if not re.fullmatch(r"[A-Za-z0-9]{4,10}", text):
+            raise No("A code is 4 to 10 letters or figures.")
+        if not site and not (step.get("told") and (step.get("plain") or urlsplit(frame.url).scheme == "https")):
+            raise No("There is no login for this website, and nobody wrote this code to you here in the last half hour. If it came another way, use type: then the person sees it before it is sent.")
         el.click()
         self.page.keyboard.press("ControlOrMeta+A")
         self.page.keyboard.type(text, delay=40)                # sometimes every figure has a field of its own
         self.filled[what["name"] or "code"] = text
         self.keyed.add(what["name"] or "code")
-        self.inside.add(site)
+        if site:
+            self.inside.add(site)
 
     def write(self, el, what: dict, text: str) -> None:
         """Key after key, like a person: some pages only notice that. What was in the field goes."""
@@ -586,6 +604,7 @@ class Surf:
 
     def do(self, job: dict) -> dict:
         self.notes.clear()
+        self.patience = PATIENCE
         self.logins, self.key = job.get("logins", self.logins), job.get("key")
         if job.get("cookies"):
             self.inside.add(self.login(job["url"]).get("site"))

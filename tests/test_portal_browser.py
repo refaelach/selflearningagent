@@ -38,6 +38,8 @@ PAGES = {
         <script>c.onclick=e=>{document.title='canvas '+e.offsetX+' '+e.offsetY};c.ondblclick=()=>{document.title='twice'};c.oncontextmenu=e=>{e.preventDefault();document.title='right'}</script>""",
     "/draw": """<body style="margin:0"><input id=i style="position:absolute;left:20px;top:20px;width:150px;height:30px" oninput="o.textContent=i.value+keys" onkeydown="keys++"><p id=o></p><script>var keys=0</script>""",
     "/spy": "<title>Spy</title><iframe src='http://evil.example:PORT/login'></iframe>",
+    "/sms": "<title>In</title><p>Enter the code we sent by text message to 05•-•••-••41</p><form method=post action=/code><label>Code <input name=code></label><button>Continue</button></form>",
+    "/wait": "<title>One moment</title><div id=x>Verifying your browser before proceeding...</div><script>setTimeout(()=>{x.innerHTML='<h1>Sign in with your number</h1>'},3500)</script>",
     "/who": "<title>Who</title><script>document.write('cookie:'+document.cookie+'.')</script>"}
 
 
@@ -228,6 +230,52 @@ def test_everyone_has_their_own(o, site, monkeypatch):
     o.google.browser.open[dana, "two"].process.kill()
     time.sleep(.3)
     assert use(o, dana, "look_at_website") == (b.CLOSED, True)
+
+
+@real
+def test_a_code_by_text_message(o, site, monkeypatch):
+    """A code by SMS is an ordinary part of logging in: she asks for it, the page waits for the answer, and it goes in without another question."""
+    dana, avi = hired(o), hired(o)
+    ask, room = Yes(o), "one"
+    o.google.room_of = lambda eid: room
+    B, S = o.google.browser, o.store
+    enter = lambda eid, page, code: use(o, eid, "use_website", steps=[{"do": "code", "on": number(page, "Code"), "text": code}, {"do": "click", "on": number(page, "Continue")}])
+    assert "Sign in with your number" in use(o, dana, "open_website", url=site.url + "/wait")[0]            # a page that looks at who comes gets its time
+    assert b.CODE not in use(o, dana, "open_website", url=site.url + "/login")[0]
+    page = use(o, dana, "open_website", url=site.url + "/sms")[0]
+    assert b.CODE in page and "••41" in page
+    # The page is still there after ten minutes, although two others are at their browsers.
+    hers = B.open[dana, "one"]
+    hers.used -= 550
+    B.shut(lambda key, s: time.time() - s.used > (b.LOGGED_IN if s.known or s.waits else b.IDLE))
+    for name in ("two", "three"):
+        room = name
+        use(o, avi, "open_website", url=site.url + "/who")
+    assert len(B.open) == 3 and B.open[dana, "one"] is hers
+    room = "one"
+    # Only a code that somebody wrote to her, here and just now. Not a made-up one, one from another conversation or company, or an old one.
+    monkeypatch.setattr(b, "PLAIN", True)
+    S.say(avi, "person", "The code is 482 913", room="one")
+    S.say(dana, "person", "The code is 482 913", room="two")
+    S.say(dana, "agent", "Is it 482913?", room="one")
+    old = S.say(dana, "person", "The code is 482 913", room="one")
+    S._do("update messages set created=created-3600 where id=?", old)
+    said, bad = enter(dana, page, "482913")
+    assert bad and "nobody wrote this code to you here" in said and site.got == []
+    S.say(dana, "person", "הנה, 482-913", room="one")
+    o.google.heard = {dana}                                                                    # in a group it could be anybody's
+    assert enter(dana, page, "482913")[1] and site.got == []
+    o.google.heard = set()
+    said, bad = enter(dana, page, "482 913")
+    assert not bad and "Thank you" in said and site.got == [("/code", "code=482913")] and ask.seen == []
+    assert not hers.waits
+
+
+def test_which_pages_ask_for_a_code():
+    for page in ("הזינו את הקוד שנשלח אליך ב-SMS", "קוד חד פעמי", "קוד אימות", "Enter the 6-digit code", "We sent a code to your phone", "Enter your one-time password", "Verification code"):
+        assert b.WANTS.search(page), page
+    for page in ("Post code", "קוד לקוח", "Source code of the project", "קוד מבצע"):
+        assert not b.WANTS.search(page), page
 
 
 @real
