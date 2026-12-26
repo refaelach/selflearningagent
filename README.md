@@ -66,6 +66,7 @@ A web page where a company tells about itself once (three questions), then hires
      Fixed before the last two. One sort of job was tried, a small check.
    - Cost: about $0.013 a night to look for how-tos and $0.07 to $0.10 for each one tried: roughly $0.50 more a month.
      A night with one takes about two minutes, like before.
+   People see them all, open and change them under Tools, on the page Skills.
 6. **A computer** (`portal/folder.py`, `deploy/computer/`): each employee has a command line with Python in its own
    locked container: no network, no keys, 1 CPU, 768 MB, and only the folders it may open in it (`portal/folders.py`): its own, the company's, and what a colleague shared. The ready-made skill
    `portal/skills/office-files` makes Excel, CSV, Word and PDF files, right to left in Hebrew. People add files on the

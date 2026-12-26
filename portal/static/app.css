@@ -17,7 +17,8 @@ button:disabled{opacity:.4;cursor:default}
 :focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 .go{background:var(--ink);color:#fff;font-weight:500;padding:0 26px;min-height:52px;border-radius:8px;text-align:center}
 .go:hover{background:#3a3a3a}
-.link{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+.link{color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+.part p.line{color:var(--ink);margin:0}
 .link:hover{text-decoration-thickness:2px}
 .soft{color:var(--soft)}
 .row{display:flex;gap:8px 24px;align-items:center;flex-wrap:wrap}
@@ -116,6 +117,7 @@ dialog p{font-size:20px;line-height:1.35;margin-bottom:24px}
 .how[open] summary::after{content:"−"}
 .how summary:hover{background:var(--c)}
 .how ol{padding-inline-start:26px;display:grid;gap:6px;font-size:18px;margin:4px 0 8px}
+.how h3{font-size:16px;font-weight:500;color:var(--soft);margin:16px 0 4px}.how ul{padding-inline-start:22px;margin:0 0 8px;font-size:17px}.how .example{white-space:pre-wrap;font-size:17px;margin:0 0 10px}.how .soft{margin:4px 0 10px}
 .everyone{padding-bottom:48px}.everyone h2{color:var(--soft)}.everyone .new-line{margin:16px 0 14px}
 form.line{display:grid;gap:6px}
 form.login{display:grid;gap:16px;max-width:380px;margin-top:14px}form.login p{margin:0;font-size:15px}form.login .eye.row{margin:-10px 0 0;font-size:15px}[dir=rtl] form.login input{direction:ltr;text-align:right}

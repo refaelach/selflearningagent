@@ -341,7 +341,9 @@ function lines(e, reload) {
 function howTos(e, reload) {
   const one = s => {
     const call = b => api(`employees/${e.id}/how-tos`, { item: s.id, ...b }).then(reload), box = h('details.how');
-    const steps = h('div', {}, h('ol', { dir: 'auto' }, s.steps.map(x => h('li', {}, x))), h('button.link', { onclick: () => edit() }, t('Change')));
+    const list = (title, items) => items?.length > 0 && [h('h3', {}, t(title)), h('ul', { dir: 'auto' }, items.map(x => h('li', {}, x)))];
+    const steps = h('div', {}, s.when && h('p.soft', { dir: 'auto' }, s.when), h('ol', { dir: 'auto' }, s.steps.map(x => h('li', {}, x))),
+      s.example && [h('h3', {}, t('Example')), h('p.example', { dir: 'auto' }, s.example)], list('Special cases', s.special_cases), list('Checks at the end', s.check), h('button.link', { onclick: () => edit() }, t('Change')));
     const edit = () => {
       const text = h('textarea', { rows: s.steps.length + 1, value: s.steps.join('\n'), dir: 'auto', ariaLabel: s.title, maxLength: 4000 });
       const form = h('form.line', { onsubmit: act(() => call({ action: 'edit', text: text.value })) }, text, h('.row', {}, h('button.link', {}, t('Save')),
@@ -350,8 +352,11 @@ function howTos(e, reload) {
     };
     box.append(h('summary.line', { dir: 'auto' }, s.title), steps); return box;
   };
-  return e.how_tos.length > 0 && h('section.part', {}, h('h2', {}, t('How {name} does things', e)), e.how_tos.map(one));
+  return e.how_tos.map(one);
 }
+// The ones that everybody comes with (portal/skills).
+const COMES_WITH = () => [me.computer && ['Making office files', 'Word, Excel, CSV and PDF, well laid out and in the right direction for Hebrew.'],
+  ['Creating a new skill', 'Asks how the job is done, writes the skill, tries it out and keeps it only if the work comes out better with it.']].filter(Boolean);
 const madeBy = e => e.made?.length > 0 && h('section.part', {}, h('h2', {}, t('Files {name} made', e)), e.made.map(f => h('p.line', { dir: side(f.name) }, web(f.link, f.name))));
 const guesses = (e, reload) => e.knowledge.some(guessed) && h('section.part', {}, h('h2', {}, t('I worked this out myself')), e.knowledge.filter(guessed).map(i => line(e, i, reload, true)));
 function about(e) {                              // name, face, job: closed until asked for
@@ -377,7 +382,7 @@ const review = (first, paper) => redraw(first, paper, (e, reload) => paper.repla
 const know = (first, paper) => redraw(first, paper, (e, reload) => {
   paper.replaceChildren(h('.sheet', {}, h('h1', {}, t('What {name} knows', e)),
     adding(t('Something else {name} should know', e), `employees/${e.id}/knowledge`, reload),
-    guesses(e, reload), madeBy(e), howTos(e, reload), lines(e, reload), about(e)));
+    guesses(e, reload), madeBy(e), e.how_tos.length > 0 && h('section.part', {}, h('h2', {}, t('How {name} does things', e)), e.how_tos.map(s => h('p.line', { dir: 'auto' }, s.title)), h('a.link', { href: `#/e/${e.id}/tools/skills` }, t('All the skills'))), lines(e, reload), about(e)));
 });
 
 // Every tool: its name, what it is for, and something to ask for that shows it.
@@ -388,6 +393,7 @@ const TOOLS = {
   files: ['Files', 'Opens yours, and makes Word, Excel and PDF files', 'Make an Excel file for tracking expenses', 'Go over the last file I added and tell me what matters'],
   signing: ['Sign documents', 'Signs PDF files for you, after your yes', 'I have a PDF to sign. What do you need from me?'],
   internet: ['Internet', 'Finds things online, and works on websites with a browser of their own', 'What is the dollar rate today?', 'Take me off this mailing list', 'Fill in the form at this link for me'],
+  skills: ['Skills', 'The jobs {name} knows how to do the way you do them', 'Make a skill for how we send a price quote'],
   reminders: ['Reminders', 'At the time you say, once or every week', 'Remind me every Sunday at 9:00 to check who hasn’t paid'],
 };
 const LATER = ['Email', 'Calendar', 'Files', 'Invoices', 'Payroll'];
@@ -417,7 +423,7 @@ function standing(e) {
   return [g && state('google', g.status, g.status === 'on' && (g.yours ? 'Wrong address' : lacks(g).length ? 'Something is missing' : broken.some(x => x !== 'theirs') && 'Google says no'), g.status === 'on' && busy),
     g && state('calendar', g.theirs.status, g.theirs.status === 'on' && (broken.includes('theirs') ? 'Google says no' : reading(g) && 'Connect again'), g.theirs.status === 'on' && (busy || half(g))),
     b && state('books', b.status), me.computer && state('files', 'on'), e.signing && state('signing', e.signing.mine ? 'on' : '', '', !e.signing.mine && 'Add your signature'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'),
-    state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
+    state('skills', 'on', '', '{n} skills'), state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
 }
 const refused = e => h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(e.google.trouble)));
 const PAGES = {
@@ -463,6 +469,10 @@ const PAGES = {
   internet: e => [h('p', {}, t('{name} looks up what changes, such as exchange rates, prices, laws and opening hours, and gives a link to the source.', e)),
     h('button.power', { role: 'switch', ariaChecked: String(e.internet), onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); await route(); }) }, h('span', {}, t('{name} may use the internet', e)), h('i')),
     e.browser && [h('h2', {}, t('Browser')), h('p', {}, t('{name} has a screen, a mouse and a keyboard: opens websites, presses buttons, fills in forms and downloads files. Payments stay with you.', e)), e.logins && logins(e), choices(e, e.browser, 'browser')]],
+  // Whole jobs, step by step. The employee opens the one that fits by itself.
+  skills: e => [h('p', {}, t('A skill is a job that {name} knows step by step, and uses without being asked. {name} makes new ones from your work together, or when you ask in the chat.', e)),
+    h('h2', {}, t('Learned with you')), e.how_tos.length ? h('div', {}, howTos(e, route)) : h('p.soft', {}, t('None yet. Go through a job with {name} once, and ask for a skill of it.', e)),
+    h('h2', {}, t('Comes with the job')), h('div', {}, COMES_WITH().map(([title, text]) => h('details.how', {}, h('summary.line', {}, t(title)), h('div', {}, h('p.soft', {}, t(text))))))],
   // What they will do or write at a set time, by themselves.
   reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
     e.plans.length > 0 && [h('h2', {}, t('What is planned')), h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text), whoGets(e, p),
@@ -521,7 +531,7 @@ async function tools(e, paper, which) {
       one.group === 'on' && [h('h2', {}, t('Try it')), h('.tries', {}, tries.map(x => h('button', { onclick: () => { draft = t(x, e); go(`/e/${e.id}/chat/me`); } }, t(x, e))))]));
   }
   const later = LATER.filter(x => !({ Email: g, Calendar: g, Invoices: e.books, Files: me.computer })[x]);
-  paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), kit(all.map(x => ({ ...x, href: `${back}/${x.id}`, title: t(TOOLS[x.id][0], e), text: t(TOOLS[x.id][1], e), word: t(x.word, { n: e.plans.length }) }))),
+  paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), kit(all.map(x => ({ ...x, href: `${back}/${x.id}`, title: t(TOOLS[x.id][0], e), text: t(TOOLS[x.id][1], e), word: t(x.word, { n: x.id === 'skills' ? e.how_tos.length + COMES_WITH().length : e.plans.length }) }))),
     h('p.later', {}, t('Coming later:'), ' ', later.map(x => t(x)).join(', '))));
 }
 // ---- signatures: drawn once by whoever they belong to, or cut out of a picture ----
