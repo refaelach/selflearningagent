@@ -13,7 +13,7 @@ from portal import knowledge as k, night
 from portal.google import Alone
 from portal.store import Store
 from tests.test_portal import talk as say_
-from tests.test_portal import until
+from tests.test_portal import hired, until
 from tests.test_portal_whatsapp import BOSS, GUEST, IN_ROOM, MAYA, ROOM, at, come, connect, guests, room, says, turn  # noqa: F401
 
 YONI = "333@s.whatsapp.net"
@@ -215,6 +215,43 @@ def use(o, eid, name, where, **args):
     return o.clock.use(eid, name, args, time.time())
 
 
+def test_a_manager_asks_about_somebody_elses_chat(at):
+    """She said that nothing had come from somebody she was talking with on WhatsApp: she only sees the conversation she is in."""
+    o, g, eid, web = at
+    me = o.store.employee(eid)["account"]
+    assert "Nobody else works with you" in use(o, eid, "other_chats", (me, me))[0]
+    (yoni, y), (dana, d) = join(web), join(web, "Dana", "user")
+    connect(o, g, web, eid)
+    phone_of(o, g, yoni, web, eid, YONI, "972533333333")
+    come(o, g, web, YONI, "Is the order in?")
+    chat(o, dana, eid, "I need a day off")
+    listed, bad = use(o, eid, "other_chats", (me, me))
+    assert not bad and "- Yoni, manages you too: last at" in listed and "- Dana, works here: last at" in listed
+    assert "Yoni: Is the order in?" in use(o, eid, "other_chats", (me, me), who="yoni")[0]
+    assert "Nobody here is called “Moshe”" in use(o, eid, "other_chats", (me, me), who="Moshe")[0]
+    for where in ((d, d), (IN_ROOM, me), ("guest:1", me), ("", "")):                                      # only a manager, and only where nobody reads along
+        assert use(o, eid, "other_chats", where, who="Yoni")[1] and use(o, eid, "write_to", where, who="Yoni", text="x")[1], where
+    o.google.alone(eid, Alone())                                                                          # an email came in: nobody asked
+    assert use(o, eid, "other_chats", (me, me))[1] and use(o, eid, "write_to", (me, me), who="Yoni", text="x")[1]
+    o.google.alone(eid)
+    before = len(g.texts(YONI))
+    said, bad = use(o, eid, "write_to", (me, me), who="Yoni", text="The brief is ready")
+    turn(o)
+    assert not bad and "and on WhatsApp" in said and g.texts(YONI)[before:] == ["The brief is ready"] and "The brief is ready" in texts(yoni, eid)
+    assert "not connected on WhatsApp" in use(o, eid, "write_to", (y, y), who="Dana", text="Sure")[0] and "Sure" in texts(dana, eid)
+    come(o, g, web, YONI, "Thanks")
+    assert "The brief is ready" in o.building.desk(eid).said[-1][1]                                       # and in that chat she knows what she wrote
+    yoni.post(f"/api/employees/{eid}/private", json={"on": True})
+    for who in ("Yoni", ""):
+        got = use(o, eid, "other_chats", (me, me), who=who)[0]
+        assert "keeps this chat private" in got and "order in" not in got and "Thanks" not in got
+    yoni.post(f"/api/employees/{eid}/private", json={"on": False})
+    assert "written nothing to each other yet" in (got := use(o, eid, "other_chats", (me, me), who="Yoni")[0]) and "Thanks" not in got
+    other = hired(o)                                                                                      # another company
+    boss = o.store.employee(other)["account"]
+    assert "Nobody else works with you" in use(o, other, "other_chats", (boss, boss), who="Yoni")[0] and use(o, other, "write_to", (boss, boss), who="Yoni", text="x")[1]
+
+
 def test_managers_see_and_cancel_what_is_planned_for_the_others(at):
     """Reminders and jobs go by the rule of the chats: managers see them all, but not what another manager keeps private, and never another company's."""
     o, g, eid, web = at
@@ -225,7 +262,7 @@ def test_managers_see_and_cancel_what_is_planned_for_the_others(at):
     shown = lambda c: {(p["text"], p["whose"]) for p in c.get(f"/api/employees/{eid}").json().get("plans", [])}
     boss = o.store.person(me)["name"]
     assert shown(yoni) == {("Mine", boss), ("Yoni's", ""), ("Dana's", "Dana")} and shown(dana) == set()
-    assert all(x in use(o, eid, "plans", (y, y))[0] for x in ("Mine", "Yoni's", "Dana's", "(for Dana)"))
+    assert all(x in use(o, eid, "plans", (y, y))[0] for x in ("Mine", "Yoni's", "Dana's", "(for Dana: it reaches only them"))
     in_dana = use(o, eid, "plans", (d, d))[0]
     assert "Dana's" in in_dana and "Mine" not in in_dana and "Yoni's" not in in_dana                     # not a manager
     in_group = use(o, eid, "plans", (IN_ROOM, y))[0]

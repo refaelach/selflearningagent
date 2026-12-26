@@ -28,7 +28,9 @@ MANAGERS = "Only someone who manages you can ask for it. Tell them that in one l
 NO_ONE = "Nobody from outside wrote to you yet."
 NO_ONE_YET = "You can write only to somebody who wrote to you on WhatsApp before, and nobody did yet. Tell them so."
 NO_PHONE = "WhatsApp is not connected any more. They can connect it on the Channels page."
-NOTHING = "Nothing like that was said in this conversation."
+NOTHING = "Nothing like that was said in this conversation. With others it may have been: for someone who manages you, `other_chats` shows that."
+ALONE_HERE = "Nobody else works with you here yet: there is no other person and no group."
+KEPT = "keeps this chat private: you can't see it from here. Say exactly that, and never that nothing was written."
 NO_MESSAGE = "There is no message to put it on: nobody is writing with you now."
 ONE_EMOJI = "Only one emoji. Nothing was put there."
 OFF = "It is off again."
@@ -50,7 +52,7 @@ TOOLS = [
      ["text", "job"]),
     ("plans", "Everything you have planned in this conversation, and for a manager in their private chat also what is planned for the others, with the number and the next time of each, and what time it is now.", {}, []),
     ("earlier", "Finds what was said before in this same conversation, also weeks ago. Use it when they mean something that you can't see any more. It never shows "
-     "your conversations with others.",
+     "your conversations with others: for those there is other_chats.",
      {"words": {"type": "string", "description": "A few words that were probably used, in the language of the conversation. Best names and things, not whole sentences."}}, ["words"]),
     ("write_privately", "Only from a WhatsApp group: writes to the private chat you have with the person who is talking to you now, at once. Nobody else in the group sees it. For when they "
      "ask for something privately, or when it is not for the group's eyes.",
@@ -66,6 +68,14 @@ TOOLS = [
      {"text": {"type": "string", "description": "The whole message, as the group will read it, in the group's language. Nothing private from this chat is in it that they didn't ask you to write."},
       "group": {"type": "string", "description": "Only when you are in more than one: its number, as the answer of this tool lists them."},
       "files": {"type": "array", "items": {"type": "string"}, "description": "Files to send with it, as you call them, at most 5."}}, ["text"]),
+    ("other_chats", "Only from the private chat with someone who manages you, or in a job they planned there: your conversations with the other people who work here, and with the groups: who wrote, when, "
+     "and what was said. You see only the conversation you are in, so you always look here before you say whether somebody here wrote to you, what they wanted, or what you told them.",
+     {"who": {"type": "string", "description": "A name: the conversation with this one. Empty: all of them, with the last line of each."}}, []),
+    ("write_to", "Only from the private chat with someone who manages you, or in a job they planned there: writes to another person who works here, in the conversation you have with that person, at once. "
+     "It reaches them on the page, and on WhatsApp when they are connected there. For when they ask you to tell, send or ask somebody here something. What you write in your answer reaches only the person you are talking with.",
+     {"who": {"type": "string", "description": "Their name, as other_chats shows it."},
+      "text": {"type": "string", "description": "The whole message, as that person will read it, in their language. Nothing private from this chat is in it that you weren't asked to write."},
+      "files": {"type": "array", "items": {"type": "string"}, "description": "Files to send with it, as you call them, at most 5."}}, ["who", "text"]),
     ("outside_chats", "Only from the private chat with someone who manages you: who from outside the company wrote to you on WhatsApp, and what was said. For when they ask who wrote to you, or what "
      "somebody wanted.",
      {"who": {"type": "string", "description": "A name or a phone number: the conversation with this one. Empty: all who wrote, with the last line of each."}}, []),
@@ -124,14 +134,14 @@ def people(text: str) -> str:
 
 
 class Clock:
-    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None, outside=None, write_outside=None, others=lambda eid: ()):
+    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None, outside=None, write_outside=None, others=lambda eid: (), chats=None, write_to=None):
         """room: the conversation the employee is in now: what is planned there is of no concern to the others. leave: messages of these channels it never gets back.
         aside(employee, text): writes to somebody in a group privately -> whether that was possible. elsewhere(employee, text, group, files): writes in a group -> (what to
         tell the employee, did it go wrong). react(employee, emoji): the same for an emoji on the message it is answering.
         outside(employee, who), write_outside(employee, who, text, files): the same for conversations with people from outside.
-        others(employee): what is planned in other conversations and whoever is talking to it now may see"""
+        others(employee): what is planned in other conversations and whoever is talking to it now may see. chats(employee, who), write_to(employee, who, text, files): the other conversations with people who work here"""
         self.store, self.busy_alone, self.room, self.leave, self.aside, self.elsewhere, self.react = store, busy_alone, room, leave, aside, elsewhere, react
-        self.outside, self.write_outside, self.others = outside, write_outside, others
+        self.outside, self.write_outside, self.others, self.chats, self.write_to = outside, write_outside, others, chats, write_to
 
     def zone(self, eid: str) -> ZoneInfo:
         return ZoneInfo(self.store.employee(eid)["profile"].get("tz") or "UTC")
@@ -148,7 +158,7 @@ class Clock:
         if name == "plans":
             more = self.others(eid)
             return "\n".join([clock, *(self.line(p, tz) for p in here)] + ["Nothing is planned."] * (not here and not more)
-                             + ["In other conversations, which this person may see and cancel too:"] * bool(more) + [f"{self.line(p, tz)} (for {p['whose']})" for p in more]), False
+                             + ["In other conversations, which this person may see and cancel too:"] * bool(more) + [f"{self.line(p, tz)} (for {p['whose']}: it reaches only them, not whoever you are talking with)" for p in more]), False
         if name == "earlier":
             words = list(dict.fromkeys(re.findall(r"\w{2,}", str(args.get("words") or ""))))[:12]
             found = self.store.look_for(eid, room, words, self.leave) if words else []
@@ -161,11 +171,13 @@ class Clock:
             return self.react(eid, str(args.get("emoji") or "").strip())
         if name == "outside_chats":
             return self.outside(eid, str(args.get("who") or "").strip())
-        if name == "write_outside":
+        if name == "other_chats":
+            return self.chats(eid, str(args.get("who") or "").strip())
+        if name in ("write_outside", "write_to"):
             text = people(str(args.get("text") or "").strip())
             if not text or len(text) > 4000:
                 return "`text` is 1 to 4000 letters. Nothing was sent.", True
-            return self.write_outside(eid, str(args.get("who") or "").strip(), text, [str(f) for f in args.get("files") or []][:5])
+            return (self.write_to if name == "write_to" else self.write_outside)(eid, str(args.get("who") or "").strip(), text, [str(f) for f in args.get("files") or []][:5])
         if name == "write_in_group":
             text = people(str(args.get("text") or "").strip())
             if not text or len(text) > 4000:
