@@ -690,6 +690,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
         """Puts one test company on another model, to compare."""
         office.put_on(str(body.get("email", "")), str(body.get("model", "")))
 
+    async def health(request):
+        """For the server itself (deploy/ops.py, deploy/release.sh): does the site work, and does its database?"""
+        await run_in_threadpool(store.companies)
+        return JSONResponse({"ok": True}, headers={**HEADERS, "Cache-Control": "no-store"})
+
     def index(request):
         return FileResponse(STATIC / "index.html", headers={**HEADERS, "Cache-Control": "no-cache"})
 
@@ -699,7 +704,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
     # Customers see what an employee knows, not how it learns: nights are for us only.
     one, staff = "/api/employees/{eid}", "/staff/employees/{eid}"
     routes = [
-        Route("/", index), Route("/privacy", privacy), Mount("/static", Static(directory=STATIC)),
+        Route("/", index), Route("/privacy", privacy), Route("/health", health), Mount("/static", Static(directory=STATIC)),
         Route("/api/me", api(me, public=True)),
         Route("/api/signup", api(signup, public=True), methods=["POST"]),
         Route("/api/login", api(login, public=True), methods=["POST"]),

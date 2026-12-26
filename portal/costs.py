@@ -8,12 +8,6 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-SCHEMA = """
-create table if not exists spent(day text not null, account text not null, employee text not null, part text not null, usd real not null, primary key(day, account, employee, part));
-create table if not exists counted(employee text not null, session text not null, usd real not null, primary key(employee, session));
-create table if not exists payers(id text primary key, name text not null, kind text not null default '', face integer not null default 0);
-create table if not exists bills(id integer primary key autoincrement, name text not null, monthly real not null, since text not null, until text not null default '');
-"""
 ZONE = ZoneInfo("Asia/Jerusalem")                       # our own day, whatever the company's is
 PRICE = 3 / 1e6, 15 / 1e6                               # dollars a token, in and out, for what the portal itself asks the model
 HEARD = 2 * 0.0001667                                   # dollars a second of a voice message: it is listened to in two languages
@@ -44,8 +38,6 @@ def kind(a: dict) -> str:
 class Costs:
     def __init__(self, store, data):
         self.store, self.data, self.lock, self.at = store, data, threading.Lock(), 0
-        with store.change() as db:
-            db.executescript(SCHEMA)
 
     # ---- writing down ----
 

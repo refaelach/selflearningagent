@@ -260,12 +260,18 @@ Run it: `pip install -e ".[portal]"`, install Hermes (pinned commit) in its own 
 http://127.0.0.1:8000. Settings: `portal/settings.py`. The model is `EMPLOYEE_MODEL` in `sleepcycle/config.py`
 (changing it needs owner approval).
 
-It is online on one small AWS server behind CloudFront, by invite code. `deploy/setup.sh` sets the server up;
-to update it: `git pull` in `/opt/portal/app`, then run the script again.
+**Tests:** `bash scripts/test.sh` runs all of them, in about a minute, with a real Hermes and a real browser. What is skipped counts as a failure. (`python -m pytest -q` alone skips
+most of the product where its packages are missing.) GitHub runs the same on every push (`.github/workflows/tests.yml`).
 
-Not done yet, and needed before a second customer: backups (the company folders too), and stronger walls between
-employees. Their commands run in separate containers, but Hermes itself is a separate process, not a separate container,
-under one user that may start containers, which on that server is as strong as root. Also missing: password reset.
+**The server:** one small AWS machine behind CloudFront, by invite code. `deploy/setup.sh` sets it up. To put a version on it: `bash /opt/portal/app/deploy/release.sh [commit]`. It waits until
+nobody is in the middle of an answer, copies the database, updates, and asks the site whether it works (`/health`). If not, it goes back to the version from before by itself, the database included when its form changed.
+
+**The database's form** (`portal/steps.py`): numbered steps, each runs once. A table that holds something of a customer has to be in the deletion too; a test looks for forgotten ones.
+
+**Backups and alarms** (`deploy/ops.py`, `deploy/aws.yaml`): every night at 4:30 a copy of everything goes to a closed bucket and stays 35 days; the server can add copies, not read or delete them. The keys
+are kept apart, in Parameter Store (`/office-portal/keys`): one without the other opens nobody's connections. Every five minutes the server checks itself, and we get an email when the site is silent, the disk or the memory
+is almost full, an answer or a night failed, or there was no backup. When the whole server is gone, Amazon's alarm says so. To restore: a new server with `deploy/setup.sh`, the keys into `/etc/portal.env`, the copy unpacked in
+`/var/lib/portal` (owner `portal`), start.
 
 ### Which model for the employees? (24 Dec 2026)
 

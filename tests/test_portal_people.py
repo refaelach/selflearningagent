@@ -184,6 +184,7 @@ def test_the_name_moves_from_the_company_to_the_person(tmp_path):
         st = Store(tmp_path / f"{len(you)}.db")
         a = st.sign_up("Carmel", "maya@example.com", "long enough")
         st.tell(a, {"you": you, "business": "x"})
+        st._do("pragma user_version=0")
         st.close()
         for _ in range(2):
             st = Store(tmp_path / f"{len(you)}.db")
@@ -201,7 +202,7 @@ def test_a_company_from_before_keeps_its_login(tmp_path):
     token = st.log_in(a)
     st.close()
     db = sqlite3.connect(tmp_path / "a.db")
-    db.executescript("drop table people; drop table invites; alter table logins drop column person; alter table messages drop column writer; alter table waiting drop column writer; alter table messages drop column room; "
+    db.executescript("pragma user_version=0; drop table people; drop table invites; alter table logins drop column person; alter table messages drop column writer; alter table waiting drop column writer; alter table messages drop column room; "
                      "alter table waiting drop column room; alter table waiting drop column person; alter table planned drop column room; alter table news drop column room; "
                      "alter table circles drop column person;")
     db.close()

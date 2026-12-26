@@ -99,7 +99,7 @@ def test_what_admins_wrote_before_this_stays_theirs(at, tmp_path):
     dana, d = join(web, "Dana", "user")
     chat(o, yoni, eid, "Between us")
     chat(o, dana, eid, "Can I take Sunday off?")
-    o.store._do("drop table shown")                                                                  # as it was until then
+    o.store._do("drop table shown"); o.store._do("pragma user_version=0")                                                                  # as it was until then
     again = Store(Path(o.store._db.execute("pragma database_list").fetchone()[2]))
     assert set(again.shown_from(eid)) == {y, o.store.employee(eid)["account"]} and again.shown_from(eid)[y] >= again.lasts(eid)[y]["id"]
     again.close()
@@ -485,7 +485,7 @@ def test_a_database_from_when_there_was_one_conversation(at, tmp_path):
     copy = tmp_path / "old.db"
     db = sqlite3.connect(copy)
     o.store._db.backup(db)
-    db.executescript("""alter table messages drop column room; alter table waiting drop column room; alter table waiting drop column person; alter table planned drop column room;
+    db.executescript("""pragma user_version=0; alter table messages drop column room; alter table waiting drop column room; alter table waiting drop column person; alter table planned drop column room;
         alter table news drop column room; alter table circles drop column person; alter table people drop column role; alter table invites drop column role;
         create table old(employee text primary key, line text not null, chat text not null, phone text not null, asking integer not null default 0, asked real not null default 0,
           owes integer not null default 0, trouble text not null default '', created real, unique(line, chat));
@@ -564,7 +564,7 @@ def test_what_was_there_before_the_list_is_not_new(tmp_path):
     a = s.sign_up("Carmel", "maya@example.com", "long enough")
     e = s.hire(a, {})
     s.say(e, "employee", "Good morning")
-    s._do("drop table seen")
+    s._do("drop table seen"); s._do("pragma user_version=0")
     s = Store(tmp_path / "p.db")
     assert not s.unseen(e, a, "")
     s.say(e, "employee", "One more thing")

@@ -9,12 +9,12 @@ id portal >/dev/null 2>&1 || useradd --system --home-dir /var/lib/portal --shell
 install -d -o portal -g portal -m 700 /var/lib/portal
 if [ ! -f /swapfile ]; then fallocate -l 2G /swapfile; chmod 600 /swapfile; mkswap /swapfile; swapon /swapfile; echo "/swapfile none swap sw 0 0" >> /etc/fstab; fi
 
-[ -x tools/bin/uv ] || { python3 -m venv tools; tools/bin/pip install -q uv; }
+[ -x tools/bin/uv ] || { python3 -m venv tools; tools/bin/pip install -q uv==0.14.0; }
 [ -d web ] || tools/bin/uv venv -q --python 3.13 web
 tools/bin/uv pip install -q --python web/bin/python -r app/deploy/requirements.txt
 
-if [ ! -d hermes ]; then
-  git init -q hermes
+[ -d hermes ] || git init -q hermes
+if [ "$(git -C hermes rev-parse -q --verify HEAD || true)" != "$HERMES" ]; then
   git -C hermes fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$HERMES"
   git -C hermes checkout -q FETCH_HEAD
 fi
@@ -70,7 +70,37 @@ ReadWritePaths=/var/lib/portal
 [Install]
 WantedBy=multi-user.target
 UNIT
+
+# Beside the portal (deploy/ops.py): a backup every night, and an email to us when something breaks. Where to, is in /etc/portal-ops.env (deploy/aws.yaml).
+job() {                                                  # name, what, when, more lines
+cat > "/etc/systemd/system/portal-$1.service" <<UNIT
+[Unit]
+Description=The portal: $1
+After=network-online.target
+[Service]
+Type=oneshot
+User=portal
+EnvironmentFile=/etc/portal.env
+EnvironmentFile=/etc/portal-ops.env
+Environment=PORTAL_DATA=/var/lib/portal/data PORTAL_PORT=8000 AWS_REGION=us-east-1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/portal/web/bin/python /opt/portal/app/deploy/ops.py $1
+$3
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/portal
+TimeoutStartSec=1800
+UNIT
+printf '[Unit]\nDescription=The portal: %s\n[Timer]\nOnCalendar=%s\nPersistent=true\n[Install]\nWantedBy=timers.target\n' "$1" "$2" > "/etc/systemd/system/portal-$1.timer"
+}
+if [ -f /etc/portal-ops.env ]; then
+  job backup "*-*-* 04:30 Asia/Jerusalem" "ExecStartPost=+/opt/portal/web/bin/python /opt/portal/app/deploy/ops.py tidy"
+  job watch "*:0/5" ""
+fi
 systemctl daemon-reload
 systemctl enable -q portal
 systemctl restart portal
+[ ! -f /etc/portal-ops.env ] || systemctl enable -q --now portal-backup.timer portal-watch.timer
 echo "portal: ready"

@@ -1,0 +1,60 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: What watches over the portal's server from outside it - its backups, and who hears when something breaks.
+Parameters:
+  Role: {Type: String, Description: The role the server already has}
+  Email: {Type: String, Description: "Who of us hears about it. They confirm once, by email"}
+Resources:
+  Backups:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: Gone, Status: Enabled, ExpirationInDays: 35, NoncurrentVersionExpiration: {NoncurrentDays: 7}, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 2}}
+  BackupsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Backups
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: OnlyEncryptedLines, Effect: Deny, Principal: "*", Action: "s3:*", Resource: [!GetAtt Backups.Arn, !Sub "${Backups.Arn}/*"], Condition: {Bool: {"aws:SecureTransport": "false"}}}
+  Trouble:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Portal
+      Subscription: [{Protocol: email, Endpoint: !Ref Email}]
+  Silent:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: "The portal does not answer, or the whole server is down. / האתר לא עונה, או שהשרת כולו נפל."
+      Namespace: Portal
+      MetricName: Alive
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Trouble]
+      OKActions: [!Ref Trouble]
+  # The server may add a backup. It may not read, change or delete one: whoever breaks into it can't take away our way back.
+  MayTell:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Roles: [!Ref Role]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Action: ["s3:PutObject", "s3:AbortMultipartUpload"], Resource: !Sub "${Backups.Arn}/*"}
+          - {Effect: Allow, Action: "ssm:PutParameter", Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/office-portal/*"}
+          - {Effect: Allow, Action: "sns:Publish", Resource: !Ref Trouble}
+          - {Effect: Allow, Action: "cloudwatch:PutMetricData", Resource: "*", Condition: {StringEquals: {"cloudwatch:namespace": Portal}}}
+Outputs:
+  Bucket: {Value: !Ref Backups}
+  Topic: {Value: !Ref Trouble}

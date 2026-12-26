@@ -12,6 +12,7 @@ Read `README.md` first. The owner has ADHD: short replies, one idea at a time.
 - **Honest results.** Report every arm, including the ones that lose. Not run = say not run.
 
 ## Working
-- Tests: `python -m pytest -q` (no torch needed; keep green).
+- Tests: `bash scripts/test.sh` runs everything, the product too (no torch needed; keep green).
+  `python -m pytest -q` alone skips most product tests when packages are missing.
 - GPU code is in `sleepcycle/backends.py`; torch/transformers/peft are imported inside functions.
 - Never put a model id or name in a commit message.
