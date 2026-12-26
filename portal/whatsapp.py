@@ -883,7 +883,8 @@ class WhatsApp:
             he = self.hebrew(e, room or f"group:{m['chat_id']}" if room or m.get("chat_type") == "group" else (self.store.phone_of(line, m["chat_id"]) or {"person": ""})["person"])
             name = f"{('תמונה' if he else 'photo') if kind.startswith('image/') else ('קובץ' if he else 'file')} {at}{end}"
         data = self.call(line, "GET", f"/v1/messages/{m['seq']}/media", raw=True)
-        return self.office.bring(self.office.folders.own(e), f"@{e['id']}/", name, data)
+        who = None if room or m.get("chat_type") == "group" else self.store.phone_of(line, m["chat_id"])
+        return self.office.bring(*self.office.folder_of(e, who["person"] if who else ""), name, data)
 
     # ---- yes and no ----
 

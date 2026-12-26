@@ -295,8 +295,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
         to = "" if to == "company" else to
         if account["role"] != "admin" and not store.employee(to, account["id"]):
             raise Refused(403, "Only an admin can do this.")
-        at, _ = place(account, f"@{to}/" if to else "")
-        where = f"@{to}/" if to else ""
+        if account["role"] != "admin":
+            folder(account)
+            at, where = office.folder_of(store.employee(to, account["id"]), account["person"])
+        else:
+            (at, _), where = place(account, f"@{to}/" if to else ""), f"@{to}/" if to else ""
         return {"path": where + office.bring(at, where, request.query_params.get("name", ""), body["file"])}
 
     def own_folders(request, body, account, e):

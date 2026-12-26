@@ -5,6 +5,9 @@ stay is in one of these folders, which the container opens when it starts:
   /private           the employee's own: no colleague opens it. It makes folders in it as it likes.
   /folders/<name>    a folder that was shared once. Its owner says which colleague looks at it, and who may change it.
 
+A person who works at the company but doesn't manage the employee has a folder of their own with it (`theirs`). While it talks with them, its commands run
+on another computer, where that folder is /private and nothing else is open but the company's folder, to look at (portal/walls.py). Managers see it like any folder.
+
 A folder is shared by moving it out of /private to a place that no employee can write to, with a number for a name. It has to be:
 Docker follows links on this server when it opens a folder for a container, and an employee could put a link in its place.
 
@@ -39,9 +42,32 @@ def mounts(data: Path, eid: str, account: str, folders: list) -> list:
 
 
 class Folders:
-    def __init__(self, store, data: Path, changed=lambda eids: None, busy_alone=lambda eid: False):
-        """changed: these employees have other folders now than when their computer started."""
+    def __init__(self, store, data: Path, changed=lambda eids: None, busy_alone=lambda eid: False, only=lambda eid: ""):
+        """changed: these employees have other folders now than when their computer started. only: the number of the one folder that is open while an employee talks with somebody who doesn't manage it."""
+        self.only = only
         self.store, self.data, self.changed, self.busy_alone, self.lock = store, data, changed, busy_alone, threading.RLock()
+
+    # ---- somebody who doesn't manage the employee ----
+
+    def theirs(self, e: dict, person: str) -> dict:
+        """The folder of this person with this employee. It is made the first time."""
+        with self.lock:
+            f = next((f for f in self.store.folders(e["account"]) if f["owner"] == e["id"] and f["person"] == person), None)
+            if not f:
+                name = " ".join("".join(c for c in self.store.name(person) if c.isprintable() and c not in ':$\\/"').split())[:60].strip(". ") or "Files"
+                f = self.store.folder(self.store.new_folder(e["account"], e["id"], self._free(e["account"], name), name, person), e["account"])
+        self.shared(e["account"], f["id"]).make()
+        return f
+
+    def aside(self, e: dict, person: str) -> list:
+        """What is open on the computer that it uses while it talks with this person."""
+        f, at = self.theirs(e, person), self.data / "companies" / e["account"]
+        self.company(e["account"]).make()
+        return [f"{at / 'files'}:/workspace:ro", f"{at / 'shared' / f['id']}:/private", f"{at / 'shared' / f['id']}:/folders/{f['name']}"]
+
+    def _free(self, account: str, name: str) -> str:
+        taken = {f["name"].casefold() for f in self.store.folders(account)}
+        return next(n for n in (name, *(f"{name} ({i})" for i in range(2, 999))) if n.casefold() not in taken)
 
     # ---- the places ----
 
@@ -78,14 +104,14 @@ class Folders:
 
     def find(self, eid: str, name: str) -> tuple:
         """What an employee calls a file. -> (its folder, the path in it)"""
-        e = self.store.employee(eid)
-        own, company = self.own(e), self.company(e["account"])
+        e, only = self.store.employee(eid), self.only(eid)
+        own, company = self.shared(e["account"], only) if only else self.own(e), self.company(e["account"])
         for top, folder in (("/workspace/", company), ("/private/", own)):
             if name.startswith(top):
                 return folder, name[len(top):]
         if name.startswith("/folders/"):
             for f in e["folders"]:
-                if name.startswith(f"/folders/{f['name']}/"):
+                if name.startswith(f"/folders/{f['name']}/") and only in ("", f["id"]):
                     return self.shared(e["account"], f["id"]), name[len(f["name"]) + 10:]
             raise ValueError("This file is no longer there.")
         with contextlib.suppress(ValueError):
@@ -98,7 +124,7 @@ class Folders:
         folder, path = self.find(eid, name)
         folder.open(path).close()
         e = self.store.employee(eid)
-        shared = next((f for f in e["folders"] if name.startswith(f"/folders/{f['name']}/")), None)
+        shared = next((f for f in e["folders"] if folder.path == self.shared(e["account"], f["id"]).path), None)
         return (f"@{shared['id']}/" if shared else "" if folder.path == self.company(e["account"]).path else f"@{eid}/") + path
 
     def stamps(self, e: dict) -> list:
@@ -140,9 +166,7 @@ class Folders:
         """Out of /private, to where no employee can put something else in its place."""
         if name != name.strip() or len(name) > 100 or not name.isprintable() or set(name) & set(':$\\/"'):
             raise ValueError("Give this folder a simpler name first: letters, numbers and spaces.")
-        taken = {f["name"].casefold() for f in self.store.folders(e["account"])}
-        new = next(n for n in (name, *(f"{name} ({i})" for i in range(2, 999))) if n.casefold() not in taken)
-        fid = self.store.new_folder(e["account"], e["id"], new, name)
+        fid = self.store.new_folder(e["account"], e["id"], self._free(e["account"], name), name)
         to = self.shared(e["account"], fid).path
         to.parent.mkdir(parents=True, exist_ok=True)
         try:

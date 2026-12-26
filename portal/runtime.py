@@ -250,6 +250,7 @@ class Desk:
 class Building:
     """All the desks."""
     google = None                  # the gate to people's Google accounts; the office puts it here
+    aside = staticmethod(lambda eid: None)      # is it talking with somebody who doesn't manage it? Then (who, what is open on its computer). The office says so
 
     def __init__(self, settings: Settings, settings_of=None):
         self.settings, self.desks, self.lock = settings, {}, threading.Lock()
@@ -261,7 +262,9 @@ class Building:
     def desk(self, eid: str) -> Desk:
         with self.lock:
             if eid not in self.desks:
-                self.desks[eid] = Desk(self.settings.data / "employees" / eid, self.settings_of(eid), self.google)
+                d = self.desks[eid] = Desk(self.settings.data / "employees" / eid, self.settings_of(eid), self.google)
+                if d.walls:
+                    d.walls.aside = lambda: self.aside(eid)
             return self.desks[eid]
 
     def close_desk(self, eid: str) -> None:

@@ -59,7 +59,8 @@ class Office:
         self.google.alone_with = lambda eid: (lambda room, person: person if room == person else "")(*self.where.get(eid, ("", "")))
         self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react, self.write_outside, self.planned_elsewhere, self.other_chats, self.write_to, self.to_whom, self.reaches)
         self.google.skillmaker = self.make_skill
-        self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
+        self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later, lambda eid: self.folders.theirs(self.store.employee(eid), self.where[eid][1])["id"] if self.google.limited(eid) else "")
+        self.building.aside = lambda eid: (self.where[eid][1], self.folders.aside(self.store.employee(eid), self.where[eid][1])) if self.google.limited(eid) else None
         self.whatsapp = whatsapp.WhatsApp(self)
         self.costs = Costs(self.store, settings.data)
         self.has_computer = set()          # new employees whose computer was started and answered
@@ -587,6 +588,8 @@ class Office:
         did, files, status, final = [], [], "failed", "Something went wrong. Please try again."
         try:
             with self.lock(eid):
+                if self.settings.computer and not self.admin(person):
+                    self.folders.theirs(self.store.employee(eid), person)
                 e = self.store.employee(eid)
                 self.building.desk(eid).reopen(e)
                 same = lambda f: (f[0].split("/")[-1], *f[1:])            # a folder that is shared now has another place
@@ -1149,6 +1152,13 @@ class Office:
         path = folder.add(name, data)
         self.brought |= {(at + path, f["size"], f["changed"]) for f in folder.list() if f["path"] == path}
         return path
+
+    def folder_of(self, e: dict, person: str) -> tuple:
+        """Where a file goes that this person gives the employee. -> (the folder, what the page calls it)"""
+        if self.admin(person):
+            return self.folders.own(e), f"@{e['id']}/"
+        f = self.folders.theirs(e, person)
+        return self.folders.shared(e["account"], f["id"]), f"@{f['id']}/"
 
     def stamps(self, e: dict) -> list:
         return self.folders.stamps(e) if self.settings.computer else []

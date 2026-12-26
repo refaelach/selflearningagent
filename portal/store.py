@@ -565,9 +565,9 @@ class Store:
     def folder(self, fid: str, account: str):
         return self._one("select * from folders where id=? and account=?", fid, account)
 
-    def new_folder(self, account: str, owner: str, name: str, was: str) -> str:
+    def new_folder(self, account: str, owner: str, name: str, was: str, person: str = "") -> str:
         fid = secrets.token_hex(8)
-        self._do("insert into folders values(?,?,?,?,?,?)", fid, account, owner, name, was, time.time())
+        self._do("insert into folders(id,account,owner,name,was,created,person) values(?,?,?,?,?,?,?)", fid, account, owner, name, was, time.time(), person)
         return fid
 
     def drop_folder(self, fid: str) -> None:

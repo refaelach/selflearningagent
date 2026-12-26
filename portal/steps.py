@@ -134,7 +134,12 @@ def first_days(db) -> None:
         db.execute("drop table one_phone")
 
 
-STEPS = [first_days]
+def whose_folder(db: sqlite3.Connection) -> None:
+    """The folder of one person who doesn't manage the employee (portal/folders.py, `theirs`)."""
+    add(db, "folders", "person", "")
+
+
+STEPS = [first_days, whose_folder]
 
 
 def bring_up(db: sqlite3.Connection) -> None:

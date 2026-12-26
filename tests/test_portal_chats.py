@@ -578,3 +578,39 @@ def test_her_name_is_heard_in_both_alphabets(at):
     assert heard("שירה", "Shira, when do we open?") and heard("Shira", "שירה, מתי פותחים?") and heard("שירה", "thanks shira")
     assert not heard("גיא", "who is that guy") and not heard("Gil", "מה הגיל שלו? גיל 30") and heard("Gil", "Gil, hi") and not heard("שירה", "Shiraz")
     assert heard("Bobby", "bobby?") and not heard("", "hello")
+
+
+def test_who_is_no_admin_gets_a_folder_of_their_own_with_the_employee(at):
+    """What a manager keeps with the employee is not on the computer that it uses for the others, whatever they ask it to run."""
+    o, g, eid, web = at
+    (dana, d), (gil, x) = join(web, "Dana", "user"), join(web, "Gil", "user")
+    me = o.store.employee(eid)["account"]
+    o.folders.own(o.store.employee(eid)).add("salaries.txt", b"9")
+    o.folders.company(me).add("prices.txt", b"1")
+    add = lambda c, name, text: c.post(f"/api/files/add?name={name}&to={eid}", content=text, headers={"content-type": "application/octet-stream"}).json()["path"]
+    hers, his = add(dana, "dana.txt", b"2"), add(gil, "gil.txt", b"3")
+    assert not hers.startswith(f"@{eid}/") and hers.split("/")[0] != his.split("/")[0]
+    assert web.get("/api/files/get", params={"path": hers}).content == b"2"                       # managers see all of it
+    assert gil.get("/api/files/get", params={"path": hers}).status_code == 404
+    read = lambda name: (lambda folder, path: folder.open(path).read())(*o.folders.find(eid, name))
+    o.where[eid] = (d, d)
+    who, open_ = o.building.aside(eid)
+    fid = hers[1:].split("/")[0]
+    assert who == d and [v.split(f"/companies/{me}/")[1] for v in open_] == ["files:/workspace:ro", f"shared/{fid}:/private", f"shared/{fid}:/folders/Dana"]
+    assert read("/private/dana.txt") == read("dana.txt") == read("/folders/Dana/dana.txt") == b"2" and read("/workspace/prices.txt") == b"1"
+    assert o.folders.ref(eid, "/private/dana.txt") == hers
+    for name in ("/private/salaries.txt", "salaries.txt", "/folders/Gil/gil.txt", "/private/../salaries.txt"):
+        with pytest.raises((ValueError, OSError)):
+            read(name)
+    o.where[eid] = (me, me)
+    assert o.building.aside(eid) is None and read("/private/salaries.txt") == b"9" and read("/folders/Gil/gil.txt") == b"3"
+    assert o.folders.theirs(o.store.employee(eid), d)["id"] == fid                                # one for each, not one for each message
+    o.folders.gone(o.store.employee(eid))
+    assert not (o.folders.data / "companies" / me / "shared" / fid).exists()
+
+
+def test_a_photo_on_whatsapp_goes_to_the_folder_of_whoever_sent_it(at):
+    o, g, eid, web = at
+    dana, d = join(web, "Dana", "user")
+    e = o.store.employee(eid)
+    assert o.folder_of(e, "")[1] == f"@{eid}/" and o.folder_of(e, d)[1] == f"@{o.folders.theirs(e, d)['id']}/"

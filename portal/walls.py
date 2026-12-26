@@ -173,27 +173,52 @@ def model(allowed: str, region: str, who: str):
 # ---- the computer ----
 
 class Computer:
-    """The one container an employee's commands run in."""
+    """The container an employee's commands run in. While it talks with somebody who doesn't manage it, they run in another one, where only that person's
+    folder is open (portal/folders.py, `theirs`). Hermes doesn't know that there are two: it is decided here, for every command, by who it talks with now."""
 
     def __init__(self, walls):
-        self.walls, self.lock, self.id = walls, threading.Lock(), ""
+        self.walls, self.lock, self.id, self.whose, self.other = walls, threading.Lock(), "", "", ""
 
     def start(self) -> tuple:
         """-> (exit code, what Docker says). Nothing in how it is started comes from Hermes."""
-        w, c = self.walls, self.walls.computer
         with self.lock:
             self._off()
-            got = subprocess.run(
+            got = self._run([*self.walls.computer["docker_volumes"], f"{self.walls.at / 'cache'}:/root/.hermes/cache:ro"])      # long results of earlier work: not for the other one
+            self.id = got.stdout.strip() if not got.returncode else ""
+            return got.returncode, got.stdout, got.stderr
+
+    def _run(self, volumes: list):
+        w, c = self.walls, self.walls.computer
+        return subprocess.run(
                 ["docker", "run", "-d", "--init", "--name", f"computer-{w.eid}-{secrets.token_hex(4)}", *w.locked(), "--network", "none",
                  "--cpus", str(c["container_cpu"]), "--memory", f"{c['container_memory']}m", "--pids-limit", "1024", *c["docker_extra_args"],
                  "--tmpfs", "/tmp:rw,nosuid,size=512m", "--tmpfs", "/var/tmp:rw,noexec,nosuid,size=256m", "--tmpfs", "/run:rw,noexec,nosuid,size=64m",
                  "--tmpfs", f"/root:rw,nosuid,size=256m,mode=700,uid={os.getuid()},gid={os.getgid()}",
-                 *(x for v in [*c["docker_volumes"], f"{w.home / 'skills'}:/root/.hermes/skills:ro", f"{w.at / 'cache'}:/root/.hermes/cache:ro"] for x in ("-v", v)),
+                 *(x for v in [*volumes, f"{w.home / 'skills'}:/root/.hermes/skills:ro"] for x in ("-v", v)),
                  "-w", c["cwd"], c["docker_image"], "sleep", "infinity"], capture_output=True, text=True, timeout=110, env=OUTSIDE)
-            self.id = got.stdout.strip() if not got.returncode else ""
-            return got.returncode, got.stdout, got.stderr
+
+    def now(self) -> str:
+        """Which of the two this command is for; "" when it can't be had. Each person gets a new one: nothing of the last conversation is on it."""
+        who = self.walls.aside()
+        if not who:
+            return self.id
+        with self.lock:
+            if self.other and self.whose == who[0]:
+                return self.other
+            self._other_off()
+            got = self._run(who[1])
+            self.other, self.whose = got.stdout.strip() if not got.returncode else "", who[0]
+            if got.returncode:
+                print(f"walls {self.walls.eid}: {got.stderr.strip()}"[:300], flush=True)
+            return self.other
+
+    def _other_off(self) -> None:
+        if self.other:
+            subprocess.run(["docker", "rm", "-f", "-v", self.other], capture_output=True, timeout=40, env=OUTSIDE)
+            self.other = ""
 
     def _off(self) -> None:
+        self._other_off()
         if self.id:
             subprocess.run(["docker", "rm", "-f", "-v", self.id], capture_output=True, timeout=40, env=OUTSIDE)
             self.id = ""
@@ -231,7 +256,9 @@ class Computer:
                     return 125, "", "This is not possible here.\n"
             if not rest or rest[0] != self.id or not self.id:
                 return 1, "", "Error response from daemon: No such container\n"
-            return ["docker", "exec", *["-i"] * input_, "-w", at, *rest], input_
+            if not (box := self.now()):
+                return 125, "", "The computer did not start.\n"
+            return ["docker", "exec", *["-i"] * input_, "-w", at, box, *rest[1:]], input_
         return 125, "", "This is not possible here.\n"
 
 
@@ -345,7 +372,7 @@ class Inside(http.client.HTTPConnection):
 class Walls:
     def __init__(self, home: Path, settings):
         self.home, self.settings, self.eid, self.at = home, settings, home.name, home.parent.parent / "desks" / home.name
-        self.doors, self.computer, self.name = [], {}, ""
+        self.doors, self.computer, self.name, self.aside = [], {}, "", lambda: None
 
     def locked(self) -> list:
         return ["--label", f"portal={self.eid}", "--pull", "never", "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]

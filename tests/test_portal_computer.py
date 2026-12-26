@@ -224,3 +224,34 @@ def test_whoever_breaks_into_one_employee_reaches_nobody_else(tmp_path, monkeypa
         fake.close()
     for eid in (a, b):
         assert subprocess.run(["docker", "ps", "-aq", "--filter", f"name={eid}"], capture_output=True, text=True).stdout == ""
+
+
+def test_somebody_who_is_no_manager_gets_another_computer(tmp_path, monkeypatch):
+    fake = FakeBedrock(reply)
+    for name, value in {"AWS_ACCESS_KEY_ID": "fake", "AWS_SECRET_ACCESS_KEY": "fake", "AWS_ENDPOINT_URL": fake.url,
+                        "ANTHROPIC_BEDROCK_BASE_URL": fake.url, "NO_PROXY": "127.0.0.1"}.items():
+        monkeypatch.setenv(name, value)
+    o = Office(Settings(data=Path(tmp_path), hermes_python=os.environ["HERMES_PYTHON"], computer=os.environ["PORTAL_COMPUTER"]))
+    try:
+        eid = hired(o)
+        account = o.store.employee(eid)["account"]
+        dana = o.store.join(o.store.invite(account, "Dana", "dana@example.com", "user"), "long enough")
+
+        def run(command, person=""):
+            parts = o.receive(eid, f"CALL terminal {json.dumps({'command': command})}", person=person)[1]
+            while "done" not in (p := parts.get(timeout=120)):
+                pass
+            until(lambda: not o.now, 30)
+            return p["done"]["text"]
+        assert "RESULT" in run("mkdir -p /private/pay; echo secret-7 > /private/pay/a.txt; echo secret-8 > /tmp/b.txt; echo price-1 > /workspace/p.txt")
+        look = "cat /private/pay/a.txt /private/*/* /tmp/b.txt /folders/*/* /workspace/p.txt; ls -R / 2>/dev/null | grep -c a.txt"
+        seen = run(look, dana)
+        assert "price-1" in seen and "secret" not in seen
+        assert "Read-only" in run("echo no > /workspace/p.txt; echo hers-3 > /private/c.txt", dana)
+        assert "hers-3" in run("cat /private/c.txt", dana)
+        back = run("cat /private/pay/a.txt /tmp/b.txt /folders/*/c.txt")
+        assert "secret-7" in back and "secret-8" in back and "hers-3" in back                 # and the manager's was there all along
+    finally:
+        o.close()
+        fake.close()
+    assert subprocess.run(["docker", "ps", "-aq", "--filter", f"name={eid}"], capture_output=True, text=True).stdout == ""
