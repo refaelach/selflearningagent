@@ -338,21 +338,26 @@ function lines(e, reload) {
   return [part(t('New from your chats'), e.knowledge.filter(recent), true), ...Object.entries(PARTS).map(([kind, title]) => part(t(title), rest.filter(i => i.kind === kind)))];
 }
 // How they do whole jobs: the steps open on a press, and can be changed like a line.
-function howTos(e, reload) {
+const alone = s => !(s.made || s.source).startsWith('chat');         // the employee made it by itself, at night
+function howTos(e, which, reload) {
   const one = s => {
     const call = b => api(`employees/${e.id}/how-tos`, { item: s.id, ...b }).then(reload), box = h('details.how');
     const list = (title, items) => items?.length > 0 && [h('h3', {}, t(title)), h('ul', { dir: 'auto' }, items.map(x => h('li', {}, x)))];
-    const steps = h('div', {}, s.when && h('p.soft', { dir: 'auto' }, s.when), h('ol', { dir: 'auto' }, s.steps.map(x => h('li', {}, x))),
-      s.example && [h('h3', {}, t('Example')), h('p.example', { dir: 'auto' }, s.example)], list('Special cases', s.special_cases), list('Checks at the end', s.check), h('button.link', { onclick: () => edit() }, t('Change')));
+    const made = s.made || s.source, date = made.startsWith('night ') && new Date(made.slice(6) + 'T12:00').toLocaleDateString(lang, { day: 'numeric', month: 'long' });
+    const steps = h('div', {}, (date || s.source === 'you') && h('p.soft.born', {}, [date && t('Made on {date}', { date }), s.source === 'you' && t('changed by you')].filter(Boolean).join(' · ')), s.when && h('p.soft', { dir: 'auto' }, s.when), h('ol', { dir: 'auto' }, s.steps.map(x => h('li', {}, x))),
+      s.example && [h('h3', {}, t('Example')), h('p.example', { dir: 'auto' }, s.example)], list('Special cases', s.special_cases), list('Checks at the end', s.check), h('button.link', { onclick: () => edit() }, t('Edit')));
     const edit = () => {
-      const text = h('textarea', { rows: s.steps.length + 1, value: s.steps.join('\n'), dir: 'auto', ariaLabel: s.title, maxLength: 4000 });
-      const form = h('form.line', { onsubmit: act(() => call({ action: 'edit', text: text.value })) }, text, h('.row', {}, h('button.link', {}, t('Save')),
+      const box = (value, extra = 1) => h('textarea', { rows: value.split('\n').length + extra, value, dir: 'auto', maxLength: 4000 }), many = x => (x || []).join('\n');
+      const parts = { title: h('input', { value: s.title, dir: 'auto', maxLength: 80, required: true }), when: box(s.when), text: box(many(s.steps)), example: box(s.example || ''), special_cases: box(many(s.special_cases)), check: box(many(s.check)) };
+      const NAMES = { title: 'Name', when: 'When to use it', text: 'Steps, one per line', example: 'Example', special_cases: 'Special cases', check: 'Checks at the end' };
+      const form = h('form.line.whole', { onsubmit: act(() => call({ action: 'edit', ...Object.fromEntries(Object.entries(parts).map(([k, x]) => [k, x.value])) })) },
+        Object.entries(parts).map(([k, x]) => h('label', {}, t(NAMES[k]), x)), h('.row', {}, h('button.link', {}, t('Save')),
         h('button.link', { type: 'button', onclick: () => form.replaceWith(steps) }, t('Cancel')), h('button.link.end', { type: 'button', onclick: act(() => call({ action: 'remove' })) }, t('Delete'))));
-      steps.replaceWith(form); text.focus();
+      steps.replaceWith(form); parts.text.focus();
     };
     box.append(h('summary.line', { dir: 'auto' }, s.title), steps); return box;
   };
-  return e.how_tos.map(one);
+  return which.map(one);
 }
 // The ones that everybody comes with (portal/skills).
 const COMES_WITH = () => [me.computer && ['Making office files', 'Word, Excel, CSV and PDF, well laid out and in the right direction for Hebrew.'],
@@ -471,7 +476,9 @@ const PAGES = {
     e.browser && [h('h2', {}, t('Browser')), h('p', {}, t('{name} has a screen, a mouse and a keyboard: opens websites, presses buttons, fills in forms and downloads files. Payments stay with you.', e)), e.logins && logins(e), choices(e, e.browser, 'browser')]],
   // Whole jobs, step by step. The employee opens the one that fits by itself.
   skills: e => [h('p', {}, t('A skill is a job that {name} knows step by step, and uses without being asked. {name} makes new ones from your work together, or when you ask in the chat.', e)),
-    h('h2', {}, t('Learned with you')), e.how_tos.length ? h('div', {}, howTos(e, route)) : h('p.soft', {}, t('None yet. Go through a job with {name} once, and ask for a skill of it.', e)),
+    h('h2', {}, t('{name} made these alone', e)), h('p.soft', {}, t('From your work together. Everything here can be changed or deleted.')),
+    e.how_tos.some(alone) ? h('div', {}, howTos(e, e.how_tos.filter(alone), route)) : h('p', {}, t('None yet. They come after {name} was shown how a job is done.', e)),
+    e.how_tos.some(s => !alone(s)) && [h('h2', {}, t('Made because you asked')), h('div', {}, howTos(e, e.how_tos.filter(s => !alone(s)), route))],
     h('h2', {}, t('Comes with the job')), h('div', {}, COMES_WITH().map(([title, text]) => h('details.how', {}, h('summary.line', {}, t(title)), h('div', {}, h('p.soft', {}, t(text))))))],
   // What they will do or write at a set time, by themselves.
   reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),

@@ -640,6 +640,30 @@ def test_a_way_of_working_is_learned_shown_and_can_be_changed(tmp_path):
     assert o.store.nights(eid)[0]["report"]["how_tos"][0]["why"] == "the person deleted this"
 
 
+def test_the_night_holds_a_new_skill_against_the_ones_there_are(tmp_path):
+    other = {**HOW, "name": "supplier-totals", "title": "Supplier totals", "steps": ["Add the date.", "Send it to Omer."]}
+    both = {**HOW, "action": "replace", "target": "made-up", "steps": HOW["steps"] + ["Add the date."], "quotes": [], "why": "repeated"}
+    brain = Working(Same={"skill": ""}, HowTo=both)
+    o, eid, n, e = learned(tmp_path, brain)
+    assert not [1 for x, p in brain.asked if x == "Same"] and e["skills"][0]["made"] == e["skills"][0]["source"]     # nothing to hold it against
+    o.edit_howto(eid, "edit", "order-summary", "Start with the total.", {"title": "Order sums", "when": "", "example": "Total: 1\n\nShva: 1", "check": "Adds up.\nHas a date."})
+    s = o.store.employee(eid)["skills"][0]
+    assert (s["title"], s["when"], s["example"], s["check"], s["source"], s["made"][:5]) == ("Order sums", HOW["when"], "Total: 1\n\nShva: 1", ["Adds up.", "Has a date."], "you", "night")
+    with pytest.raises(ValueError):
+        o.edit_howto(eid, "edit", "order-summary", "One.", {"example": "The password is 1234"})
+
+    def again(same):
+        brain.also.update(HowTos={"how_tos": [other]}, Same={"skill": same})
+        talk(o, eid, "From now on we order gloves from Shva Medical, not Medline.")
+        o.sleep(eid, wait=True)
+        return o.store.employee(eid)["skills"]
+    one, = again("order-summary")                                                      # the same job: one skill, with both
+    assert one["steps"][-1] == "Add the date." and one["made"] == s["made"] and one["source"].startswith("night")
+    asked = {x: p for x, p in brain.asked}
+    assert "order-summary: Order sums." in asked["Same"] and "a person wrote or changed this one" in asked["HowTos"] and "office-files" in asked["HowTos"]
+    assert [x["id"] for x in again("not-one-of-them")] == ["order-summary", "supplier-totals"]      # another job: its own
+
+
 def test_an_undone_night_takes_its_how_to_back(tmp_path):
     o, eid, n, e = learned(tmp_path, Working())
     o.undo(eid, n["id"])

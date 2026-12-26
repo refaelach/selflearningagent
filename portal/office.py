@@ -292,8 +292,8 @@ class Office:
             known = {k.flat(i["text"]) for i in left}
             self.store.share(account, left + [i for i in add if k.flat(i["text"]) not in known])
 
-    def edit_howto(self, eid: str, action: str, item: str, text: str = "") -> None:
-        """The person changes or deletes a way of doing a job; one step per line."""
+    def edit_howto(self, eid: str, action: str, item: str, text: str = "", more: dict | None = None) -> None:
+        """The person changes or deletes a skill. text: one step per line; more: its other parts, those that change."""
         e = self.expect(eid, "working")
         old = next((s for s in e["skills"] if s["id"] == item), None)
         if not old:
@@ -303,10 +303,19 @@ class Office:
             self.store.update(eid, skills=[s for s in e["skills"] if s["id"] != item],
                               profile={**e["profile"], "struck_howtos": struck})
         else:
-            steps = [self.a_line("rule", x) for x in text[:4000].split("\n") if x.strip()][:20]
+            lines = lambda x: [self.a_line("rule", v) for v in x[:4000].split("\n") if v.strip()][:20]
+            steps, new = lines(text), {}
+            for part, x in (more or {}).items():
+                if part in ("title", "when"):                        # what the employee finds it by: never empty
+                    new[part] = " ".join(lines(x))[:80 if part == "title" else 900] or old[part]
+                elif part in ("special_cases", "check"):
+                    new[part] = lines(x)
+                elif part == "example":
+                    lines(x)                                         # the same look as every line, but its layout stays
+                    new[part] = x.strip()[:4000]
             if not steps:
                 raise ValueError("Please write a line.")
-            self.store.update(eid, skills=[{**s, "steps": steps, "source": "you"} if s["id"] == item else s
+            self.store.update(eid, skills=[{**s, **new, "steps": steps, "source": "you", "made": s.get("made") or s["source"]} if s["id"] == item else s
                                            for s in e["skills"]])
         self.refresh(eid)
 

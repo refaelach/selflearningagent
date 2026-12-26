@@ -117,6 +117,7 @@ dialog p{font-size:20px;line-height:1.35;margin-bottom:24px}
 .how[open] summary::after{content:"−"}
 .how summary:hover{background:var(--c)}
 .how ol{padding-inline-start:26px;display:grid;gap:6px;font-size:18px;margin:4px 0 8px}
+.whole label{display:block;font-size:15px;color:var(--soft);margin:0 0 18px}.whole textarea,.whole input{display:block;width:100%;color:var(--ink)}.how .born{font-size:15px;margin:0}
 .how h3{font-size:16px;font-weight:500;color:var(--soft);margin:16px 0 4px}.how ul{padding-inline-start:22px;margin:0 0 8px;font-size:17px}.how .example{white-space:pre-wrap;font-size:17px;margin:0 0 10px}.how .soft{margin:4px 0 10px}
 .everyone{padding-bottom:48px}.everyone h2{color:var(--soft)}.everyone .new-line{margin:16px 0 14px}
 form.line{display:grid;gap:6px}

@@ -6,7 +6,8 @@ skills (name and description); when a job fits one, or it doesn't know how somet
 skill in and follows it. At night:
 
   1. write    the day (and the two weeks before) -> at most two skills, each with quotes
-  2. check    code drops one whose quotes nobody said
+  2. check    code drops one whose quotes nobody said. A new one is held against every skill there is: when one of
+              them is for the same sort of job, the two become one, instead of a second skill for it
   3. jobs     two new jobs of the same sort, and what a right answer must have, without seeing the skill
   4. work     both jobs, once without the skill and once with it
   5. gate     marked blind. A workflow a person taught is kept unless the work with it is worse; one the
@@ -46,6 +47,10 @@ class HowTo(Shape):
 
 class HowTos(Shape):
     how_tos: list[HowTo]
+
+
+class Same(Shape):
+    skill: str
 
 
 class Job(Shape):
@@ -93,8 +98,11 @@ Not for a single fact, rule or preference (that goes in the handbook), not for a
 saying how, not for anything private about a person, and not for anything that was only for today. A step that someone else has to do (send, pay, sign) \
 stays in: say who does it and what you prepare for them.
 
-- action: "add", with target "". "replace" when one of your skills has to change: target is its id, and you \
-write the whole of it again.
+First look through your_skills. When one of them is for this sort of job, never write a second one: it is that one \
+that changes, or nothing when it already says all of it.
+- action: "add", with target "", only when none of your skills is for this sort of job. "replace" when one of them \
+has to change: target is its id, and you write the whole of it again. Where it says that a person wrote it, their \
+words stay, except what people said otherwise today.
 - name: two to four English words for the job, lower case, with hyphens, what is done first, such as preparing-order-summaries. Never "helper", "tools" or a number.
 - title: the job in a few words, the way people here call it.
 - when: the description, all you will see when you choose a skill. One sentence with what it does, in the third person, \
@@ -110,6 +118,17 @@ fixed form.
 language. For "repeated", from at least two different messages.
 - struck_out, when you get it: skills the person deleted. Never write them again.
 At most two skills. Most days have none. Write in the language of the conversation."""
+
+SAME = """An office employee keeps a list of skills, one for every sort of job, and wants to add a new one. Say which \
+skill on the list is already for this sort of job: the same request from a person should open it, even when the \
+steps are not the same or it has another name. skill: its id exactly as listed, or "" when none is. Jobs that only \
+have a customer, a tool or a kind of file in common are not the same sort of job."""
+
+MERGE = """An office employee has two skills for the same sort of job. Write the one that takes the place of both. \
+Nothing that a step, a special case or a check of either says gets lost. Where they say different things, the new one \
+is right: it is from today. Say nothing twice, and add nothing of your own. Three to twelve short steps, in order. \
+name, when: for the requests of both. action "replace", target the id of the old one, why and quotes as in the new one. \
+Write in the language of the new one."""
 
 JOBS = """You write a short work test for an office employee. You get a conversation and the name of one sort of \
 job in it. Write {n} new jobs of exactly that sort, each for another occasion and said in another way.
@@ -190,6 +209,28 @@ def refuse(h: HowTo, skills: list, told: list, today: list, struck: list, scan) 
             else "not a plain description of the work" if scan([whole]) else "")
 
 
+def already(brain, e: dict, h: HowTo, skills: list) -> HowTo:
+    """The new skill, or, when there is one for this sort of job already, the two of them as one in its place."""
+    if h.action != "add" or not skills:
+        return h
+    new = text(h.model_dump())
+    id_ = next((s["id"] for s in skills if k.flat(s["title"]) == k.flat(h.title)), "") or brain.ask(e["id"], "how-to", SAME, "<list>\n" + "\n".join(f"{s['id']}: {about(s)}" for s in skills)
+                    + f"\n</list>\n\n<new>\n{h.when}\n{new}\n</new>", Same, "medium").skill.strip()
+    old = next((s for s in skills if s["id"] == id_), None)
+    if not old:
+        return h
+    one = brain.ask(e["id"], "how-to", MERGE, f"<old>\n{old['id']}{THEIRS if by_hand(old) else ''}\nWhen: {old['when']}\n{text(old)}\n</old>\n\n"
+                    f"<new>\n{h.model_dump_json()}\n</new>", HowTo, "medium")
+    return one.model_copy(update={"action": "replace", "target": old["id"], "why": h.why, "quotes": h.quotes})
+
+
+THEIRS = " (a person wrote or changed this one)"
+
+
+def by_hand(s: dict) -> bool:
+    return s["source"] in ("you", "chat") or s.get("made", "") == "chat"
+
+
 def side_by_side(fn, items: list) -> list:
     """The jobs don't depend on each other: done at once, the night is minutes shorter."""
     with ThreadPoolExecutor(max(len(items), 1)) as pool:
@@ -240,8 +281,9 @@ def learn(brain, e: dict, day: str, today: list, earlier: list, date: str, scan=
     p, skills, report = e["profile"], [dict(s) for s in e.get("skills", [])], []
     struck = p.get("struck_howtos", [])
     try:
-        pages = ("<your_skills>\n" + ("\n\n".join(f"{s['id']}\nWhen: {s['when']}\n{text(s)}" for s in skills) or "(none)")
-                 + "\n</your_skills>\n\n<earlier_requests>\n" + ("\n".join(f"- {t[:400]}" for t in earlier) or "(none)")
+        pages = ("<your_skills>\n" + ("\n\n".join(f"{s['id']}{THEIRS if by_hand(s) else ''}\nWhen: {s['when']}\n{text(s)}" for s in skills) or "(none)")
+                 + "\n\nThese came with the job and can't change. Don't write again what they are for:\noffice-files: how to make a file in Excel, CSV, Word or PDF\n"
+                 "skill-creator: how to make a skill\n</your_skills>\n\n<earlier_requests>\n" + ("\n".join(f"- {t[:400]}" for t in earlier) or "(none)")
                  + f"\n</earlier_requests>\n\n<today>\n{day}\n</today>"
                  + ("\n\n<struck_out>\n" + "\n".join(f"- {t}" for t in struck) + "\n</struck_out>" if struck else "")
                  + k.write_in(" ".join(today)))
@@ -249,6 +291,9 @@ def learn(brain, e: dict, day: str, today: list, earlier: list, date: str, scan=
                         pages, HowTos, "medium").how_tos[:2]
         for n, h in enumerate(got):
             why = refuse(h, skills, today + earlier, today, struck, scan)
+            if why in ("", "already there", "too many"):
+                h = already(brain, e, h, skills)
+                why = refuse(h, skills, today + earlier, today, struck, scan)
             if why:
                 report.append({"title": h.title, "status": "dropped", "why": why, "quotes": h.quotes})
                 continue
@@ -256,7 +301,7 @@ def learn(brain, e: dict, day: str, today: list, earlier: list, date: str, scan=
             new = {"id": old["id"] if old else an_id(h.name, OURS | {s["id"] for s in skills}), "title": " ".join(h.title.split())[:80],
                    "when": " ".join(h.when.split())[:900], "steps": [" ".join(x.split()) for x in h.steps if x.strip()],
                    "example": h.example.strip(), "special_cases": [" ".join(x.split()) for x in h.special_cases if x.strip()], "check": [" ".join(x.split()) for x in h.check if x.strip()],
-                   "source": f"night {date}"}
+                   "source": f"night {date}", "made": (old.get("made") or old["source"]) if old else f"night {date}"}
             t = try_out(brain, e, day, new, old, len(day) + n, date)
             report.append({"title": new["title"], "why": h.why, "status": "kept" if passes(t, h.why) else "not kept", "steps": new["steps"], "test": t})
             if passes(t, h.why):
@@ -297,7 +342,8 @@ def draft(args: dict, old: dict | None, taken: set) -> dict:
     """What the employee wrote in the chat, as one of its skills."""
     one = lambda name: " ".join(str(args.get(name) or "").split())
     return {"id": old["id"] if old else an_id(one("name"), OURS | taken), "title": one("title")[:80], "when": one("description"), "steps": some(args, "steps"),
-            "example": str(args.get("example") or "").strip(), "special_cases": some(args, "special_cases"), "check": some(args, "check"), "source": "chat"}
+            "example": str(args.get("example") or "").strip(), "special_cases": some(args, "special_cases"), "check": some(args, "check"), "source": "chat",
+            "made": (old.get("made") or old["source"]) if old else "chat"}
 
 
 def wrong(s: dict, old: dict | None, skills: list, name: str, scan) -> str:

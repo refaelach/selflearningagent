@@ -73,6 +73,8 @@ def reply(body: dict):
     shape = set(((body.get("output_config") or {}).get("format") or {}).get("schema", {}).get("properties", {}))
     if "ask_first" in shape:
         return json.dumps(HEBREW_FILES if re.search("[א-ת]", said) else FILES)
+    if shape == {"skill"}:
+        return json.dumps({"skill": ""})
     if "how_tos" in shape:
         return json.dumps({"how_tos": []})
     if "changes" in shape:

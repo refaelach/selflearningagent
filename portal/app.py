@@ -555,7 +555,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
         office.know(e["id"], *(str(body.get(f, "")) for f in ("action", "item", "kind", "text")))
 
     def how_tos(request, body, account, e):
-        office.edit_howto(e["id"], *(str(body.get(f, "")) for f in ("action", "item", "text")))
+        office.edit_howto(e["id"], *(str(body.get(f, "")) for f in ("action", "item", "text")),
+                          {f: str(body[f]) for f in ("title", "when", "example", "special_cases", "check") if f in body})
 
     def messages(request, body, account, e):
         after, room = request.query_params.get("after", "0"), request.query_params.get("room", "") or account["person"]
