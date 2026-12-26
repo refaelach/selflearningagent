@@ -19,6 +19,7 @@ from starlette.staticfiles import StaticFiles
 
 from portal import hire, whatsapp
 from portal.brain import BrainError
+from portal.costs import kind
 from portal.folder import MANY, ONE
 from portal.google import GoogleError
 from portal.house import House
@@ -674,6 +675,17 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise Refused(404, "Not found.")
         return got
 
+    def costs(request, body, account, e):
+        ask = {f: request.query_params.get(q, "")[:32] for f, q in (("start", "from"), ("end", "to"), ("by", "by"), ("account", "customer"))}
+        office.costs.count(every=20)
+        return office.costs.report(**{**ask, "by": ask["by"] or "day"})
+
+    def close_test(request, body, account, e):
+        """Deletes a company that was opened to try something. Never one of a customer: that is done on our page, by one of us."""
+        if not any(c["id"] == request.path_params["id"] and kind(c) == "test" for c in store.companies()):
+            raise Refused(404, "Not found.")
+        office.close_company(request.path_params["id"])
+
     def model(request, body, account, e):
         """Puts one test company on another model, to compare."""
         office.put_on(str(body.get("email", "")), str(body.get("model", "")))
@@ -698,6 +710,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/house/join", api(ours_join, public=True, ours=True), methods=["POST"]),
         Route("/api/house/logout", api(ours_logout, public=True, ours=True), methods=["POST"]),
         Route("/api/house/us", api(us, ours=True)),
+        Route("/api/house/costs", api(costs, ours=True)),
         Route("/api/house/customer/{id}", api(customer, ours=True)),
         Route("/api/join", api(join, public=True), methods=["POST"]),
         Route("/api/company", api(company), methods=["POST"]),
@@ -738,6 +751,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/google/app", api(google_app, public=True), methods=["POST"]),
         Route("/api/google/callback", api(google_back)),
         Route(one + "/chat", api(chat, user=True), methods=["POST"]),
+        Route("/staff/companies/{id}", api(close_test, staff=True), methods=["DELETE"]),
         Route("/staff/model", api(model, staff=True), methods=["POST"]),
         Route(staff + "/nights", api(nights, staff=True)),
         Route(staff + "/nights_on", api(switch, staff=True), methods=["POST"]),

@@ -512,7 +512,9 @@ class WhatsApp:
                 if (media.get("size") or 0) > LARGE:
                     raise voice.VoiceError("too big")
                 data = self.call(line, "GET", f"/v1/messages/{m['seq']}/media", raw=True)
-                self.words[at] = voice.heard(data, self.settings.region, self.hebrew(e, room), float(media.get("seconds") or 0))[:6000]
+                seconds = float(media.get("seconds") or 0)
+                self.store.used(e["id"], "voice", int(seconds or len(data) / 2500) + 1, 0)            # seconds, not tokens (portal/costs.py)
+                self.words[at] = voice.heard(data, self.settings.region, self.hebrew(e, room), seconds)[:6000]
             except (GatewayError, voice.VoiceError) as x:
                 print(f"whatsapp voice {e['id']}: {x}"[:200], flush=True)
                 self.words[at] = ""

@@ -971,9 +971,8 @@ def test_two_words_count_only_as_a_whole_sentence():
 def test_no_two_functions_of_the_page_have_one_name():
     """The later one silently takes the place of the first: adding a file in the chat went to the code that keeps signatures."""
     import re
-    for f in ("app.js", "house.js"):
-        names = re.findall(r"^(?:async )?(?:function|const|let) (\w+)", (STATIC / f).read_text(), re.M)
-        assert len(names) > 5 and sorted({n for n in names if names.count(n) > 1}) == []
+    names = [n for f in ("app.js", "house.js") for n in re.findall(r"^(?:async )?(?:function|const|let) (\w+)", (STATIC / f).read_text(), re.M)]      # one page, so one set of names
+    assert len(names) > 100 and sorted({n for n in names if names.count(n) > 1}) == []
 
 
 def test_everything_shown_has_a_hebrew_text():
@@ -985,6 +984,7 @@ def test_everything_shown_has_a_hebrew_text():
     shown = set(re.findall(r"\b(?:t|fill)\('([^']+)'", page))
     for name in ("SAYS", "TOOLS", "STUCK", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS", "POWERS", "DAYS", "TROUBLE", "TROUBLES", "LINES", "DID", "LATER", "GROUPS"):
         shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
+    shown |= set(re.findall(r"'([A-Z][^'\n]+)'", (STATIC / "house.js").read_text())) - {"Google: ", "Escape"} | {"Server", "Disk", "Internet address"}
     shown |= set(re.findall(r"(?:yes|no|late): '([A-Z][^']+)'", page))
     shown |= set(re.findall(r"\bis\('\w+', '([^']+)'", page)) | set(re.findall(r"\bfield\('\w+', '([A-Z][a-z][^']+)'", page)) | {"One more step", "Connect", "No number yet"}
     for q in hire.COMPANY + hire.QUESTIONS:

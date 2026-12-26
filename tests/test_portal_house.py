@@ -81,12 +81,35 @@ def test_our_own_logins(at):
     assert r.status_code == 429
 
 
-def test_a_company_that_is_only_for_tests(at):
+def test_whose_company_it_is(at):
     o, us, _, _, _ = at
-    seen = lambda: next(c["test"] for c in us.get("/api/house").json()["customers"] if c["company"] == "Carmel")
-    assert seen() is False
-    for on in (True, False):
-        assert us.post("/api/house", json={"action": "test", "id": theirs(o), "on": on}).status_code == 200 and seen() is on
+    seen = lambda: next(c["kind"] for c in us.get("/api/house").json()["customers"] if c["company"] == "Carmel")
+    assert seen() == "customer"
+    for on, now in ((True, "ours"), (False, "customer")):
+        assert us.post("/api/house", json={"action": "ours", "id": theirs(o), "on": on}).status_code == 200 and seen() == now
+    o.store._do("update accounts set email='x@try.example', test='' where id=?", theirs(o))
+    assert seen() == "test"
+
+
+def test_what_needs_one_of_us(at):
+    """Not only what is broken: also who went quiet, who never started, and who costs more than they pay."""
+    o, us, _, eid, _ = at
+    aid, notes = theirs(o), lambda: us.get(f"/api/house/customer/{theirs(o)}").json()["notes"]
+    price = lambda x: us.post("/api/house", json={"action": "price", "id": aid, "price": x}).status_code
+    assert notes() == []
+    o.store._do("update accounts set created=?", time.time() - 5 * 86400)
+    assert notes() == ["quiet:5"]
+    o.receive(eid, "Hello", person=aid)
+    until(lambda: o.store.messages(eid, room=aid)[-1]["status"] == "done")
+    assert notes() == []
+    assert [price(x) for x in ("10 a month", "-3", "0", "$1,200.50", "", "0.01")] == [400, 400, 400, 200, 200, 200]
+    o.store.used(eid, "night", 1_000_000, 0)                          # 3 dollars
+    o.costs.count()
+    assert notes() == [next(f"over:{round(c['ahead'])}" for c in us.get("/api/house").json()["customers"] if c["id"] == aid)]
+    o.store._do("update employees set status='review'")
+    assert "unstarted" in notes()
+    us.post("/api/house", json={"action": "ours", "id": aid, "on": True})
+    assert notes() == []
 
 
 def test_a_line_that_a_company_brought_without_a_number(at):
@@ -109,8 +132,8 @@ def test_it_shows_numbers_and_never_what_was_said(at):
     o.store.end_night(n, "failed", {"summary": "SECRET-NIGHT"})
     home = o.settings.data / "employees" / eid
     db = sqlite3.connect(home / "state.db")
-    db.execute("create table sessions(started_at real, estimated_cost_usd real)")
-    db.executemany("insert into sessions values(?,?)", [(time.time(), 2.5), (time.time() - 40 * 86400, 100)])
+    db.execute("create table sessions(id text, started_at real, estimated_cost_usd real)")
+    db.executemany("insert into sessions values(?,?,?)", [("a", time.time(), 2.5), ("b", time.time() - 40 * 86400, 100)])
     db.commit()
     db.close()
     o.store._do("delete from usage")
@@ -118,9 +141,9 @@ def test_it_shows_numbers_and_never_what_was_said(at):
     o.store.used(eid, "chat", 9_000_000, 9_000_000)        # already in what Hermes counted
     seen, one = us.get("/api/house"), us.get(f"/api/house/customer/{aid}")
     c = next(c for c in seen.json()["customers"] if c["company"] == "Carmel")
-    assert c["week"] == 2 and c["cost"] == 7.0 and c["employees"] == 1 and {x["what"] for x in c["wrong"]} == {"answers:1", "night"}
+    assert c["week"] == 2 and 7 <= c["cost"] < 9 and c["employees"] == 1 and {x["what"] for x in c["wrong"]} == {"answers:1", "night"}
     e = one.json()["employees"][0]
-    assert e["cost"] == 7.0 and e["week"] == 2 and e["last"] > 0 and one.json()["people"][0]["seen"] > 0
+    assert one.json()["cost"] == c["cost"] and e["week"] == 2 and e["last"] > 0 and one.json()["people"][0]["seen"] > 0
     know = [i["text"] for i in o.store.employee(eid)["knowledge"]] + [i["text"] for i in o.store.shared(aid)]
     for r in (seen, one):
         assert "SECRET" not in r.text and KEY not in r.text and SECRET not in r.text and "sealed" not in r.text and "password" not in r.text

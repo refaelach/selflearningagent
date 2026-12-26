@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
@@ -137,7 +138,7 @@ class Store:
             seen = self._db.execute("select 1 from sqlite_master where name='seen'").fetchone()
             shown = self._db.execute("select 1 from sqlite_master where name='shown'").fetchone()
             self._db.executescript(SCHEMA)
-            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "website", "{}"), ("accounts", "paused", ""), ("accounts", "test", ""), ("accounts", "model", ""),
+            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "price", ""), ("usage", "counted", "0"), ("accounts", "website", "{}"), ("accounts", "paused", ""), ("accounts", "test", ""), ("accounts", "model", ""),
                                          ("connections", "person", ""), ("connections", "tells", ""), ("accounts", "boss", ""), ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
@@ -177,6 +178,15 @@ class Store:
     def _do(self, sql: str, *args) -> sqlite3.Cursor:
         with self._lock, self._db:
             return self._db.execute(sql, args)
+
+    @contextmanager
+    def change(self):
+        """The database itself, for a part of the portal that keeps tables of its own (portal/costs.py). All of what is done with it is written, or nothing."""
+        with self._lock, self._db:
+            yield self._db
+
+    def ask_all(self, sql: str, *args) -> list:
+        return self._all(sql, *args)
 
     def close(self) -> None:
         with self._lock:
@@ -389,7 +399,28 @@ class Store:
         return self.sign_up(link["company"], link["email"], password, link["name"])
 
     def companies(self) -> list:
-        return self._all("select id, company, email, paused, test, created from accounts order by created")
+        return self._all("select id, company, email, paused, test, price, created from accounts order by created")
+
+    def priced(self, account: str, dollars: str) -> None:
+        """What this company pays us a month. "" = not set."""
+        self._do("update accounts set price=? where id=?", dollars, account)
+
+    def remove_company(self, account: str) -> None:
+        """All that is left of a company once its employees are gone (Office.close_company): its people, their logins, what it told and what it connected.
+        What stays: what we did there (house_log), what it cost (spent), and that a number of ours was theirs, so that no other company gets it."""
+        with self._lock, self._db:
+            for table, column in (("logins", "person"), ("signatures", "owner"), ("seen", "person"), ("shown", "person"), ("phones", "person"), ("links", "person")):
+                self._db.execute(f"delete from {table} where {column} in (select id from people where account=?)", (account,))
+            self._db.execute("delete from links where kind='open' and email in (select email from people where account=?)", (account,))
+            for table in ("opens", "going"):
+                self._db.execute({"opens": "delete from opens where folder in (select id from folders where account=?)", "going": "delete from going where line in (select id from lines where account=?)"}[table], (account,))
+            self._db.execute("update came set done=1, message='', chat='' where line in (select id from lines where account=?)", (account,))
+            self._db.execute("delete from connections where substr(employee,1,length(?))=?", (account, account))
+            self._db.execute("delete from usage where employee=?", (account,))
+            self._db.execute("delete from lines where account=? and own!=''", (account,))
+            for table in ("logins", "invites", "folders", "signed", "people"):
+                self._db.execute(f"delete from {table} where account=?", (account,))
+            self._db.execute("delete from accounts where id=?", (account,))
 
     def paused(self, account: str) -> bool:
         return bool((self._one("select paused from accounts where id=?", account) or {"paused": ""})["paused"])
@@ -406,9 +437,6 @@ class Store:
 
     def failed(self, eid: str, since: float) -> int:
         return self._one("select count(*) as n from messages where employee=? and status='failed' and created>=?", eid, since)["n"]
-
-    def tokens(self, eid: str, since: float, but: tuple) -> dict:
-        return self._one(f"select coalesce(sum(tokens_in),0) as i, coalesce(sum(tokens_out),0) as o from usage where employee=? and created>=? and kind not in ({','.join('?' * len(but))})", eid, since, *but)
 
     def last_seen(self, account: str) -> dict:
         """{person: when they last logged in or wrote}. A login is good for 30 days."""
@@ -621,7 +649,7 @@ class Store:
 
     def remove(self, eid: str) -> None:
         with self._lock, self._db:
-            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen", "judged", "shown"):
+            for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen", "judged", "shown", "counted"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             for table in ("connections", "inbox"):
                 self._db.execute(f"delete from {table} where employee=?", (eid + "+person",))
@@ -1111,7 +1139,7 @@ class Store:
         return self._all("select * from nights where employee=? order by id desc", eid)
 
     def used(self, eid: str, kind: str, tokens_in: int, tokens_out: int) -> None:
-        self._do("insert into usage values(?,?,?,?,?)", eid, kind, tokens_in, tokens_out, time.time())
+        self._do("insert into usage(employee,kind,tokens_in,tokens_out,created) values(?,?,?,?,?)", eid, kind, tokens_in, tokens_out, time.time())
 
     def after_restart(self) -> None:
         """What was under way when the portal stopped did not finish; say so instead of waiting forever."""

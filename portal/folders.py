@@ -175,6 +175,11 @@ class Folders:
             shutil.rmtree(f.path, ignore_errors=True)
         self.changed([w["id"] for f in e["folders"] if f["owner"] == e["id"] for w in f["with"]])
 
+    def closed(self, account: str) -> None:
+        """The whole company is gone, with every file it had."""
+        if account:
+            shutil.rmtree(self.data / "companies" / account, ignore_errors=True)
+
     # ---- the page ----
 
     def view(self, e: dict) -> dict:

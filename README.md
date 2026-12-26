@@ -94,9 +94,18 @@ A web page where a company tells about itself once (three questions), then hires
 9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
    and forth: 20 of 20). Texts: `portal/static/he.js` (a test finds a missing one).
 
-**Our own management page** (`portal/house.py`, `/#/manage`): only we get in, with logins of our own (table `owners`; the first link is made on the server with `Store.owner_link`). No company on the site can, whoever opened it. It shows every customer,
-  what doesn't work, how active they are and about what the model costs; open a new customer with a link that works once; make a link for a new password; add WhatsApp numbers;
-  and put a customer on hold. It shows numbers and states only: no chats, no knowledge, no files. Passwords, holds and returns are written down on the customer's page.
+**Our own management page** (`portal/house.py`, `/#/manage`): only we get in, with logins of our own (table `owners`; the first link is made on the server with `Store.owner_link`). No company on the site can, whoever opened it. Its first page
+  is only what one of us has to do something about: what is broken, who never started, who went quiet for three days, whose cost jumped, and who costs more than they pay. Then the customers (a page for each: cost
+  this month and where it is heading, what they pay, employees, people, on hold, delete), the costs, the WhatsApp numbers and who of us gets in. It shows numbers and states only: no chats, no knowledge, no files.
+  Whose company it is: a customer, *ours*, or a *test* (its email ends in `.example`).
+
+**What everything costs** (`portal/costs.py`): one row per day, company, employee and part (work, learning, server) in the table `spent`. Work and learning are what the model really used (Hermes's own totals, and
+  the portal's own questions at list price), and voice messages by the second. The server is what stands in `bills` (machine, disk and address at list price; anything else is added by hand on the page), shared equally by whoever
+  was employed on that day; test companies pay nothing. The page shows it from any day until today, by day, month or year, for everyone or for one customer. What was paid for something that was deleted stays. Not in it: AWS credits,
+  and what others run for us until it is added.
+
+**Deleting a company** (`Office.close_company`): its employees, chats, files, people, logins and connections. On the management page, by writing its name. A test company also with
+  `curl -X DELETE -H "Authorization: Bearer $PORTAL_STAFF_KEY" -H "Content-Type: application/json" -d '{}' 127.0.0.1:8000/staff/companies/<id>`: open one for a check, and delete it afterwards.
 
 **Google** (`portal/google.py`, `portal/google_apps.py`): email, calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts, through
 Google's own MCP servers for Workspace. An employee has a Google account of its own (a normal user that the company adds in

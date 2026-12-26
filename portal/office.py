@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from portal import clock, hire, howto, inbox, knowledge as k, night, whatsapp
 from portal.brain import Brain, BrainError
+from portal.costs import Costs
 from portal.folders import Folders
 from portal.google import PERSON, Alone, Google
 from portal.hire import looks_after, works_with_google
@@ -60,6 +61,7 @@ class Office:
         self.google.skillmaker = self.make_skill
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.whatsapp = whatsapp.WhatsApp(self)
+        self.costs = Costs(self.store, settings.data)
         self.has_computer = set()          # new employees whose computer was started and answered
 
     def refresh_all(self) -> None:
@@ -214,6 +216,18 @@ class Office:
             if (e := self.store.employee(eid)) and e["status"] == "paused":
                 self.building.desk(eid).stop()
 
+    def close_company(self, account: str) -> None:
+        """Deletes a company: every employee, person, file, conversation and connection. There is no way back."""
+        staff = self.store.employees(account)
+        if any(e["status"] == "writing" for e in staff):
+            raise ValueError("Someone here is still getting ready. Try again in a few minutes.")
+        self.store.pause(account, True)                    # nobody starts anything, and nobody is hired, in the meantime
+        for e in staff:
+            self.let_go(e["id"])
+        self.costs.count()
+        self.store.remove_company(account)
+        self.folders.closed(account)
+
     def let_go(self, eid: str) -> None:
         """Removes the employee and everything it was told."""
         self.google.disconnect(eid)
@@ -221,6 +235,7 @@ class Office:
         self.google.browser.gone(eid)
         with self.lock(eid):
             e = self.store.employee(eid)
+            self.costs.count()                         # what it cost is ours to know, also afterwards
             self.building.close_desk(eid)
             with self.line:                            # not while a message that waited is being put in
                 self.store.remove(eid)
@@ -1260,6 +1275,7 @@ class Office:
         while not self.closing.wait(every):
             try:
                 self.building.stop_idle(lambda eid: self.lock(eid).locked())
+                self.costs.count(every=600)
                 for e in self.store.employees():
                     if self.due(e):
                         self.sleep(e["id"], wait=True)
