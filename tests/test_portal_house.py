@@ -89,6 +89,15 @@ def test_a_company_that_is_only_for_tests(at):
         assert us.post("/api/house", json={"action": "test", "id": theirs(o), "on": on}).status_code == 200 and seen() is on
 
 
+def test_a_line_that_a_company_brought_without_a_number(at):
+    o, us, _, eid, _ = at
+    o.store._do("delete from lines")
+    assert o.store.own_line("own-1", eid, "", "the-service-calls-it-so", "https://gateway.test", "x")
+    seen, one = us.get("/api/house"), us.get(f"/api/house/customer/{theirs(o)}")
+    assert seen.status_code == 200 and one.status_code == 200                  # it was a page that did not open at all
+    assert seen.json()["lines"][0]["number"] == one.json()["employees"][0]["number"] == "the-service-calls-it-so"
+
+
 def test_it_shows_numbers_and_never_what_was_said(at):
     o, us, _, eid, _ = at
     aid = theirs(o)

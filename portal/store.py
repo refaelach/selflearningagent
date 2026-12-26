@@ -418,7 +418,7 @@ class Store:
         return out
 
     def all_lines(self) -> list:
-        return self._all("select id, number, sealed, employee, account, created from lines order by created")
+        return self._all("select id, number, ref, sealed, employee, account, created from lines order by created")
 
     def drop_line(self, id: str) -> None:
         """A number that never started to work: a mistake in it, or its link has ended."""
