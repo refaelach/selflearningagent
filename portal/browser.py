@@ -161,8 +161,8 @@ class Session:
 
     def command(self, settings) -> list:
         return ["docker", "run", "--rm", "-i", "--init", "--pull", "never", "--label", "portal=browser", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
-                "--log-driver", "none", "--tmpfs", "/tmp:rw,nosuid,size=400m,mode=1777", "-e", "HOME=/tmp", "--user", "65534:65534", "--cpus", "1.5", "--memory", "900m", "--memory-swap", "1200m",
-                "--pids-limit", "500", "-v", f"{self.at}:/door:ro", settings.browser, "python3", "-I", "-c", SURF.read_text(encoding="utf-8"), "/door/way.sock", "he-IL"]
+                "--log-driver", "none", "--tmpfs", "/tmp:rw,nosuid,size=400m,mode=1777", "-e", "HOME=/tmp", "--user", "65534:65534", "--cpus", "1.5", "--memory", "1500m", "--memory-swap", "2200m", "--oom-score-adj", "500",
+                "--pids-limit", "600", "-v", f"{self.at}:/door:ro", settings.browser, "python3", "-I", "-c", SURF.read_text(encoding="utf-8"), "/door/way.sock", "he-IL"]
 
     def listen(self, pipe, to) -> None:
         for line in pipe:

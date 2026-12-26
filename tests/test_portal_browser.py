@@ -5,6 +5,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import threading
 import time
 
@@ -375,3 +376,43 @@ def test_asking_for_a_login(o):
     o.where[eid] = boss, boss
     o.google.ask = lambda *a: False
     assert use(o, eid, "save_login", site="shop.example")[1]
+
+
+FALLS = """
+import http.server, json, sys, threading
+from urllib.parse import urlsplit
+sys.path.insert(0, sys.argv[1])
+from playwright.sync_api import sync_playwright
+import surf
+got = []
+class All(http.server.BaseHTTPRequestHandler):                   # every website there is, as a proxy
+    def do_GET(self):
+        got.append(urlsplit(self.path).hostname)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<title>News</title><h1>News</h1><script src='http://securepubads.g.doubleclick.net/a.js'></script><script src='http://cdn.example/b.js'></script>")
+    def log_message(self, *a):
+        pass
+web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), All)
+threading.Thread(target=web.serve_forever, daemon=True).start()
+with sync_playwright() as play:
+    s = surf.Surf(play, web.server_address[1], "en-US")
+    s.do({"do": "open", "url": "http://news.example/"})
+    for _ in range(2):
+        try:
+            s.page.goto("chrome://crash", timeout=5000)
+        except Exception:
+            pass
+        out = s.do({"do": "look", "picture": True})
+    print(json.dumps({"picture": len(out.get("picture") or ""), "notes": out["notes"], "text": out["view"]["text"], "got": got}))
+"""
+
+
+@real
+def test_a_page_that_falls_over_is_opened_again_and_advertisements_stay_out(tmp_path):
+    ran = subprocess.run([PYTHON, "-c", FALLS, str(b.SURF.parent)], capture_output=True, text=True, timeout=50)
+    assert ran.returncode == 0, ran.stderr[-800:]
+    out = json.loads(ran.stdout)
+    assert out["picture"] > 1000 and "News" in out["text"] and "opened again" in " ".join(out["notes"])
+    assert out["got"].count("cdn.example") == 3 and "securepubads.g.doubleclick.net" not in out["got"]

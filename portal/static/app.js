@@ -499,7 +499,7 @@ function signUp(e) {
 }
 const inside = f => f.replace(/^@[^/]*\//, '');      // a file's name for people: without whose folder it is in
 // A picture is seen in the chat; a press saves it.
-const shown = f => { const a = link(f), p = h('p.file', {}, a); if (/\.(jpe?g|png)$/i.test(f)) { const i = h('img', { alt: inside(f), loading: 'lazy' }); i.onload = () => a.replaceChildren(i); i.src = a.href; } return p; };
+const shown = f => { const a = link(f), p = h('p.file', {}, a); if (/\.(jpe?g|png)$/i.test(f)) { const i = h('img', { alt: inside(f) }); i.onload = () => a.replaceChildren(i); i.src = a.href; } return p; };
 const link = (f, name = inside(f)) => h('a', { href: `/api/files/get?path=${encodeURIComponent(f)}`, download: f.split('/').pop() }, h('bdi', {}, name));
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 // Puts the files someone picked in a folder: an employee's own, one that was shared, or 'company'. -> what they are called there

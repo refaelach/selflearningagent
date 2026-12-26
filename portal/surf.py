@@ -90,6 +90,13 @@ AT = r"""([x, y]) => { let el = document.elementFromPoint(x, y), i; while (el?.s
 FOCUS = r"""() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el === document.body ? null : el; }"""
 
 
+# Where websites get their advertisements from: more than half of the weight of a news site, and nothing that somebody at work needs.
+ADS = ["doubleclick.net", "googlesyndication.com", "googleadservices.com", "2mdn.net", "imasdk.googleapis.com", "adnxs.com", "amazon-adsystem.com", "rubiconproject.com",
+       "pubmatic.com", "openx.net", "casalemedia.com", "adsrvr.org", "smartadserver.com", "criteo.net", "bidder.criteo.com", "3lift.com", "bidswitch.net", "moatads.com",
+       "cdn.taboola.com", "trc.taboola.com", "widgets.outbrain.com", "amplify.outbrain.com", "teads.tv", "vidazoo.com", "connatix.com", "primis.tech", "sekindo.com",
+       "adsafeprotected.com", "browsiprod.com", "browsi.com", "sharethrough.com", "indexww.com", "gumgum.com", "yieldmo.com", "cootlogix.com", "id5-sync.com"]
+
+
 def road(door: str) -> int:
     """The browser speaks to this port; behind it is the door, a socket. -> the port"""
     def pump(a, b):
@@ -161,17 +168,27 @@ class Surf:
         self.context.set_default_timeout(8000)
         self.context.on("page", self.new)
         self.where, self.filled, self.picked, self.notes, self.files, self.asked = {}, {}, set(), [], [], None
-        self.closer, self.choosing = None, False
+        self.closer, self.choosing, self.fell = None, False, []
         self.keyed, self.secrets, self.logins, self.key, self.inside = set(), set(), [], None, set()          # fields that are only about logging in; what is never told; whose logins there are; websites it logged in to
-        self.page = self.context.new_page()
+        self.new_page()
 
     def new(self, page) -> None:
         self.page = page
+        page.on("crash", lambda p: self.fell.append(p))
         page.on("dialog", self.dialog)
         page.on("download", self.files.append)
         page.on("filechooser", lambda _: self.choosing or self.notes.append("This button takes a file. Use the step file on it, with the path of the file."))
         page.on("framenavigated", lambda f: (self.filled.clear(), self.keyed.clear()) if f == page.main_frame else None)
         page.on("close", lambda _: self.back_to())
+        self.no_ads(page)
+
+    def no_ads(self, page) -> None:
+        try:                                               # lasts as long as the page
+            s = self.context.new_cdp_session(page)
+            s.send("Network.enable")
+            s.send("Network.setBlockedURLs", {"urls": [f"*://{x}{host}/*" for host in ADS for x in ("", "*.")]})
+        except Error:
+            pass
 
     def back_to(self) -> None:
         if left := [p for p in self.context.pages if not p.is_closed()]:
@@ -188,12 +205,32 @@ class Surf:
             except Error:
                 pass
 
-    def open(self, url: str) -> None:
+    def up(self) -> bool:
+        """A page that was too heavy falls over, and nothing works on it any more: another takes its place. -> did it fall"""
+        if self.page not in self.fell:
+            return False
+        old = self.page
+        self.fell.clear()
+        self.new_page()
+        try:
+            old.close()
+        except Error:
+            pass
+        return True
+
+    def new_page(self) -> None:
+        self.page = self.context.new_page()
+        self.no_ads(self.page)                             # once more: what the event does isn't waited for
+
+    def open(self, url: str, again: bool = True) -> None:
+        self.up()
         try:
             self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
         except Late:
             self.notes.append("The page is slow: this is what is there so far.")
         except Error as e:
+            if again and self.up():
+                return self.open(url, False)
             if "Download is starting" not in str(e):
                 raise No("This page could not be opened. It may not exist, or it lets no one in from here.") from e
             self.page.wait_for_timeout(300)
@@ -562,6 +599,10 @@ class Surf:
             self.open(job["url"])
         elif job["do"] == "steps":
             out = self.steps(job["steps"], job.get("begin", 0), job.get("yes"))
+        at = self.page.url
+        if "stopped" not in out and self.up():
+            self.notes.append("The page was too heavy and closed itself. It was opened again: look whether the last thing was done before you do it again.")
+            self.open(at)
         if job.get("picture") and "stopped" not in out:
             z = job.get("closer")
             try:
@@ -572,7 +613,17 @@ class Surf:
             except No as e:
                 self.notes.append(str(e))
             except Error:
-                self.notes.append("No picture could be taken this time.")
+                fell = self.up()
+                try:                                       # a busy page needs a moment, a fallen one a new start
+                    if fell:
+                        self.open(at)
+                    self.page.wait_for_timeout(1500)
+                    out["picture"] = base64.b64encode(self.picture()).decode()
+                    self.notes += ["The page was too heavy and closed itself. It was opened again: look whether the last thing was done before you do it again."] * fell
+                except No as e:
+                    self.notes.append(str(e))
+                except Error:
+                    self.notes.append("No picture could be taken this time. Try look_at_website once more in a moment.")
         if "stopped" not in out:
             out["view"] = self.view()
         seen = out.pop("picture", None)
