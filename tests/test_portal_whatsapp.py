@@ -1007,8 +1007,8 @@ def test_in_a_group_it_always_knows_who_writes(at):
     room(o, g, web, "Hi Noa, you're the best")                          # Yoni was the last one she heard of, Maya is the one writing
     assert "Yoni put 🙏" in said() and said().endswith(f"[From {me}.]\nHi Noa, you're the best") and f"- {me}: Noa, hi" in said() and "- They:" not in said()
     come(o, g, web, MAYA, "Only us here")
-    assert "[From" not in said().replace("[From the page", "") and said().endswith("Only us here")                # in a private chat there is nobody else
-    assert f"- {me} said: Noa, hi" in o.ended(eid, IN_ROOM) and "- They said: Only us here" in o.ended(eid, "")
+    assert said().endswith(f"\n[From {me}, in your private chat with them.]\nOnly us here")           # there too: without it she asked Maya whether something was "only for Maya"
+    assert f"- {me} said: Noa, hi" in o.ended(eid, IN_ROOM) and f"- {me} said: Only us here" in o.ended(eid, "")
     o.where[eid] = (IN_ROOM, o.store.employee(eid)["account"])
     found = o.clock.use(eid, "earlier", {"words": "best"}, time.time())[0]
     assert f", {me}] Hi Noa, you're the best" in found

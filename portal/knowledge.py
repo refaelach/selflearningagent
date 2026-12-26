@@ -154,22 +154,23 @@ def write_in(text: str) -> str:
     return "\n\nWrite everything in the language people used above (English if they wrote in English), not in Hebrew."
 
 
-def by(writer: str, text: str, admin: bool = True, boss: str = "") -> str:
-    """The message, with who wrote it when that is not the person the employee works for: more people at the company can write to it.
-    boss: what that person is called in a group, where a message without a name could be anyone's."""
+def by(writer: str, text: str, admin: bool = True, boss: str = "", private: bool = False) -> str:
+    """The message, always with who wrote it: more people at the company can write to the employee, and without a name it asked the person it
+    works for whether something should go to them or "only to" the one with their name. boss: that person, who has no name of their own as a writer."""
+    where = ", in your private chat with them" * private
     if not writer:
-        return f"[From {boss}.]\n{text}" if boss else text
-    return (f"[From {writer}, who also manages you at the company. A message without such a line is from the person you work for.]\n{text}" if admin else
+        return f"[From {boss}{where}.]\n{text}"
+    return (f"[From {writer}, who also manages you at the company{where}.]\n{text}" if admin else
             f"[From {writer}, who works at the company but does not manage you. You help with their own work. You don't tell them about anyone's emails, meetings, pay or money, nor what "
             f"managers told you or put in your folder: for that they ask a manager themselves.]\n{text}")
 
 
-def ended(last: list, boss: str = "They") -> str:
+def ended(last: list, boss: str = "They", group: bool = False) -> str:
     """In front of the first message of a new day: the end of this same conversation, so nobody has to repeat themselves."""
     if not last:
         return ""
     return "\n".join(["[From the page: your conversation here goes on. The last things that were said:",
-                      *[f"- {'You' if m['who'] == 'employee' else m.get('writer') or boss} said: {' '.join(m['text'].split())[:600]}" for m in last], "Now they write to you:]" if boss == "They" else "Now somebody writes to you:]", "", ""])
+                      *[f"- {'You' if m['who'] == 'employee' else m.get('writer') or boss} said: {' '.join(m['text'].split())[:600]}" for m in last], "Now somebody writes to you:]" if group else "Now they write to you:]", "", ""])
 
 
 def in_its_language(text: str, before: list, said: str = "") -> str:

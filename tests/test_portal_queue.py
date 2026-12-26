@@ -73,7 +73,7 @@ def test_taking_one_back_and_too_many(busy):
     for w in o.store.waiting(eid)[1:]:
         o.take_back(eid, w["id"])
     go.release(2)
-    until(lambda: not o.now)
+    until(lambda: len(said(o, eid)) == 2 and not o.now)              # for a moment between the two nobody is busy
     assert said(o, eid)[1].endswith("More 0") or "More 0" in said(o, eid)[1]
     assert "More 1" not in said(o, eid)[1] and o.store.waiting() == []
 
@@ -83,7 +83,7 @@ def test_after_an_answer_that_failed_the_next_still_goes(busy):
     o.receive(eid, "break")
     o.receive(eid, "Still there?")
     go.release(2)
-    until(lambda: not o.now)
+    until(lambda: len(said(o, eid)) == 2 and not o.now)
     assert [m["status"] for m in o.store.messages(eid)][-4:] == ["done", "failed", "done", "done"]
 
 

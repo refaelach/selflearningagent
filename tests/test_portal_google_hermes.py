@@ -29,6 +29,7 @@ def reply(body):
         return "RESULT " + json.dumps([b["content"] for b in last if b["type"] == "tool_result"], ensure_ascii=False)
     said = last if isinstance(last, str) else "\n".join(b.get("text", "") for b in last if b["type"] == "text")
     said = said.split("Now they write to you:]\n\n")[-1]
+    said = said.split("in your private chat with them.]\n")[-1]          # who wrote it comes first
     if said.startswith("CALL "):
         name, _, args = said[5:].partition(" ")
         return [{"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": name, "input": json.JSONDecoder().raw_decode(args)[0]}]

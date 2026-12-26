@@ -149,7 +149,7 @@ class Clock:
         if name == "earlier":
             words = list(dict.fromkeys(re.findall(r"\w{2,}", str(args.get("words") or ""))))[:12]
             found = self.store.look_for(eid, room, words, self.leave) if words else []
-            they = hire.boss(self.store.employee(eid)) if chat_of(room) else "they"
+            they = hire.boss(self.store.employee(eid))
             return "\n".join(f"[{self.says(m['created'], tz)}, {'you' if m['who'] == 'employee' else m['writer'] or they}] {' '.join(m['text'].split())[:700]}" for m in found) or NOTHING, False
         if name == "cancel_plan":
             n = int(args.get("id") or 0)
@@ -212,11 +212,11 @@ class Clock:
         self.store.planned_next(p["id"], due)
 
 
-def task(text: str, now: str, language: str) -> str:
-    """What the employee gets when the time of a job has come."""
+def task(text: str, now: str, language: str, who: str = "The person you work for") -> str:
+    """What the employee gets when the time of a job has come. who: asked for it, and gets what comes of it."""
     return "\n".join([
         "[This comes from the page, not from a person. Nobody is in the chat right now.]",
-        f"It is {now}. The person you work for asked you earlier to do this now, and you planned it:", "", text, "",
+        f"It is {now}. {who} asked you earlier to do this now, and you planned it:", "", text, "",
         "Do it now, completely. Then write them one short message for the chat, in " + language + ", with what came out: no greeting about the plan, and nothing about how you did it.",
         "- What needs their yes waits under your message until they press. So you don't write that it was done.",
         "- When you can't do it, you say so in one line, and what you need.",

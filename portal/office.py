@@ -8,6 +8,7 @@ import re
 import threading
 import time
 from datetime import datetime
+from itertools import groupby
 from zoneinfo import ZoneInfo
 
 from portal import clock, hire, inbox, knowledge as k, night, whatsapp
@@ -336,7 +337,7 @@ class Office:
     def ended(self, eid: str, room: str, asked: int = 0) -> str:
         """asked: the message that is about to be answered, which is not part of the old conversation."""
         return k.ended([m for m in self.store.messages(eid, limit=40, room=room)
-                        if m["status"] == "done" and m["channel"] not in OTHERS and not (asked and m["id"] >= asked)][-CARRY:], *([hire.boss(self.store.employee(eid))] * bool(chat_of(room))))
+                        if m["status"] == "done" and m["channel"] not in OTHERS and not (asked and m["id"] >= asked)][-CARRY:], hire.boss(self.store.employee(eid)), bool(chat_of(room)))
 
     @staticmethod
     def session(e: dict, room: str) -> str:
@@ -455,7 +456,7 @@ class Office:
                 self.google.talking(eid, mid, parts)
                 self.google.overheard(eid, bool(chat_of(channel)))
                 note = self.pressed(eid, asked, room) + self.reminded(eid, asked, room) + self.told(eid, room) + self.whatsapp.note(eid, channel) + early
-                said = k.in_its_language("\n\n".join(k.by(who, x, self.admin(person), hire.boss(e) * bool(chat_of(room))) for x, who in texts), before, "\n".join(x for x, _ in texts))
+                said = k.in_its_language("\n\n".join(k.by(who, "\n\n".join(x for x, _ in some), self.admin(person), hire.boss(e), not chat_of(room)) for who, some in groupby(texts, lambda t: t[1])), before, "\n".join(x for x, _ in texts))
                 for kind, value in self.building.desk(eid).chat(self.session(e, room), note + said, self.ended(eid, room, asked)):
                     if kind == "done":
                         status, final, u = "done", clock.people(value["text"]), value["usage"]
@@ -632,7 +633,7 @@ class Office:
                 self.clock.take(p, now or time.time())
             time_ = self.clock.says(now or time.time(), self.clock.zone(eid))
             try:
-                hebrew, final, did = self.by_herself(eid, work, "job", lambda hebrew: clock.task(p["text"], time_, "Hebrew" if hebrew else "the language they write in"), p["room"])
+                hebrew, final, did = self.by_herself(eid, work, "job", lambda hebrew: clock.task(p["text"], time_, "Hebrew" if hebrew else "the language they write in", self.who_asked(eid, p["room"])), p["room"])
             except Exception as x:
                 print(f"job {eid}: {x!r}"[:400], flush=True)
                 return self.could_not(p)
@@ -644,6 +645,13 @@ class Office:
             self.hand_over(eid, "job", final, did, work, again={f: p[f] for f in ("id", "employee", "text", "email", "room")} if work.unread else None, room=p["room"])
         if p["email"]:
             self.by_email(eid, p["text"], final, p["room"])
+
+    def who_asked(self, eid: str, room: str) -> str:
+        """Whose conversation a plan was made in, by name: what comes of it goes there."""
+        if chat_of(room):
+            return "Someone in the group" if room.startswith("group:") else "Someone who manages you"
+        name = self.store.name(room)
+        return f"{name}, who also manages you," if name and self.admin(room) else name or hire.boss(self.store.employee(eid))
 
     def could_not(self, p: dict) -> None:
         """Said, so that nobody counts on something that did not happen."""

@@ -86,7 +86,7 @@ question to the owner that asks for one thing only."""
 
 def boss(e: dict, who: str = "the person you work for") -> str:
     """The person an employee works for, by name, for where others write too. The name is the one they gave at the start."""
-    name = re.sub(r"^(?:hi|hello|היי|שלום)?[\s,]*(?:i'm|i am|my name is|אני|שמי|קוראים לי)\s+", "", str(e["answers"].get("you") or "").strip(), flags=re.I)
+    name = re.sub(r"^(?:hi|hello|היי|שלום)?[\s,]*(?:i'm|i am|my name is|אני|שמי|קוראים לי)\s+", "", str((e.get("answers") or {}).get("you") or "").strip(), flags=re.I)
     name = " ".join(re.split(r"[,.;:()\n]|\s[-–—]\s", name)[0].split())[:40]
     return f"{name} ({who})" if name else who[0].upper() + who[1:]
 

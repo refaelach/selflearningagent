@@ -16,7 +16,7 @@ No answer key from outside: the quiz comes from the day itself."""
 import random
 from typing import Literal
 
-from portal import howto, knowledge as k
+from portal import hire, howto, knowledge as k
 from portal.brain import BrainError, Shape
 
 KIND = Literal["fact", "rule", "preference", "open"]
@@ -171,13 +171,13 @@ than three, take the most important ones. One or two short sentences. Don't ask 
 they will tell you when something is off. Under 40 words, plain text, in the language of the lines. Don't mention a handbook, notes, a test or the night."""
 
 
-def day_text(messages: list, name: str) -> str:
-    """One conversation after the other, each with its own people."""
+def day_text(messages: list, name: str, boss: str = "Person") -> str:
+    """One conversation after the other, each with its own people. boss: the person the employee works for, by name."""
     rooms = list(dict.fromkeys(m.get("room", "") for m in messages))
     if len(rooms) > 1:
-        return "\n\n".join(f"[Conversation {n}, with {'a group' if r.startswith('group:') else 'one person'}. The others did not see it.]\n" + day_text([m for m in messages if m.get("room", "") == r], name)
+        return "\n\n".join(f"[Conversation {n}, with {'a group' if r.startswith('group:') else 'one person'}. The others did not see it.]\n" + day_text([m for m in messages if m.get("room", "") == r], name, boss)
                            for n, r in enumerate(rooms, 1))
-    return "\n".join(f"[{name if m['who'] == 'employee' else 'Person' if not m.get('writer') else m['writer'] + ', another manager'}] {m['text']}" for m in messages) or "(nothing)"
+    return "\n".join(f"[{name if m['who'] == 'employee' else boss if not m.get('writer') else m['writer'] + ', another manager'}] {m['text']}" for m in messages) or "(nothing)"
 
 
 def listed(items: list) -> str:
@@ -271,7 +271,7 @@ def dream(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda
     """-> {status: quiet|kept|not kept, summary, changes, dropped, test, how_tos, knowledge, shared, skills, forget,
     morning}. Changes nothing by itself: the caller stores the new lists and removes the notebook lines in
     `forget`. earlier: what people asked for in the two weeks before today."""
-    day = day_text(messages, e["profile"]["name"])
+    day = day_text(messages, e["profile"]["name"], hire.boss(e))
     today = [m["text"] for m in messages if m["who"] == "person"]
     skills, tried = howto.learn(brain, e, day, today, list(earlier), date, scan)
     learned = [t for t in tried if t["status"] == "kept"]
@@ -343,7 +343,7 @@ def note(brain, e: dict, messages: list, notebook: list, date: str, scan=lambda 
     colleagues and testing all of it is left to the night, which reads the same conversation again."""
     p, items = e["profile"], e["knowledge"]
     everything = items + e.get("shared", [])
-    day, said = day_text(messages, p["name"]), [m["text"] for m in messages if m["who"] == "person"]
+    day, said = day_text(messages, p["name"], hire.boss(e)), [m["text"] for m in messages if m["who"] == "person"]
     struck, files = p.get("struck", []), [f["name"] for f in e.get("made", [])]
     review = brain.ask(e["id"], "note", NOTE.format(name=p["name"], job=f"{p['job_title']} at {p['company']}", private=k.OBVIOUS),
                        f"<handbook>\n{listed(everything)}\n</handbook>\n\n<notebook>\n" + ("\n".join(f"- {t}" for t in notebook) or "(empty)")

@@ -64,7 +64,7 @@ def test_hire_talk_sleep_and_know_it_the_next_day(tmp_path, monkeypatch):
         assert "gloves" not in asked.lower() and "The last things that were said" not in asked      # Hermes keeps the two conversations apart
         done = talk(o, eid, "Write the order summary please")               # the real skill_view opens the file
         assert done["did"] == ["skill_view"] and done["text"].startswith("Opened: ") and "Start with the total." in done["text"]
-        assert "They said: Where do we order now?" in json.dumps(fake.requests[-1]["messages"])      # the same conversation goes on
+        assert "Maya Levi (the person you work for) said: Where do we order now?" in json.dumps(fake.requests[-1]["messages"])      # the same conversation goes on
         chat = next(r for r in reversed(fake.requests) if "Write the order summary" in json.dumps(r["messages"]))
         system = "\n".join(b["text"] for b in chat["system"])
         assert "- order-summary: Order summary. Someone asks for a summary of the orders, by day, by week or by supplier." in system

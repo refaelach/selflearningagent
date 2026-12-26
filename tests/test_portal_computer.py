@@ -59,7 +59,7 @@ def reply(body):
     if isinstance(last, list) and any(b["type"] == "tool_result" for b in last):
         return "RESULT " + json.dumps([b["content"] for b in last if b["type"] == "tool_result"], ensure_ascii=False)
     said = last if isinstance(last, str) else "\n".join(b.get("text", "") for b in last if b["type"] == "text")
-    said = "\n".join(x for x in said.split("\n") if x and not x.startswith("[From the page:"))       # what happened to its folders comes first
+    said = "\n".join(x for x in said.split("\n") if x and not x.startswith("[From "))       # what happened to its folders comes first
     if said.startswith("CALL "):
         name, _, args = said[5:].partition(" ")
         return [{"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": name, "input": json.JSONDecoder().raw_decode(args)[0]}]    # the site may add a line about the language

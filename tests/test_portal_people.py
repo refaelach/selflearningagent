@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("anthropic")
 from starlette.testclient import TestClient
 
-from portal import knowledge as k, night
+from portal import clock, knowledge as k, night
 from portal.app import create
 from portal.store import Store
 from tests.test_portal import hired, office, until
@@ -97,10 +97,13 @@ def test_the_employee_knows_who_is_writing(at):
     for c, text in ((boss, "Hi"), (yoni, "I'm away on Sunday")):
         c.post(f"/api/employees/{eid}/chat", json={"text": text})
         until(lambda: not o.now)
-    assert "[From" not in heard[0] and heard[1].startswith("[From Yoni, who also manages you") and heard[1].endswith("I'm away on Sunday\n\n[Answer in the language of this message, not in Hebrew.]")
+    assert heard[0] == "[From Maya Levi (the person you work for), in your private chat with them.]\nHi" and heard[1].startswith("[From Yoni, who also manages you at the company, in your private chat with them.]\n") and heard[1].endswith("I'm away on Sunday\n\n[Answer in the language of this message, not in Hebrew.]")
     said = [m for m in o.store.messages(eid) if m["who"] == "person"]
     assert [(m["text"], m["writer"]) for m in said[-2:]] == [("Hi", ""), ("I'm away on Sunday", "Yoni")]
-    assert "[Yoni, another manager] I'm away on Sunday" in night.day_text(said, "Noa") and "[Person] Hi" in night.day_text(said, "Noa")
+    assert "[Yoni, another manager] I'm away on Sunday" in night.day_text(said, "Noa") and "[Maya] Hi" in night.day_text(said, "Noa", "Maya")
+    yonis = next(p["id"] for p in o.store.people(o.store.employee(eid)["account"]) if p["name"] == "Yoni")
+    assert o.who_asked(eid, yonis) == "Yoni, who also manages you," and o.who_asked(eid, o.store.employee(eid)["account"]) == "Maya Levi (the person you work for)"
+    assert "Yoni, who also manages you, asked you earlier" in clock.task("Send the brief", "9:00", "Hebrew", o.who_asked(eid, yonis))
 
 
 def test_the_language_is_that_of_the_message_not_of_the_name():

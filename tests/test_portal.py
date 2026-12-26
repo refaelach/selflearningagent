@@ -51,11 +51,15 @@ class FakeDesk(Desk):
 
     def chat(self, session, text, before="", timeout=900):
         self.said, self.before = (self.said or []) + [(session, text)], before
+        text = MINE.sub("", text)
         if text == "break":
             raise DeskError("The model did not answer. Try again in a moment.")
         yield "text", "Got "
         yield "doing", "memory"
         yield "done", {"text": f"Got it: {text.split(chr(10) * 2 + '[Answer')[0]}", "usage": {"input_tokens": 5, "output_tokens": 2}}
+
+
+MINE = re.compile(r"^\[From [^\]]*\(the person you work for\), in your private chat with them\.\]\n", re.M)         # above every message from whoever opened the company
 
 
 class FakeBuilding(Building):
@@ -217,7 +221,7 @@ def test_messages_at_once_are_answered_in_two_goes(tmp_path):
         for t in "abc":
             o.receive(eid, t)
     until(lambda: len(o.building.desk(eid).said or []) == 2 and not o.now)
-    first, then = [t for _, t in o.building.desk(eid).said]
+    first, then = [MINE.sub("", t) for _, t in o.building.desk(eid).said]
     assert first == "a" and then.endswith("b\n\nc")                       # see tests/test_portal_queue.py
 
 
@@ -267,7 +271,7 @@ def test_the_answer_follows_the_language_of_the_message(tmp_path):
     eid = hired(o)
     for text in ("Hello", "בוקר טוב", "Good morning", "15:00?"):
         talk(o, eid, text)
-    got = [t for _, t in o.building.desk(eid).said]
+    got = [MINE.sub("", t) for _, t in o.building.desk(eid).said]
     assert got == ["Hello", "בוקר טוב\n\n[Answer in Hebrew.]",
                    "Good morning\n\n[Answer in the language of this message, not in Hebrew.]", "15:00?"]
     o.store.say(eid, "person", "היא נועה מה שלומך?")                           # and this one never got its answer
@@ -480,7 +484,7 @@ def test_what_one_is_told_reaches_everyone_at_the_company(tmp_path):
     talk(o, itai, "When does Omer need the invoices?")                      # picked up with the next message
     now = o.store.employee(itai)
     assert now["session"] == was["session"] + 1 and "- Omer gets all invoices by the 25th" in book(tmp_path, itai)
-    assert "They said: Good morning\n- You said: Got it: Good morning\nNow they write" in o.building.desk(itai).before      # not the new question
+    assert "Maya Levi (the person you work for) said: Good morning\n- You said: Got it: Good morning\nNow they write" in o.building.desk(itai).before      # not the new question
     talk(o, itai, "Thanks")
     assert o.store.employee(itai)["session"] == now["session"]              # nothing new: the conversation goes on
     talk(o, stranger, "Hello")
