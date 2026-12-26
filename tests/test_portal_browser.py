@@ -163,7 +163,7 @@ def test_a_day_at_the_browser(o, site):
         page = use(o, eid, "open_website", url=site.url + "/order")[0]
         assert "Thank you" in step(("click", n("Buy now")))[0] and len(ask.seen) == asked
     said = use(o, eid, "look_at_website", picture=True)[0]
-    assert "/private/website.jpg" in said and kept("website.jpg")[:3] == b"\xff\xd8\xff"
+    assert "/private/shop.example.jpg" in said and kept("shop.example.jpg")[:3] == b"\xff\xd8\xff"
     assert "no number 99" in step(("click", 99))[0]
 
 
@@ -188,7 +188,7 @@ def test_eyes_a_mouse_and_a_keyboard(o, site):
     assert "hello6" in got[0]                                                                  # a Delete, and five letters
     assert "hello!7" in do(do="type", text="!")[0]                 # where the cursor is
     near = see("look_at_website", closer=[690, 390, 850, 490])
-    assert picture(near).size[0] > 600 and "website.jpg" not in near[0]
+    assert picture(near).size[0] > 600 and ".jpg" not in near[0]
     for bad in ([1280, 5], [5], "x"):
         assert do(do="click", at=bad)[1]
     assert "closer is" in see("look_at_website", closer=[5, 5, 6, 6])[0]

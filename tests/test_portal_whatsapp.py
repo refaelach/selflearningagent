@@ -467,6 +467,24 @@ def test_files_of_the_answer_are_sent_too(at, monkeypatch):
     assert "Report.xlsx is too big" in g.texts()[-1]
 
 
+def test_a_screenshot_arrives_as_a_picture_also_in_a_group(at, monkeypatch):
+    o, g, eid, web = at
+    connect(o, g, web, eid)
+    says(o)
+    room(o, g, web, "Noa, hi")
+    name = o.folders.own(o.store.employee(eid)).add("ynet.co.il.jpg", b"\xff\xd8\xff")
+    for where in (o.store.employee(eid)["account"], IN_ROOM):
+        g.sent.clear()
+        mid = o.store.say(eid, "employee", "Here it is", room=where)
+        o.store.finish(mid, "Here it is", "done", [])
+        with monkeypatch.context() as m:
+            m.setattr(o.store, "message", lambda *a: {"id": mid, "room": where, "who": "employee", "text": "Here it is", "status": "done", "files": [f"@{eid}/{name}"]})
+            o.whatsapp.tell(eid, mid)
+            turn(o)
+        sent = [x["media"] for x in g.sent if x.get("media")]
+        assert [(x["kind"], x["mimetype"], base64.b64decode(x["data_base64"])) for x in sent] == [("image", "image/jpeg", b"\xff\xd8\xff")], where
+
+
 def test_what_the_employee_writes_first(at):
     o, g, eid, web = at
     o.whatsapp.tell(eid, o.store.say(eid, "employee", "Nobody is connected", channel="reminder"))

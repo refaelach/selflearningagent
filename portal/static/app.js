@@ -498,6 +498,8 @@ function signUp(e) {
   if (g.said) toast(t(g.said));
 }
 const inside = f => f.replace(/^@[^/]*\//, '');      // a file's name for people: without whose folder it is in
+// A picture is seen in the chat; a press saves it.
+const shown = f => { const a = link(f), p = h('p.file', {}, a); if (/\.(jpe?g|png)$/i.test(f)) { const i = h('img', { alt: inside(f), loading: 'lazy' }); i.onload = () => a.replaceChildren(i); i.src = a.href; } return p; };
 const link = (f, name = inside(f)) => h('a', { href: `/api/files/get?path=${encodeURIComponent(f)}`, download: f.split('/').pop() }, h('bdi', {}, name));
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 // Puts the files someone picked in a folder: an employee's own, one that was shared, or 'company'. -> what they are called there
@@ -872,7 +874,7 @@ async function chat(e, paper, picked = '') {
     else if (m.status === 'mark') b.classList.add('none');       // the emoji on their message is the whole answer
     else if (m.status === 'failed' || !m.text) b.replaceChildren(t(m.text) || t('This answer was lost. Please ask again.'));
     else if (m.who === 'person') b.replaceChildren(...typed(m.text));
-    else { const x = rich(m.text); b.replaceChildren(...x, ...(m.files || []).map(f => h('p.file', {}, link(f))), ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(words).join('\n\n'))])); }
+    else { const x = rich(m.text); b.replaceChildren(...x, ...(m.files || []).map(f => shown(f)), ...(x.some(y => y.className === 'draft') || m.text.length < 160 || m.status === 'coming' ? [] : [copy(() => x.map(words).join('\n\n'))])); }
     return b;
   };
   const bubble = m => {

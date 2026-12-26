@@ -72,7 +72,7 @@ TOOLS = [
      {"steps": {"type": "array", "items": _step, "minItems": 1, "maxItems": STEPS}}, ["steps"]),
     ("look_at_website", "The page that is open, once more: as it is now, a part of the picture from closer, the next part of its words, or the picture kept in your folder, for somebody who wants to see it.",
      {"part": {"type": "integer", "description": "2 for the next part, and so on."}, "closer": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[left, top, right, bottom] in the last picture: this part, large. For small letters. Places for the next step still count in the whole picture."},
-      "picture": {"type": "boolean", "description": "Also keep the picture in your folder."}}, []),
+      "picture": {"type": "boolean", "description": "Also keep the picture in your folder, as a file for somebody who asks for a screenshot."}}, []),
     ("save_login", "Asks the person here for a user name and a password that you need on a website: a card opens, they fill it in, and you go on. Also when a login is wrong or has changed. They never write a password in the chat.",
      {"site": {"type": "string", "description": "The address of the page where you have to log in, as it is open now."}}, ["site"]),
     ("saved_logins", "For which websites you have a login, and with which user name.", {}, [])]
@@ -392,13 +392,19 @@ class Browser:
     def free(self, eid: str) -> bool:
         return self.store.may(eid, "web") == "always" and eid not in self.google.heard
 
+    @staticmethod
+    def named(got: dict) -> str:
+        """The file of a screenshot is called after its website: ynet.co.il.jpg."""
+        host = (urlsplit(str((got.get("view") or got).get("url") or "")).hostname or "").removeprefix("www.")
+        return (re.sub(r"[^\w.-]", "", host)[:60] or "website") + ".jpg"
+
     def told(self, e: dict, s: Session, got: dict, part=None, keep: bool = False) -> tuple:
         """What the browser said, for the employee to read."""
         if got.get("broken"):
             self.shut(lambda key, x: x is s)
             raise Not(BROKEN)
         top, folder = [], None
-        for f in [*got.get("files", []), *([{"name": "website.jpg", "data": got["picture"]}] if keep and got.get("picture") else [])]:
+        for f in [*got.get("files", []), *([{"name": self.named(got), "data": got["picture"]}] if keep and got.get("picture") else [])]:
             folder = folder or self.google.folders.own(e)
             try:
                 if "data" not in f:

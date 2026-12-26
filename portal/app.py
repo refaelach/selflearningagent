@@ -32,6 +32,7 @@ STATIC = Path(__file__).with_name("static")
 COOKIE = "portal"
 OURS = "manage"                     # our own login, for portal/house.py: sent to no other address
 PEOPLE = 30                         # who can log in to one company
+PICTURES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png"}      # these the chat shows; every other file is only ever saved
 HEADERS = {"Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data:; "
                                       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
@@ -295,7 +296,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             with f:
                 while part := f.read(1 << 16):
                     yield part
-        return StreamingResponse(parts(), media_type="application/octet-stream", headers={
+        return StreamingResponse(parts(), media_type=PICTURES.get(path.lower().rsplit(".", 1)[-1], "application/octet-stream"), headers={
             "Content-Length": str(os.fstat(f.fileno()).st_size),
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(path.split('/')[-1], safe='')}"})
 
