@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from portal import hire, knowledge as k, outside, voice
+from portal import hire, internet, knowledge as k, outside, voice
 from portal.books import OURS as BOOKS
 from portal.brain import BrainError, Shape
 from portal.store import chat_of
@@ -151,9 +151,11 @@ class GatewayError(Exception):
 
 
 def request(url: str, key: str, method: str, path: str, body: dict = None, raw: bool = False):
-    """One call to the gateway. The key never goes anywhere else: no other address is followed."""
+    """One call to the gateway. The key never goes anywhere else: no other address is followed, and none inside our own network is called."""
     import httpx
     try:
+        at = httpx.URL(url)
+        internet.public(at.host, at.port or 443)
         with httpx.Client(timeout=httpx.Timeout(35, connect=8), follow_redirects=False) as c, \
                 c.stream(method, url + path, headers={"Authorization": f"Bearer {key}"}, json=body) as r:
             got = bytearray()
@@ -168,7 +170,7 @@ def request(url: str, key: str, method: str, path: str, body: dict = None, raw: 
             except (ValueError, KeyError, TypeError):
                 code = ""
             raise GatewayError(r.status_code, code)
-    except (httpx.HTTPError, ValueError) as e:
+    except (httpx.HTTPError, httpx.InvalidURL, internet.Closed, ValueError) as e:
         raise GatewayError(0, type(e).__name__) from e
 
 
@@ -256,27 +258,47 @@ class WhatsApp:
 
     def stock(self, url: str, number: str) -> dict:
         """A new number, from us alone. -> its line, and the word of the one-time page where its secrets go in."""
-        url, number = url.strip().rstrip("/"), re.sub(r"[\s()+-]", "", number)
-        if not self.office.google.on or not re.fullmatch(r"https://[\w.-]+(:\d+)?", url, re.A) or not re.fullmatch(r"[1-9]\d{7,14}", number, re.A):
-            raise ValueError("A line needs an https address and a number with its country code.")
+        url, number = self.right(url, number)
         line, word = secrets.token_hex(8), secrets.token_urlsafe(24)
         self.store.add_line(line, number, url, _hash(word))
         return {"line": line, "word": word}
+
+    def right(self, url: str, number: str) -> tuple:
+        url, number = url.strip().rstrip("/"), re.sub(r"[\s()+-]", "", number)
+        if not self.office.google.on or not re.fullmatch(r"https://[\w.-]+(:\d+)?", url, re.A) or not re.fullmatch(r"[1-9]\d{7,14}", number, re.A):
+            raise ValueError("A line needs an https address and a number with its country code.")
+        return url, number
+
+    def bring(self, eid: str, url: str, number: str, key: str, secret: str) -> None:
+        """A company's admin brings a number for this employee, with its secrets: it is theirs alone, and never goes in stock."""
+        url, number = self.right(url, number)
+        sealed = self.checked(url, key, secret)
+        if not self.store.own_line(secrets.token_hex(8), eid, number, url, sealed):
+            raise ValueError("This number already works here.")
+        self.wake.set()
+
+    def leave(self, eid: str) -> None:
+        self.store.drop_own_line(eid)
 
     def new_line(self, word: str):
         """The line whose secrets this word lets in; None when it was used, or is too old."""
         return self.store.line_for(_hash(word), time.time() - WORD_FOR)
 
     def set_secrets(self, word: str, key: str, secret: str) -> None:
-        line, key, secret = self.new_line(word), key.strip(), secret.strip()
+        line = self.new_line(word)
+        self.store.line_ready(line["id"], self.checked(line["url"], key, secret))
+        self.wake.set()
+
+    def checked(self, url: str, key: str, secret: str) -> str:
+        """Does the service know this key? -> both secrets, locked."""
+        key, secret = key.strip(), secret.strip()
         if not 8 <= len(secret) <= 500 or not 8 <= len(key) <= 500 or not (key + secret).isascii():
             raise ValueError("One of the secrets is not complete.")
         try:
-            self.ask(line["url"], key, "GET", "/v1/session")
+            self.ask(url, key, "GET", "/v1/session")
         except GatewayError as e:
             raise ValueError("The WhatsApp service did not accept this key." if e.status in (401, 403) else "The WhatsApp service did not answer. Try again.") from e
-        self.store.line_ready(line["id"], self.office.google._seal({"key": key, "secret": secret}))
-        self.wake.set()
+        return self.office.google._seal({"key": key, "secret": secret})
 
     def secret(self, line: str) -> str:
         """What the messages of this line are signed with; "" when there is no such line."""

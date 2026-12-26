@@ -39,8 +39,11 @@ READY = "Prepared. It is NOT done yet: it waits under your message, with everyth
 UNREAD = "The person has not allowed you to read this yet. You did NOT read it. The page asks them; you don't."
 FULL = "Too much is waiting already. It was NOT done and does not wait."
 DRIVE = "https://www.googleapis.com/drive/v3/files"
-PERSON = "+person"                         # after an employee's id: the connection to the person's calendar
-PERSON_SCOPES = {"calendar": SCOPES["calendar"]}
+PERSON = "+person"                         # after an employee's id: the connection to the person's own calendar and mailbox
+PERSON_SCOPES = {"calendar": SCOPES["calendar"], "mail": ["gmail.readonly"]}      # in the mailbox Google itself allows nothing but reading
+LOOKS = {"search_threads", "get_thread", "get_message", "list_labels"}             # what there is to do in it
+WHOSE = {"calendar": ("calendar", "of the person you look after it for."), "mail": ("mailbox", "of the person you work for, only to read.")}
+NOT_HERE = ("You did NOT look: this mailbox is open only in the private chat of the person it belongs to. Say so in one line, and tell nothing about what is in it.")
 WAIT = 600                                  # seconds a question stays open
 MOST = 60_000                               # letters of one answer from Google that the employee gets
 
@@ -101,6 +104,7 @@ class Google:
         self.heard = set()                                 # employees whose answer now rests on what others wrote in a group
         self.later = {}                                    # employee -> what it prepares while nobody is in the chat
         self.limited = lambda eid: False                   # is it talking with someone who may not use it to get at emails, meetings and shared files? The office says so
+        self.alone_with = lambda eid: ""                   # whose private chat is it in now? The office says so
         self.clock = None                                  # its plans (portal/clock.py): the office puts it here
         self.internet = internet.Internet(store, settings)
         self.books = books.Books(store, self)               # invoices and expenses, in the company's own account
@@ -139,13 +143,13 @@ class Google:
             raise GoogleError("The client ID ends with .apps.googleusercontent.com, and the secret is next to it.")
         self.store.set_google_app(self._seal({"id": cid, "secret": secret, "word": self.settings.google_setup}))
 
-    def begin(self, eid: str, account: str, back: str, person: bool = False, then: str = "tools") -> str:
-        """-> the address at Google where someone says yes. person: for the calendar of the person, not for the
-        employee's own account. then: the page to come back to."""
+    def begin(self, eid: str, account: str, back: str, person: bool = False, then: str = "tools", by: str = "") -> str:
+        """-> the address at Google where someone says yes. person: for the calendar and the mailbox of the person, not for the
+        employee's own account. then: the page to come back to. by: who presses."""
         state, proof = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
         with self.lock:
             self.begun = {s: b for s, b in self.begun.items() if b[4] > time.time()}
-            self.begun[state] = (eid, account, back, proof, time.time() + 900, person, then)
+            self.begun[state] = (eid, account, back, proof, time.time() + 900, person, by, then)
         return AUTH + "?" + urllib.parse.urlencode({
             "client_id": self.client()["id"], "redirect_uri": back, "response_type": "code", "state": state,
             "scope": " ".join(["openid", "email", *dict.fromkeys(SCOPE + s for some in (PERSON_SCOPES if person else SCOPES).values() for s in some)]),
@@ -159,7 +163,7 @@ class Google:
         return b if b and b[1] == account and b[4] > time.time() else None
 
     def finish(self, begun: tuple, code: str) -> None:
-        eid, account, back, proof, _, person, _ = begun
+        eid, account, back, proof, _, person, by, _ = begun
         key = eid + PERSON if person else eid
         app = self.client()
         got = post(TOKEN, {"grant_type": "authorization_code", "code": code, "redirect_uri": back, "code_verifier": proof,
@@ -178,7 +182,7 @@ class Google:
         except (KeyError, IndexError, ValueError):
             email = ""
         old = self.store.connection(key)
-        self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app}))
+        self.store.connect(key, email, can, self._seal({"refresh": got["refresh_token"], **app, "by": by}))
         self.forget(eid)
         self._revoke(old)
 
@@ -217,12 +221,12 @@ class Google:
         self.forget(eid)
         self._revoke(c)
 
-    def calendars(self, eid: str) -> dict:
-        """{address: connection}: its own calendar, and the one it looks after."""
+    def accounts(self, eid: str, app: str) -> dict:
+        """{address: connection}: its own calendar or mailbox, and that of the person it works for."""
         out = {}
         for key in (eid + PERSON, eid):            # the same account twice: then it is its own
             c = self.store.connection(key)
-            if c and c["status"] == "on" and "calendar" in c["can"]:
+            if c and c["status"] == "on" and app in c["can"]:
                 out[c["email"] or ("own" if key == eid else "theirs")] = key
         return dict(reversed(out.items()))
 
@@ -286,9 +290,9 @@ class Google:
             if work is not None:
                 self.later[eid] = work
 
-    def powers(self, eid: str, can: list) -> dict:
-        """For the Tools page: what a person can allow, and what they have."""
-        return {p: "always" if self.store.may(eid, p) == "always" else "ask" for p, apps in WHERE.items() if set(apps) & set(can)}
+    def powers(self, eid: str, can: list, reads: bool = False) -> dict:
+        """For the Tools page: what a person can allow, and what they have. reads: also the person's own mailbox."""
+        return {p: "always" if self.store.may(eid, p) == "always" else "ask" for p, apps in WHERE.items() if set(apps) & set(can) or reads and p == "read"}
 
     def allow(self, eid: str, power: str, how: str) -> None:
         if power not in WHERE or how not in ("always", "ask"):
@@ -398,8 +402,8 @@ class Google:
             return have[0]
         own = self.store.connection(eid)
         can = [(a, eid) for a in SERVERS if a in own["can"]] if own and own["status"] == "on" else []
-        calendars = self.calendars(eid)
-        can += [("calendar", key) for key in calendars.values() if key != eid]
+        whose = {app: self.accounts(eid, app) for app in WHOSE}
+        can += [(app, key) for app, some in whose.items() for key in some.values() if key != eid]
         from mcp_types import Tool
         out, down, why = {}, [], []
 
@@ -433,8 +437,10 @@ class Google:
             if other := sorted(t.name for t in theirs or [] if t.name not in KNOWN[server]):
                 print(f"google {server}: not offered: {', '.join(other)}", flush=True)
             for t in theirs or []:
+                if key != eid and server == "mail" and t.name not in LOOKS:
+                    continue
                 if t.name in KNOWN[server] and (t.name != "download_file_content" or self.settings.computer):
-                    out[t.name] = (server, self._ours(t, list(calendars) if server == "calendar" else []))
+                    out[t.name] = (server, self._ours(t, self._which(eid, server, t.name, whose), server))
         if "share_file" in out:
             out["stop_sharing"] = ("drive", Tool(name="stop_sharing", description=ABOUT["stop_sharing"] + note("stop_sharing"), input_schema=STOP))
         with self.lock:
@@ -449,7 +455,13 @@ class Google:
             raise GoogleError("Google refuses: " + self.trouble[eid])
         return out
 
-    def _ours(self, tool, whose: list = ()):
+    @staticmethod
+    def _which(eid: str, server: str, tool: str, whose: dict) -> list:
+        """The addresses to choose from. In a mailbox that is not its own, the employee can only read."""
+        some = whose.get(server, {})
+        return list(some) if server == "calendar" or tool in LOOKS and set(some.values()) - {eid} else []
+
+    def _ours(self, tool, whose: list = (), server: str = ""):
         """Files go by name: the employee can't type out what is in one."""
         from mcp_types import Tool
         schema = json.loads(json.dumps(tool.input_schema))
@@ -473,8 +485,8 @@ class Google:
             props["file"] = {"type": "string", "description": "Instead of textContent: the path of a file on your computer, like /private/list.xlsx, to put "
                              "in Drive. Word, Excel and PowerPoint files become Google files, unless disableConversionToGoogleType is true."}
         if whose:
-            props["whose"] = {"type": "string", "enum": whose, "description": "Whose calendar. " + " ".join(
-                f"{w}: {'your own.' if n == 0 and len(whose) > 1 else 'of the person you look after it for.' if n else 'the only one.'}"
+            props["whose"] = {"type": "string", "enum": whose, "description": f"Whose {WHOSE[server][0]}. " + " ".join(
+                f"{w}: {'your own.' if n == 0 and len(whose) > 1 else WHOSE[server][1] if n or server == 'mail' else 'the only one.'}"
                 for n, w in enumerate(whose))}
         schema["required"] = [r for r in schema.get("required", []) if r in props] + (["whose"] if len(whose) > 1 else [])
         about = ABOUT.get(tool.name) or (tool.description or "")[:4500]
@@ -496,11 +508,13 @@ class Google:
         if extra := sorted(set(args) - set(tool.input_schema.get("properties", {}))):
             return f"Unknown: {', '.join(extra)}.", True
         send, key = dict(args), eid
-        if server == "calendar":
-            calendars, whose = self.calendars(eid), send.pop("whose", None)
-            if whose not in calendars and (whose or len(calendars) != 1):
-                return f"Say whose calendar: {' or '.join(calendars)}.", True
-            key = calendars[whose] if whose else next(iter(calendars.values()))
+        if "whose" in tool.input_schema.get("properties", {}):
+            some, whose = self.accounts(eid, server), send.pop("whose", None)
+            if whose not in some and (whose or len(some) != 1):
+                return f"Say whose {WHOSE[server][0]}: {' or '.join(some)}.", True
+            key = some[whose] if whose else next(iter(some.values()))
+            if server == "mail" and key != eid and not self._its_owner(eid, key):
+                return NOT_HERE, True
         if files := send.pop("files", None):
             send["attachments"] = await asyncio.to_thread(self._files, eid, files)
         if (name in FILE or name == "create_file") and reaches_out(args):
@@ -611,6 +625,11 @@ class Google:
             return self.store.made(eid, str(args.get("fileId")))
         return (name == "share_file" and self._person(eid) == str(args.get("emailAddress")).lower()
                 and args.get("role") in ("reader", "commenter", "writer") and await self._private(eid, args.get("fileId")))
+
+    def _its_owner(self, eid: str, key: str) -> bool:
+        """Is the employee with whoever connected this mailbox, and with nobody else? Not in a group, not with another manager, and not because an email came in."""
+        by, work = self._open((self.store.connection(key) or {}).get("secret") or "").get("by"), self.later.get(eid)
+        return bool(by) and self.alone_with(eid) == by and (work is None or work.asked)
 
     def _person(self, eid: str) -> str:
         return ((self.store.connection(eid + PERSON) or {}).get("email") or "").lower()

@@ -191,6 +191,42 @@ def test_a_new_number_is_put_in_stock_by_us(tmp_path, monkeypatch):
     o.close()
 
 
+def test_a_company_brings_a_number_for_its_employee(tmp_path, monkeypatch):
+    """WhatsApp is there for every employee: each with a number and secrets of their own."""
+    g = Gateway()
+    monkeypatch.setattr(w.WhatsApp.__init__, "__defaults__", (g,))
+    o = office(tmp_path, key="k" * 32)
+    eid, other = hired(o), hired(o)
+    with TestClient(create(o, watch=False)) as web:
+        def bring(e=eid, **b):
+            web.cookies.set("portal", o.store.log_in(o.store.employee(e)["account"]))
+            return web.post(f"/api/employees/{e}/whatsapp/number", json={"url": "https://gateway.example", "number": "+972 50-000-0001", "key": KEY, "secret": SECRET, **b})
+        assert "accept this key" in bring(key="another-key").json()["error"] and bring(url="http://gateway.example").status_code == 400 == bring(secret="x").status_code
+        assert o.store.line_of(eid) is None and bring().status_code == 200
+        seen = web.get(f"/api/employees/{eid}")
+        line = o.store.line_of(eid)["id"]
+        assert seen.json()["whatsapp"]["number"] == NUMBER and seen.json()["whatsapp"]["hook"] == f"http://testserver/api/whatsapp/{line}"
+        assert KEY not in seen.text and SECRET not in seen.text
+        assert bring(number="+972500000002").status_code == 400                                    # she has one
+        assert bring(other).status_code == 400 == bring(other, number="+972500000002").status_code   # nor can another company take it
+        assert web.post(f"/api/employees/{eid}/whatsapp/number", json={"action": "remove"}).status_code != 200 and o.store.line_of(eid)
+        assert web.get(f"/api/employees/{other}").json()["whatsapp"] is None and o.store.free_line() is None
+        assert deliver(web, g.message(MAYA, seen.json()["whatsapp"]["text"]), line=line) == 200
+        turn(o)
+        assert o.store.phone(eid)["line"] == line
+        assert bring(action="remove").status_code == 200 and not o.store.line_of(eid) and not o.store.phone(eid)
+        assert bring().status_code == 200
+        o.let_go(eid)
+        assert o.store.all_lines() == []                                                           # not in stock for the next company
+    o.close()
+
+
+def test_a_service_inside_our_own_network_is_never_called():
+    for at in ("https://127.0.0.1", "https://169.254.169.254", "https://localhost:8000"):
+        with pytest.raises(w.GatewayError):
+            w.request(at, KEY, "GET", "/v1/session")
+
+
 # ---- whose phone it is ----
 
 def test_nobody_to_ask_so_a_stranger_gets_no_answer_and_is_not_kept(at):
@@ -738,7 +774,8 @@ def test_an_answer_that_a_restart_cut_off(at):
     assert "cut off" in g.texts()[0] and not o.store.owed()
 
 
-def test_the_call_itself():
+def test_the_call_itself(monkeypatch):
+    monkeypatch.setattr(w.internet, "public", lambda host, port: host)          # the pretend service is on this machine
     seen = []
 
     class There(BaseHTTPRequestHandler):

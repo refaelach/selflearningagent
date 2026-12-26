@@ -96,7 +96,8 @@ A web page where a company tells about itself once (three questions), then hires
 **Google** (`portal/google.py`, `portal/google_apps.py`): email, calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts, through
 Google's own MCP servers for Workspace. An employee has a Google account of its own (a normal user that the company adds in
 Google Admin), connected right after hiring or on the Tools page. Besides that the person it works for can connect their
-calendar, and only that. They only sign in at Google. There is one Google app for the whole product: we enter
+own email and calendar, with one button. In that mailbox the employee can only read (Google itself allows no more), and only in the private chat of whoever
+connected it: not in a group, not for another manager, and not because an email came in. They only sign in at Google. There is one Google app for the whole product: we enter
 it once, on a page with a one-time link (`PORTAL_GOOGLE_SETUP`). Until then customers see email and calendar as coming soon.
 Hermes never gets the Google keys: it talks to a gate in the portal, on this machine only. Reading, drafts, tasks and new files
 (private until shared) go through, and so do changes in a file that the employee made and only the person it works for can open too, and
@@ -142,6 +143,7 @@ number of their own, for every customer. One number = one copy of the gateway se
 WhatsApp can ban it, and it sends up to 200 messages a day).
 - A new number: `POST /staff/whatsapp {"url", "number"}` with the staff key gives a word. `/#/whatsapp-setup/<word>` takes its two secrets, once, and
   shows the address to set as the gateway's `WEBHOOK_URL`. From then on the number is in stock, and the first employee someone connects gets it.
+- A company can also bring its own number: an admin fills in the number, the gateway's address and its two secrets on the employee's Channels page. It is that employee's alone, and is deleted with them.
 - A customer presses Connect and sends the code that is already written: that connects the phone. After that, whoever stands on the Users page with a phone is known by it, with their role, without a code.
 - **Anyone else who writes** (`portal/outside.py`) gets help with everyday things, from the model alone, without tools. Each line the employee knows is judged once: only what a
   business tells every customer is given to it, so what managers said and personal matters are not there to be talked out of it. What needs more goes to a manager

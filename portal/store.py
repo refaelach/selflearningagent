@@ -85,7 +85,7 @@ create table if not exists judged(employee text not null, line text not null, ok
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
-JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "did", "files", "report", "before", "shared", "skills", "can", "what", "days"}
+JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "did", "files", "report", "before", "shared", "skills", "can", "their_can", "what", "days"}
 
 
 def _row(r) -> dict:
@@ -119,7 +119,7 @@ class Store:
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
-                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("people", "role", "admin"),
+                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("people", "role", "admin"),
                                          ("invites", "role", "admin"), ("people", "phone", ""), ("invites", "phone", ""), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
@@ -476,7 +476,7 @@ class Store:
 
     # An employee always comes with what its whole company knows.
     WHO = ("select e.*, a.shared, a.company, a.email as company_email, c.email as google_email, c.can, c.status as google, "
-           "t.email as their_email, t.status as their_calendar, b.status as books "
+           "t.email as their_email, t.status as their_calendar, t.can as their_can, b.status as books "
            "from employees e join accounts a on a.id=e.account left join connections c on c.employee=e.id "
            "left join connections t on t.employee=e.id||'+person' left join connections b on b.employee=e.account||'+books' ")
 
@@ -510,7 +510,8 @@ class Store:
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
             self._db.execute("delete from folders where owner=?", (eid,))
-            self._db.execute("update lines set employee='' where employee=?", (eid,))           # the number goes back in stock
+            self._db.execute("delete from lines where employee=? and own!=''", (eid,))          # a number that the company brought is never anybody else's
+            self._db.execute("update lines set employee='' where employee=?", (eid,))           # one of ours goes back in stock
             self._db.execute("delete from employees where id=?", (eid,))
 
     # ---- shared folders (portal/folders.py) ----
@@ -560,6 +561,18 @@ class Store:
     def add_line(self, id: str, number: str, url: str, word: str) -> None:
         """A number, not yet working: its secrets are still to come."""
         self._do("insert into lines(id,number,url,word,created) values(?,?,?,?,?)", id, number, url, word, time.time())
+
+    def own_line(self, id: str, eid: str, number: str, url: str, sealed: str) -> bool:
+        """A number that the company brought for this employee. -> False when the employee has one, or this one already works here."""
+        with self._lock, self._db:
+            return self._db.execute("insert into lines(id,number,url,sealed,employee,own,created) select ?,?,?,?,?,'1',? where not exists(select 1 from lines where employee=? or sealed!='' and (url=? or number=?))",
+                                    (id, number, url, sealed, eid, time.time(), eid, url, number)).rowcount > 0
+
+    def drop_own_line(self, eid: str) -> None:
+        with self._lock, self._db:
+            for r in self._db.execute("select id from lines where employee=? and own!=''", (eid,)).fetchall():
+                self._db.execute("delete from phones where line=?", (r["id"],))
+                self._db.execute("delete from lines where id=?", (r["id"],))
 
     def line(self, id: str):
         return self._one("select * from lines where id=?", id)

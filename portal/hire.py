@@ -167,12 +167,12 @@ def files(e: dict, settings, work: str) -> dict:
     """Every file Hermes needs for this employee: {path in its home: text}."""
     p = e["profile"]
     return {
-        "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e)), e.get("internet", True), e.get("books") == "on"),
+        "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on"),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
-                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on"),
+                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail")),
         **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
-        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e)), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),
+        "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),
         ".no-bundled-skills": "",          # Hermes's own skills are for programmers
     }
 
@@ -203,9 +203,9 @@ def works_with_google(e: dict) -> list:
     return e.get("can") or [] if e.get("google") == "on" else []
 
 
-def looks_after(e: dict) -> str:
-    """Whose calendar this employee looks after, besides its own; "" when nobody's."""
-    return (e.get("their_email") or "the person you work for") if e.get("their_calendar") == "on" else ""
+def looks_after(e: dict, app: str = "calendar") -> str:
+    """Whose calendar this employee looks after, or (app: "mail") whose mailbox it can read, besides its own; "" when nobody's."""
+    return (e.get("their_email") or "the person you work for") if e.get("their_calendar") == "on" and app in (e.get("their_can") or []) else ""
 
 
 # Where anyone can have an address: a company can't give out new ones there.

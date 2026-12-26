@@ -324,7 +324,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             return office.let_go(e["id"])
         if request.method != "GET":
             raise Refused(403, "Only an admin can do this.")
-        mine = {"rooms": office.chats(e, person), "whatsapp": office.whatsapp.view(e, person) if e["status"] == "working" else None}
+        mine = {"rooms": office.chats(e, person), "whatsapp": number_of(request, e, person, admin) if e["status"] == "working" else None}
         if not admin:
             return {**card(e), **mine}
         return {**card(e), **mine, "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
@@ -388,6 +388,19 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def phone(request, body, account, e):
         office.whatsapp.disconnect(e["id"], account["person"])
 
+    def own_number(request, body, account, e):
+        """An admin brings a WhatsApp number for this employee, with the secrets of whoever runs it; or takes it away."""
+        if e["status"] != "working":
+            raise ValueError("This can't be done right now.")
+        if body.get("action") == "remove":
+            return office.whatsapp.leave(e["id"])
+        office.whatsapp.bring(e["id"], *(str(body.get(f, ""))[:600] for f in ("url", "number", "key", "secret")))
+
+    def number_of(request, e, person: str, admin: bool):
+        """For the Channels page. An admin also sees where the service has to send what comes in, when the company brought the number itself."""
+        got, line = office.whatsapp.view(e, person), store.line_of(e["id"])
+        return {**got, "hook": way_back(request).replace("google/callback", f"whatsapp/{line['id']}")} if got and admin and line and line["own"] else got
+
     def strangers(request, body, account, e):
         """Does the employee answer people from outside who write to its number?"""
         store.update(e["id"], strangers="1" if body.get("on") is True else "")
@@ -419,9 +432,9 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return {"status": e["google"], "email": e["google_email"], "checking": checking,
                 "yours": bool(e["google_email"]) and e["google_email"].lower() in (e["company_email"].lower(), (e["their_email"] or "").lower()),
                 "can": hire.works_with_google(e), "down": office.google.down.get(e["id"], []), "trouble": office.google.trouble.get(e["id"], ""), "said": said.pop(e["id"], ""),
-                "powers": office.google.powers(e["id"], hire.works_with_google(e) + ["calendar"] * bool(hire.looks_after(e))),
+                "powers": office.google.powers(e["id"], hire.works_with_google(e) + ["calendar"] * bool(hire.looks_after(e)), bool(hire.looks_after(e, "mail"))),
                 "like": hire.address((e["profile"] or e["answers"]).get("name", ""), e["company_email"]),
-                "theirs": {"status": e["their_calendar"], "email": e["their_email"]}}
+                "theirs": {"status": e["their_calendar"], "email": e["their_email"], "can": e["their_can"] or []}}
     said = {}                                  # what went wrong while connecting: the page says it once
 
     def way_back(request) -> str:
@@ -439,7 +452,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if what == "disconnect":
             return office.disconnected(e["id"], body.get("whose") == "theirs")
         return {"go": office.google.begin(e["id"], account["id"], way_back(request), body.get("whose") == "theirs",
-                                          "email" if body.get("then") == "email" else "tools")}
+                                          "email" if body.get("then") == "email" else "tools", account["person"])}
 
     def google_app(request, body, account, e):
         """For us, once: the product's own Google app, through a link that ends when it has been used."""
@@ -626,6 +639,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/internet", api(internet), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),
         Route(one + "/whatsapp/off", api(phone, user=True), methods=["POST"]),
+        Route(one + "/whatsapp/number", api(own_number), methods=["POST"]),
         Route(one + "/whatsapp/strangers", api(strangers), methods=["POST"]),
         Route("/api/whatsapp/setup", api(whatsapp_setup, public=True), methods=["POST"]),
         Route("/api/whatsapp/{line}", webhook, methods=["POST"]),

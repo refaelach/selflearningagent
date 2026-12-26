@@ -376,7 +376,7 @@ const know = (first, paper) => redraw(first, paper, (e, reload) => {
 // Every tool: its name, what it is for, and something to ask for that shows it.
 const TOOLS = {
   google: ['{name}’s email and Google', 'Email, calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts', 'What came in by email today?', 'Make a Google sheet for our petty cash'],
-  calendar: ['Your calendar', 'Sees your meetings and arranges new ones', 'What do I have this week?', 'Find me a free hour on Tuesday'],
+  calendar: ['Your email and calendar', 'Finds things in your email, and arranges your meetings', 'Which emails are waiting for my answer?', 'What do I have this week?'],
   books: ['iFreelance', 'Invoices, receipts and expenses', 'Who hasn’t paid yet?', 'Make a price quote for a customer'],
   files: ['Files', 'Opens yours, and makes Word, Excel and PDF files', 'Make an Excel file for tracking expenses', 'Go over the last file I added and tell me what matters'],
   internet: ['Internet', 'Prices, exchange rates, laws and opening hours', 'What is the dollar rate today?'],
@@ -401,11 +401,12 @@ const choices = (e, powers, where, ...more) => Object.keys(powers).length > 0 &&
     } }), h('span', {}, t(text, e))))))), more];
 // How every tool is doing: needs = only a person can put it right; on; add = there to be connected.
 const lacks = g => GOOGLE_APPS.filter(k => !g.can.includes(k));
+const half = g => !g.theirs.can.includes('mail') ? 'Calendar only' : !g.theirs.can.includes('calendar') && 'Email only';       // the person left one of the two out
 function standing(e) {
   const g = e.google, b = e.books, broken = g && !g.checking ? g.down : [], busy = g?.checking && 'Checking';
   const state = (id, status, wrong, word) => ({ id, group: status === 'ended' || wrong ? 'needs' : status === 'on' ? 'on' : 'add', word: status === 'ended' ? 'Connect again' : wrong || word || (status === 'on' ? 'On' : 'Connect') });
   return [g && state('google', g.status, g.status === 'on' && (g.yours ? 'Wrong address' : lacks(g).length ? 'Something is missing' : broken.some(x => x !== 'theirs') && 'Google says no'), g.status === 'on' && busy),
-    g && state('calendar', g.theirs.status, g.theirs.status === 'on' && broken.includes('theirs') && 'Google says no', g.theirs.status === 'on' && busy),
+    g && state('calendar', g.theirs.status, g.theirs.status === 'on' && broken.includes('theirs') && 'Google says no', g.theirs.status === 'on' && (busy || half(g))),
     b && state('books', b.status), me.computer && state('files', 'on'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'),
     state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
 }
@@ -424,12 +425,15 @@ const PAGES = {
       choices(e, g.powers, 'google', g.powers.send && h('p', {}, t('When it starts with an email that came in, only an answer to whoever wrote goes out alone. Anything else waits for your yes.'))),
       h('.row.last', {}, unlink(e, 'own', t('Disconnect Google? {name} will no longer have email, files or a calendar.', e), route))];
   },
-  calendar(e) {                                  // the calendar of the person they work for
-    const g = e.google, mine = g.theirs, { meet, cancel } = g.powers;
-    if (mine.status !== 'on') return [h('p', {}, t(mine.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : '{name} keeps it for you, like a personal assistant. Only the calendar: your email stays yours.', e)),
-      h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect my calendar')))];
-    return [h('p', {}, h('bdi', {}, mine.email)), g.trouble && !g.checking && g.down.includes('theirs') && refused(e), choices(e, meet ? { meet, cancel } : {}, 'google'),
-      h('.row.last', {}, unlink(e, 'theirs', t('Disconnect your calendar? {name} will no longer see it.', e), route))];
+  calendar(e) {                                  // the mailbox and the calendar of the person they work for: one connection
+    const g = e.google, mine = g.theirs, { read, meet, cancel } = g.powers, mail = mine.can.includes('mail'), dates = mine.can.includes('calendar');
+    if (mine.status !== 'on') return [h('p', {}, t(mine.status === 'ended' ? 'The connection to Google has ended. Connect again to go on.' : '{name} finds things in your email and keeps your calendar, like a personal assistant. In your email {name} can only read, and only you can ask about it.', e)),
+      h('.row', {}, toGoogle(e, 'theirs', 'tools', t('Connect my email and calendar')))];
+    return [h('p', {}, h('bdi', {}, mine.email)), g.trouble && !g.checking && g.down.includes('theirs') && refused(e),
+      half(g) && [h('p', {}, t(mail ? 'Your calendar isn’t connected yet.' : '{name} sees only your calendar, not your email. Connect again and tick everything.', e)), h('.row', {}, toGoogle(e, 'theirs', 'tools', t(mail ? 'Add my calendar' : 'Add my email')))],
+      mail && h('p', {}, t('In your email {name} can only read. Only you can ask about it, in your own chat.', e)),
+      choices(e, { ...(mail && read && { read }), ...(dates && meet && { meet, cancel }) }, 'google'),
+      h('.row.last', {}, unlink(e, 'theirs', t('Disconnect your email and calendar? {name} will no longer see them.', e), route))];
   },
   books(e) {                                     // connected once, for everyone who works here. The key goes in and never comes out again
     const b = e.books, send = body => api(`employees/${e.id}/books`, body);
@@ -457,7 +461,7 @@ function signUp(e) {
   const step = (done, title, ...rest) => h('li' + (done ? '.done' : ''), {}, h('span.mark'), h('div', {}, h('b', {}, title), ...rest));
   show(h(`.full.moving.c${e.face}`, {}, h('h1', {}, t(on ? '{name} has an email address' : '{name} needs an email address', e)), h('ol.steps.two', {},
     step(on, t('{name}’s own email', e), on ? h('p', {}, h('bdi', {}, g.email)) : [g.yours ? h('p', {}, h('bdi', {}, g.email), ' · ', notHers(e)) : newAddress(e), h('.row', {}, toGoogle(e, 'own', 'email', t('Connect {name}’s email', e)))]),
-    step(kept, t('Your calendar'), kept ? h('p', {}, h('bdi', {}, g.theirs.email)) : [h('p', {}, t('{name} keeps it for you, like a personal assistant. Only the calendar: your email stays yours.', e)), h('.row', {}, toGoogle(e, 'theirs', 'email', t('Connect my calendar'), !on))])),
+    step(kept, t('Your email and calendar'), kept ? h('p', {}, h('bdi', {}, g.theirs.email)) : [h('p', {}, t('{name} finds things in your email and keeps your calendar, like a personal assistant. In your email {name} can only read, and only you can ask about it.', e)), h('.row', {}, toGoogle(e, 'theirs', 'email', t('Connect my email and calendar'), !on))])),
     h('.row', {}, on && kept ? h('button.go', { onclick: chat }, t('Start working with {name}', e)) : h('button.link', { onclick: chat }, t(on || kept ? 'Go on without it' : 'Later'))), face(e.face)));
   if (g.said) toast(t(g.said));
 }
@@ -550,9 +554,21 @@ function channels(e, paper) {
     : [h('p', {}, t('Your own chat, from your phone. Press, and send the message that is already written.')),
       h('.row', {}, h('a.go', { href: `https://wa.me/${w.number}?text=${encodeURIComponent(w.text)}`, target: '_blank', rel: 'noopener' }, t('Connect WhatsApp'))),
       h('p', {}, t('Or from the phone itself, send this code:'), ' ', h('bdi', { dir: 'ltr' }, w.code)), theirs];
-  const state = n => n === 'Chat' || on ? 'on' : w ? 'not connected' : 'soon';
+  const send = body => api(`employees/${e.id}/whatsapp/number`, body);
+  // A number that the company brought: where its service sends what comes in, and the way out.
+  const where = () => w.hook && !on && [h('p', {}, t('First, whoever runs the WhatsApp service sets this address as WEBHOOK_URL:')), h('.setup', {}, h('code', { dir: 'ltr' }, w.hook), h('.row', {}, copy(() => w.hook)))];
+  const drop = () => w.hook && admin() && h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Remove this number? {name} will no longer be on WhatsApp.', e), t('Remove'))) act(async () => { await send({ action: 'remove' }); await route(); })(); } }, t('Remove this number')));
+  const bring = () => {                          // no number yet: an admin sets one up, with secrets of its own
+    if (!admin()) return [h('p', {}, t('{name} has no WhatsApp number yet. Someone who manages {name} can add one here.', e))];
+    const f = {}, field = (k, label, type, more) => h('label', {}, t(label), f[k] = h('input', { type, required: true, autocomplete: 'off', dir: 'ltr', ...more }));
+    return [h('p', {}, t('{name} needs a phone number of a separate WhatsApp account. The details come from whoever runs your WhatsApp service.', e)),
+      h('form', { onsubmit: act(async () => { await send(Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); await route(); toast(t('Saved')); }) },
+        field('number', 'Phone number, with country code', 'tel', { placeholder: '+972 50 000 0000' }), field('url', 'Address of the service', 'url', { placeholder: 'https://' }), field('key', 'AGENT_API_KEY', 'password'), field('secret', 'WEBHOOK_SECRET', 'password'),
+        h('p.soft', {}, t('The secrets stay locked here. Nobody sees them again, {name} included.', e)), h('button.go', {}, t('Connect WhatsApp')))];
+  };
+  const state = n => n === 'Chat' || on ? 'on' : w ? 'not connected' : 'not connected';
   paper.append(h('.sheet', {}, title, h('p', {}, t('Where you talk to {name}.', e)),
-    h('ul.big', {}, CHANNELS.map(n => h('li' + (state(n) === 'on' ? '' : '.soon'), {}, t(n), h('small', {}, t(state(n)))))), w && h('section.google.phone', {}, ...phone().filter(Boolean))));
+    h('ul.big', {}, CHANNELS.map(n => h('li' + (state(n) === 'on' ? '' : '.soon'), {}, t(n), h('small', {}, t(state(n)))))), h('section.google.phone', {}, ...(w ? [where(), phone(), drop()].flat().filter(Boolean) : bring()))));
   if (w && !on) every(3000, async () => { if ((await api('employees/' + e.id)).whatsapp?.on) { toast(t('WhatsApp is connected')); route(); return false; } });
 }
 

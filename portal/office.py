@@ -52,6 +52,7 @@ class Office:
         self.where = {}                    # the conversation each employee is in: {id: (room, person)}
         self.on, self.put = {}, set()      # the message each employee is answering: {id: message}; who put an emoji on it
         self.google.limited = lambda eid: not self.admin(self.where.get(eid, ("", ""))[1])
+        self.google.alone_with = lambda eid: (lambda room, person: person if room == person else "")(*self.where.get(eid, ("", "")))
         self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react, self.outside, self.write_outside)
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.whatsapp = whatsapp.WhatsApp(self)

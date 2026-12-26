@@ -32,10 +32,10 @@ def o(tmp_path, fake):
     o.close()
 
 
-def connect(o, eid, person=False):
+def connect(o, eid, person=False, by=""):
     account = o.store.employee(eid)["account"]
     o.google.set_client(ID, SECRET)
-    state = parse_qs(urlparse(o.google.begin(eid, account, "http://x/back", person)).query)["state"][0]
+    state = parse_qs(urlparse(o.google.begin(eid, account, "http://x/back", person, by=by)).query)["state"][0]
     o.connected(o.google.back(account, state), "code-2" if person else "code-1")
     until(lambda: (o.building.desk(eid).home / "SOUL.md").read_text().count("# Google"))
     until(lambda: not person or f"calendar of {THEIRS}" in (o.building.desk(eid).home / "work/AGENTS.md").read_text())
@@ -95,7 +95,7 @@ def test_the_way_to_google_and_back(o, fake):
         assert r.headers["location"] == f"/#/e/{eid}/tools"
         got = c.get(one).json()["google"]
         assert got == {"status": "on", "email": HERS, "can": list(APPS), "down": [], "checking": False, "trouble": "", "said": "", "yours": False, "powers": dict.fromkeys(("read", "send", "meet", "cancel", "share", "change"), "ask"),
-                       "like": "noa@example.com", "theirs": {"status": None, "email": None}}
+                       "like": "noa@example.com", "theirs": {"status": None, "email": None, "can": []}}
         again = c.get("/api/google/callback", params={"state": q["state"][0], "code": "c"}, follow_redirects=False)
         assert again.headers["location"] == "/" and fake.forms[0]["code_verifier"]       # each sign-in counts once
         everything = c.get(one).text + c.get(one + "/files").text + c.get("/api/me").text
@@ -323,10 +323,10 @@ def test_an_administrator_who_wants_every_one_asked(o, eid, fake):
 def test_two_calendars(o, eid, fake):
     fake.two = True
     connect(o, eid, person=True)
-    assert o.store.employee(eid)["their_email"] == THEIRS and o.google.calendars(eid) == {HERS: eid, THEIRS: eid + g.PERSON}
+    assert o.store.employee(eid)["their_email"] == THEIRS and o.google.accounts(eid, "calendar") == {HERS: eid, THEIRS: eid + g.PERSON}
     have = asyncio.run(o.google.tools(eid))
     assert have["list_events"][1].input_schema["properties"]["whose"]["enum"] == [HERS, THEIRS]
-    assert "whose" in have["create_event"][1].input_schema["required"] and "whose" not in have["search_threads"][1].input_schema["properties"]
+    assert "whose" in have["create_event"][1].input_schema["required"]
     assert "Call the lab" in use(o, eid, "list_events", whose=HERS)[0] and "Dr. Levi" in use(o, eid, "list_events", whose=THEIRS)[0]
     assert use(o, eid, "list_events") == (f"Say whose calendar: {HERS} or {THEIRS}.", True) == use(o, eid, "list_events", whose="dan@x.example")
     p = Person(o, eid, True)
@@ -334,14 +334,15 @@ def test_two_calendars(o, eid, fake):
     assert ["whose", THEIRS] in p.seen[0]["what"]["lines"] and p.seen[0]["what"]["about"]["summary"] == "Dr. Levi, team meeting"
     assert "whose" not in fake.did("delete_event")[0]
     o.disconnected(eid, person=True)
-    assert o.google.calendars(eid) == {HERS: eid} and o.google.connected(eid) and fake.forms[-1] == {"revoke": "refresh-2"}
+    assert o.google.accounts(eid, "calendar") == {HERS: eid} and o.google.connected(eid) and fake.forms[-1] == {"revoke": "refresh-2"}
 
 
 def test_only_the_calendar_of_the_person(o, fake):
     """Nobody made her an address yet: she looks after the calendar, and that is all she can open."""
     eid = hired(o)
     q = parse_qs(urlparse((o.google.set_client(ID, SECRET), o.google.begin(eid, o.store.employee(eid)["account"], "http://x", True))[1]).query)
-    assert "gmail" not in q["scope"][0] and "drive" not in q["scope"][0] and "calendar.events" in q["scope"][0]
+    assert "gmail.modify" not in q["scope"][0] and "gmail.readonly" in q["scope"][0] and "drive" not in q["scope"][0] and "calendar.events" in q["scope"][0]
+    fake.can = {"calendar"}                                                          # the person left the email out at Google
     connect(o, eid, person=True)
     assert set(asyncio.run(o.google.tools(eid))) == {"list_events", "get_event", "create_event", "delete_event"}
     assert "Dr. Levi" in use(o, eid, "list_events")[0]
@@ -351,11 +352,54 @@ def test_only_the_calendar_of_the_person(o, fake):
     assert o.store.connection(eid + g.PERSON) is None
 
 
+def test_the_mailbox_of_the_person(o, eid, fake):
+    """The same connection as the calendar. She can only read in it, and only for whoever connected it, in their own chat."""
+    boss = o.store.employee(eid)["account"]
+    connect(o, eid, person=True, by=boss)
+    have = asyncio.run(o.google.tools(eid))
+    assert o.google.accounts(eid, "mail") == {HERS: eid, THEIRS: eid + g.PERSON}
+    assert all(have[t][1].input_schema["properties"]["whose"]["enum"] == [HERS, THEIRS] for t in ("search_threads", "get_thread"))
+    assert "whose" not in have["send_message"][1].input_schema["properties"] and "whose" not in have["create_draft"][1].input_schema["properties"]
+    find = lambda whose=THEIRS: use(o, eid, "search_threads", query="invoices", whose=whose)
+    o.where[eid] = boss, boss
+    assert "December invoices" in find()[0] and "Gloves" in find(HERS)[0] and "whose" not in fake.did("search_threads")[0]
+    assert use(o, eid, "search_threads", query="x") == (f"Say whose mailbox: {HERS} or {THEIRS}.", True)
+    for where in (("lee", "lee"), ("group:1@g.us", boss), ("guest:972", boss), (boss, "lee"), ("", ""), ("", boss)):
+        o.where[eid] = where
+        assert find() == (g.NOT_HERE, True), where
+    o.where[eid] = boss, boss
+    o.google.alone(eid, g.Alone())                                                       # an email that came in set this off
+    assert find() == (g.NOT_HERE, True)
+    o.google.alone(eid, g.Alone(asked=True))                                             # a job that the person planned
+    assert not find()[1]
+    o.google.alone(eid)
+    assert len(fake.did("search_threads")) == 3
+    home = o.building.desk(eid).home
+    assert f"search the mailbox of {THEIRS}" in (home / "work/AGENTS.md").read_text() and "mean theirs" in (home / "SOUL.md").read_text()
+    o.disconnected(eid, person=True)
+    until(lambda: "can't see the mailbox of the person" in (home / "work/AGENTS.md").read_text())
+    assert "whose" not in asyncio.run(o.google.tools(eid))["search_threads"][1].input_schema["properties"]
+
+
+def test_only_the_mailbox_of_the_person(o, fake):
+    """She has no address of her own yet: nothing in their mailbox can go out or change, whatever Google offers."""
+    eid = hired(o)
+    boss, fake.can = o.store.employee(eid)["account"], {"mail"}
+    account = o.store.employee(eid)["account"]
+    o.google.set_client(ID, SECRET)
+    state = parse_qs(urlparse(o.google.begin(eid, account, "http://x/back", True, by=boss)).query)["state"][0]
+    o.connected(o.google.back(account, state), "code-2")
+    assert set(asyncio.run(o.google.tools(eid))) == {"search_threads", "get_thread"}
+    o.where[eid] = boss, boss
+    assert "December invoices" in use(o, eid, "search_threads", query="x")[0] and use(o, eid, "send_message", **LETTER) == (g.NONE, True)
+    assert o.google.powers(eid, [], True) == {"read": "always" if o.store.may(eid, "read") == "always" else "ask"}
+
+
 def test_one_connection_ends_and_the_other_works(o, eid, fake):
     connect(o, eid, person=True)
     o.store.connection_status(eid + g.PERSON, "ended")
     o.google.forget(eid)
-    assert "search_threads" in asyncio.run(o.google.tools(eid)) and o.google.calendars(eid) == {HERS: eid}
+    assert "search_threads" in asyncio.run(o.google.tools(eid)) and o.google.accounts(eid, "calendar") == {HERS: eid}
 
 
 def test_the_address_we_suggest():
