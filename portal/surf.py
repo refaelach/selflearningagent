@@ -24,7 +24,8 @@ SEE = r"""(from) => {
   const does = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[role=combobox],[role=textbox],[contenteditable=""],[contenteditable=true],[onclick]';
   const tidy = s => (s || '').replace(/\s+/g, ' ').trim();
   let n = from;
-  const name = el => tidy(el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(' ').map(i => i && el.getRootNode().getElementById?.(i)?.innerText).join(' ') || (el.labels && [...el.labels].map(l => l.innerText).join(' ')) || el.placeholder || (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? '' : el.innerText) || el.title || el.querySelector?.('img[alt]')?.alt || (el.type === 'submit' || el.type === 'button' ? el.value : '') || el.name || '').slice(0, 160);
+  const label = el => el.labels && [...el.labels].map(l => { const c = l.cloneNode(true); c.querySelectorAll('select,textarea,input,button,script,style').forEach(x => x.remove()); return c.textContent; }).join(' ');          // without what is chosen or written in the field itself
+  const name = el => tidy(el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(' ').map(i => i && el.getRootNode().getElementById?.(i)?.innerText).join(' ') || label(el) || el.placeholder || (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? '' : el.innerText) || el.title || el.querySelector?.('img[alt]')?.alt || (el.type === 'submit' || el.type === 'button' ? el.value : '') || el.name || '').slice(0, 160);
   const one = el => {
     const tag = el.tagName, type = (el.type || '').toLowerCase(), role = el.getAttribute('role') || '', on = el.checked ?? el.getAttribute('aria-checked') === 'true';
     el.setAttribute('data-n', ++n);
@@ -67,7 +68,8 @@ SEE = r"""(from) => {
   return [out.join('').replace(/[ \t]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').trim(), n];
 }"""
 ABOUT = r"""el => { const t = s => (s || '').replace(/\s+/g, ' ').trim(), type = (el.type || '').toLowerCase(), tag = el.tagName;
-  const near = t([el.getAttribute('aria-label'), el.labels && [...el.labels].map(l => l.innerText).join(' '), el.placeholder, el.title, /^(INPUT|SELECT|TEXTAREA)$/.test(tag) ? (/^(submit|button)$/.test(type) ? el.value : '') : el.innerText].filter(Boolean)[0]).slice(0, 120);
+  const label = el => el.labels && [...el.labels].map(l => { const c = l.cloneNode(true); c.querySelectorAll('select,textarea,input,button,script,style').forEach(x => x.remove()); return c.textContent; }).join(' ');
+  const near = t([el.getAttribute('aria-label'), label(el), el.placeholder, el.title, /^(INPUT|SELECT|TEXTAREA)$/.test(tag) ? (/^(submit|button)$/.test(type) ? el.value : '') : el.innerText].filter(Boolean)[0]).slice(0, 120);
   return { type, tag, name: near || t(el.name), ids: [el.name, el.id, el.getAttribute('role'), near, type].join(' '), fill: el.autocomplete || '', href: tag === 'A' ? el.getAttribute('href') || '' : '',
     form: el.form ? t(el.form.innerText).slice(0, 300) : '' }; }"""
 
