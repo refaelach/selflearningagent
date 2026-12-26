@@ -299,3 +299,7 @@ form.line textarea{font-size:19px;line-height:1.4}
 .customer i{justify-self:end;width:10px;height:10px;border-radius:50%;background:var(--ink)}
 .worker{display:flex;gap:16px;align-items:center;padding:12px 0;border-bottom:1px solid #e6e6e6}.worker .pic{background:var(--c);border-radius:50%;width:56px;height:56px;overflow:hidden;flex:none}.worker b{font-weight:500;font-size:19px}.worker small{display:block;color:var(--soft);font-size:15px}
 .house .wrong{color:var(--ink)!important;font-weight:500}.tests{margin-top:56px}.tests summary{cursor:pointer;color:var(--soft);min-height:44px}.hold{margin-top:44px}.hold .link{color:var(--soft)}
+
+/* the privacy page: plain text, in both languages */
+.privacy article{max-width:720px;width:100%;margin-inline:auto;padding:clamp(20px,5vh,48px) var(--pad) 56px}.privacy article+article{border-top:1px solid #e4e4e1}.privacy a{color:var(--ink);text-underline-offset:4px;overflow-wrap:anywhere}
+.privacy h2{font-size:22px;margin:36px 0 8px}.privacy h1{margin-bottom:18px}.privacy p{margin-top:10px}.privacy ul{padding-inline-start:22px;display:grid;gap:8px;margin-top:8px}.door form a.soft{display:inline-flex;align-items:center;min-height:44px;font-size:15px;text-underline-offset:4px}

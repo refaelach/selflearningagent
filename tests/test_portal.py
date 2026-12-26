@@ -1151,3 +1151,12 @@ def test_the_night_closes_what_was_done_together():
     out, done, dropped = night.apply(items, night.Review(changes=[take("k1"), take("k2")], notes=[], summary=""), ["Make a list please"], "night x",
                                      talk=["[Noa] It is all in Google Sheets now"])
     assert [i["id"] for i in out] == ["k2"] and len(done) == 1 and dropped[0]["why"] == "nobody said this"
+
+
+def test_the_privacy_page_is_open_to_anyone(tmp_path):
+    o = office(tmp_path)
+    with TestClient(create(o, watch=False)) as c:
+        r = c.get("/privacy")
+        assert r.status_code == 200 and "Limited Use" in r.text and 'id="he"' in r.text and "<script" not in r.text
+    assert "'/privacy'" in (STATIC / "app.js").read_text()                   # and there is a way to it from the first page
+    o.close()

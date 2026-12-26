@@ -617,4 +617,5 @@ const HE = {
   '{name} may look things up online': '{name} {יכולה|יכול} לחפש ברשת',
   'What is planned': 'מה מתוכנן',
   'Try it': 'אפשר לנסות',
+  'Privacy': 'פרטיות',
 };

@@ -101,7 +101,8 @@ function door(mode = 'signup') {
         field('password', t('Password'), { type: 'password', minLength: up ? 8 : 0, autocomplete: up ? 'new-password' : 'current-password' }),
         up && me.invite && field('invite', t('Invite code')),
         h('.row', {}, h('button.go', {}, up ? t('Let’s start') : t('Log in')),
-          h('button.link', { type: 'button', onclick: () => door(up ? 'login' : 'signup') }, up ? t('I already have an account') : t('Create a new company')))))),
+          h('button.link', { type: 'button', onclick: () => door(up ? 'login' : 'signup') }, up ? t('I already have an account') : t('Create a new company'))),
+        h('p', {}, h('a.soft', { href: '/privacy' + (lang === 'he' ? '#he' : '') }, t('Privacy')))))),
     wall()));
 }
 

@@ -582,10 +582,13 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def index(request):
         return FileResponse(STATIC / "index.html", headers={**HEADERS, "Cache-Control": "no-cache"})
 
+    def privacy(request):                       # Google asks for it by its address, and so may anyone
+        return FileResponse(STATIC / "privacy.html", headers={**HEADERS, "Cache-Control": "no-cache"})
+
     # Customers see what an employee knows, not how it learns: nights are for us only.
     one, staff = "/api/employees/{eid}", "/staff/employees/{eid}"
     routes = [
-        Route("/", index), Mount("/static", Static(directory=STATIC)),
+        Route("/", index), Route("/privacy", privacy), Mount("/static", Static(directory=STATIC)),
         Route("/api/me", api(me, public=True)),
         Route("/api/signup", api(signup, public=True), methods=["POST"]),
         Route("/api/login", api(login, public=True), methods=["POST"]),
