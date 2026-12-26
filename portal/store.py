@@ -600,7 +600,8 @@ class Store:
     def drop_own_line(self, eid: str) -> None:
         with self._lock, self._db:
             for r in self._db.execute("select id from lines where employee=? and own!=''", (eid,)).fetchall():
-                self._db.execute("delete from phones where line=?", (r["id"],))
+                for table in ("phones", "came", "going", "hushed"):      # the next number at this address counts its messages from the beginning
+                    self._db.execute(f"delete from {table} where line=?", (r["id"],))
                 self._db.execute("delete from lines where id=?", (r["id"],))
 
     def line(self, id: str):

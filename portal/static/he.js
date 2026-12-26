@@ -640,7 +640,7 @@ const HE = {
   'Who gets an answer?': 'למי עונים?',
   'In groups': 'בקבוצות',
   'Pass on this address': 'מעבירים את הכתובת הזאת',
-  'Whoever runs the WhatsApp service sets it as WEBHOOK_URL.': 'מי שמפעיל את שירות הוואטסאפ מגדיר אותה בתור WEBHOOK_URL.',
+  'It is only for {name}. Whoever runs the WhatsApp service sets it as WEBHOOK_URL.': 'היא רק של {name}. מי שמפעיל את שירות הוואטסאפ מגדיר אותה בתור WEBHOOK_URL.',
   'Connect your phone': 'מחברים את הטלפון שלך',
   'Write to {name} from your phone, in private or in a group.': 'כותבים ל{name} מהטלפון, בפרטי או בקבוצה.',
   'Get {name} a number': 'מסדרים ל{name} מספר',

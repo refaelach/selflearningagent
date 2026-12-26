@@ -201,11 +201,15 @@ def test_a_company_brings_a_number_for_its_employee(tmp_path, monkeypatch):
         def bring(e=eid, **b):
             web.cookies.set("portal", o.store.log_in(o.store.employee(e)["account"]))
             return web.post(f"/api/employees/{e}/whatsapp/number", json={"url": "https://gateway.example", "number": "+972 50-000-0001", "key": KEY, "secret": SECRET, **b})
+        page = lambda e: (web.cookies.set("portal", o.store.log_in(o.store.employee(e)["account"])), web.get(f"/api/employees/{e}").json())[1]
+        address = page(eid)["hook"]                                                                 # there before the number is, and another one for everybody
+        assert re.fullmatch(r"http://testserver/api/whatsapp/[0-9a-f]{16}", address) and address != page(other)["hook"]
+        assert web.post(address, json={"event": "message.received"}).status_code == 401
         assert "accept this key" in bring(key="another-key").json()["error"] and bring(url="http://gateway.example").status_code == 400 == bring(secret="x").status_code
         assert o.store.line_of(eid) is None and bring().status_code == 200
         seen = web.get(f"/api/employees/{eid}")
         line = o.store.line_of(eid)["id"]
-        assert seen.json()["whatsapp"]["number"] == NUMBER and seen.json()["whatsapp"]["hook"] == f"http://testserver/api/whatsapp/{line}"
+        assert seen.json()["whatsapp"]["number"] == NUMBER and seen.json()["whatsapp"]["hook"] == address == f"http://testserver/api/whatsapp/{line}"
         assert KEY not in seen.text and SECRET not in seen.text
         assert bring(number="+972500000002").status_code == 400                                    # she has one
         assert bring(other).status_code == 400 == bring(other, number="+972500000002").status_code   # nor can another company take it
@@ -215,6 +219,7 @@ def test_a_company_brings_a_number_for_its_employee(tmp_path, monkeypatch):
         turn(o)
         assert o.store.phone(eid)["line"] == line
         assert bring(action="remove").status_code == 200 and not o.store.line_of(eid) and not o.store.phone(eid)
+        assert page(eid)["hook"] == address and not o.store.last_came(line)                       # nobody has to register her again
         assert bring().status_code == 200
         o.let_go(eid)
         assert o.store.all_lines() == []                                                           # not in stock for the next company

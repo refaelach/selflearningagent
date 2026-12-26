@@ -326,6 +326,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if request.method != "GET":
             raise Refused(403, "Only an admin can do this.")
         mine = {"rooms": office.chats(e, person), "whatsapp": number_of(request, e, person, admin) if e["status"] == "working" else None}
+        if admin and settings.key and e["status"] == "working" and not mine["whatsapp"]:
+            mine["hook"] = hook(request, office.whatsapp.address(e["id"]))         # the service wants to know it before there is a number
         if not admin:
             return {**card(e), **mine}
         return {**card(e), **mine, "profile": {f: v for f, v in e["profile"].items() if f not in ("tz", "struck", "struck_howtos")},
@@ -385,7 +387,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise Refused(404, "This link has already been used, or it is not right.")
         if "key" in body:
             office.whatsapp.set_secrets(word, *(str(body.get(f, ""))[:600] for f in ("key", "secret")))
-        return {"number": line["number"], "hook": way_back(request).replace("google/callback", f"whatsapp/{line['id']}")}
+        return {"number": line["number"], "hook": hook(request, line["id"])}
 
     def phone(request, body, account, e):
         office.whatsapp.disconnect(e["id"], account["person"])
@@ -401,7 +403,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def number_of(request, e, person: str, admin: bool):
         """For the Channels page. An admin also sees where the service has to send what comes in, when the company brought the number itself."""
         got, line = office.whatsapp.view(e, person), store.line_of(e["id"])
-        return {**got, "hook": way_back(request).replace("google/callback", f"whatsapp/{line['id']}")} if got and admin and line and line["own"] else got
+        return {**got, "hook": hook(request, line["id"])} if got and admin and line and line["own"] else got
+
+    def hook(request, line: str) -> str:
+        """Where the WhatsApp service sends what comes in for this number."""
+        return way_back(request).replace("google/callback", f"whatsapp/{line}")
 
     def strangers(request, body, account, e):
         """Does the employee answer people from outside who write to its number?"""

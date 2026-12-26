@@ -275,11 +275,16 @@ class WhatsApp:
     def bring(self, eid: str, url: str, number: str, key: str, secret: str) -> None:
         """A company's admin brings a number for this employee, with its secrets: it is theirs alone, and never goes in stock."""
         url, number = self.right(url, number)
-        line = secrets.token_hex(8)
+        line = self.address(eid)
         sealed = self.checked(line, url, key, secret)
         if not self.store.own_line(line, eid, number, url, sealed):
             raise ValueError("This number already works here.")
         self.wake.set()
+
+    def address(self, eid: str) -> str:
+        """The line this employee gets with a number of the company's own. It is known before there is a number: the service asks where to send
+        what comes in before it gives out its secrets. And it stays the same when the number is taken away and brought again."""
+        return hmac.new(self.office.settings.key.encode(), f"line {eid}".encode(), hashlib.sha256).hexdigest()[:16]
 
     def leave(self, eid: str) -> None:
         self.store.drop_own_line(eid)

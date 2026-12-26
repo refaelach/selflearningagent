@@ -629,13 +629,14 @@ function whatsapp(e) {
     const mine = [h('p', {}, t('Your own chat, from your phone. Press, and send the message that is already written.')),
       h('.row', {}, h('a.go', { href: `https://wa.me/${w.number}?text=${encodeURIComponent(w.text)}`, target: '_blank', rel: 'noopener' }, t('Connect WhatsApp'))),
       h('p.soft', {}, t('Or from the phone itself, send this code:'), ' ', h('bdi', { dir: 'ltr' }, w.code), h('br'), t('{name}’s number:', e), ' ', tel(w.number))];
-    return !w.hook ? mine : [h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Pass on this address')), h('p', {}, t('Whoever runs the WhatsApp service sets it as WEBHOOK_URL.')), h('code', { dir: 'ltr' }, w.hook), h('.row', {}, copy(() => w.hook))),
+    return !w.hook ? mine : [h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Pass on this address')), h('p', {}, t('It is only for {name}. Whoever runs the WhatsApp service sets it as WEBHOOK_URL.', e)), h('code', { dir: 'ltr' }, w.hook), h('.row', {}, copy(() => w.hook))),
       h('li', {}, h('b', {}, t('Connect your phone')), mine)), h('.row.last', {}, drop)];
   }
   if (!admin()) return [h('p', {}, t('{name} has no WhatsApp number yet. Someone who manages {name} can add one here.', e))];
   const f = {}, field = (k, label, type, more) => h('label', {}, t(label), f[k] = h('input', { type, required: true, autocomplete: 'off', dir: 'ltr', ...more }));
   return [h('p', {}, t('Write to {name} from your phone, in private or in a group.', e)),
     h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Get {name} a number', e)), h('p', {}, t('A phone number with a WhatsApp account of its own. Whoever runs your WhatsApp service gives you the other details.'))),
+      e.hook && h('li', {}, h('b', {}, t('Pass on this address')), h('p', {}, t('It is only for {name}. Whoever runs the WhatsApp service sets it as WEBHOOK_URL.', e)), h('code', { dir: 'ltr' }, e.hook), h('.row', {}, copy(() => e.hook))),
       h('li', {}, h('b', {}, t('Fill in the details')), h('form', { onsubmit: act(async () => { await call('number', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); await route(); toast(t('Saved')); }) },
         field('number', 'Phone number, with country code', 'tel', { placeholder: '+972 50 000 0000' }), field('url', 'Address of the service', 'url', { placeholder: 'https://' }), field('key', 'AGENT_API_KEY', 'password'), field('secret', 'WEBHOOK_SECRET', 'password'),
         h('p.soft', {}, t('The secrets stay locked here. Nobody sees them again, {name} included.', e)), h('button.go', {}, t('Go on')))))];
