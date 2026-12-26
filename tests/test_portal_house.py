@@ -130,7 +130,7 @@ def test_a_new_customer_opens_their_company_with_a_link(at):
     assert new.post("/api/join", json={"word": word, "password": "short"}).status_code == 400
     assert new.post("/api/join", json={"word": word, "password": LONG}).status_code == 200
     me = new.get("/api/me").json()["account"]
-    assert (me["company"], me["admin"], me["about"]["you"]) == ("New Co", True, "Dana")
+    assert (me["company"], me["admin"]) == ("New Co", True) and new.get("/api/people").json()["people"][0]["name"] == "Dana"
     assert TestClient(us.app).post("/api/join", json={"word": word, "password": LONG}).status_code == 404      # once
     assert us.get("/api/house").json()["waiting"] == [] and us.post("/api/house", json=ask).status_code == 400          # has an account now
     for bad in ({"company": ""}, {"name": " "}, {"email": "nope"}):

@@ -90,6 +90,7 @@ create table if not exists judged(employee text not null, line text not null, ok
 create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
+TITLE = 80                              # letters of what somebody does at the company
 JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "did", "files", "report", "before", "shared", "skills", "can", "their_can", "what", "days"}
 
 
@@ -102,10 +103,18 @@ def _hash(password: str, salt: bytes = None) -> str:
     return salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1).hex()
 
 
+def introduced(you: str) -> tuple:
+    """The answer to "What's your name, and what do you do at the company?" -> (the name, the rest of it: what they do)."""
+    you = " ".join(re.sub(r"[\[\]<>]", " ", re.sub(r"^(?:hi|hello|היי|שלום)?[\s,]*(?:i'm|i am|my name is|אני|שמי|קוראים לי)\s+", "", str(you or "").strip(), flags=re.I)).split())
+    name = re.split(r"[,.;:()]|\s[-–—]\s", you)[0].split()
+    if len(name) > 3:                                  # a whole sentence without a comma
+        name = name[:2]
+    name = " ".join(name)
+    return name[:40], you[len(name):].strip(" ,.;:-–—")[:TITLE]
+
+
 def called(you: str) -> str:
-    """The name in an answer to "What's your name, and what do you do at the company?"."""
-    name = re.sub(r"^(?:hi|hello|היי|שלום)?[\s,]*(?:i'm|i am|my name is|אני|שמי|קוראים לי)\s+", "", str(you or "").strip(), flags=re.I)
-    return " ".join(re.sub(r"[\[\]<>]", " ", re.split(r"[,.;:()\n]|\s[-–—]\s", name)[0]).split())[:40]
+    return introduced(you)[0]
 
 
 def chat_of(room: str) -> str:
@@ -131,12 +140,15 @@ class Store:
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
                                          ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("lines", "ref", ""), ("people", "role", "admin"),
-                                         ("invites", "role", "admin"), ("people", "phone", ""), ("invites", "phone", ""), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
+                                         ("invites", "role", "admin"), ("people", "phone", ""), ("people", "title", ""), ("invites", "phone", ""), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
             self._db.execute("update lines set account=(select account from employees where id=employee) where account='' and exists(select 1 from employees where id=employee)")
             # Whoever opened a company is its first person, under the company's own id. So were all those from before there were more.
             self._db.execute("insert or ignore into people(id,account,email,password,created) select id,id,email,password,created from accounts")
+            # The name of that person used to stand in what the company told about itself. It belongs to them, on the Users page.
+            for a in self._db.execute("select a.id, a.about from accounts a join people p on p.id=a.id where p.name='' and a.about like '%\"you\"%'").fetchall():
+                self._db.execute("update people set name=?, title=? where id=?", (*introduced(json.loads(a["about"]).get("you")), a["id"]))
             self._db.execute("update logins set person=account where person=''")
             # So was everything that was said, apart from the groups: each of those is a conversation of its own.
             whose = "(select account from employees where id=employee)"
@@ -170,12 +182,12 @@ class Store:
 
     # ---- companies and logins ----
 
-    def sign_up(self, company: str, email: str, password: str) -> str:
+    def sign_up(self, company: str, email: str, password: str, name: str = "") -> str:
         aid, now, secret = secrets.token_hex(8), time.time(), _hash(password)
         try:
             with self._lock, self._db:
                 self._db.execute("insert into accounts(id,company,email,password,created) values(?,?,?,?,?)", (aid, company, email.lower(), secret, now))
-                self._db.execute("insert into people(id,account,email,password,created) values(?,?,?,?,?)", (aid, aid, email.lower(), secret, now))       # an admin
+                self._db.execute("insert into people(id,account,name,email,password,created) values(?,?,?,?,?,?)", (aid, aid, name, email.lower(), secret, now))       # an admin
         except sqlite3.IntegrityError:
             raise ValueError("There is already an account with this email.") from None
         return aid
@@ -197,18 +209,20 @@ class Store:
     # ---- the people of a company who can log in: whoever opened it, and those they invited. An admin may do everything, a user has only a conversation of their own. ----
 
     def people(self, account: str) -> list:
-        return [self._named(p) for p in self._all("select id, name, email, role, phone, password!='' as joined, id=account as first, created from people where account=? order by first desc, created", account)]
+        return self._all("select id, name, title, email, role, phone, password!='' as joined, id=account as first, created from people where account=? order by first desc, created", account)
 
-    def _named(self, p: dict) -> dict:
-        """Whoever opened the company was never asked for a name on the Users page: until they write one there, it is the one from their first answer."""
-        return p if p["name"] or not (a := self._one("select about from accounts where id=?", p["id"])) else {**p, "name": called(a["about"].get("you"))}
-
-    def rename(self, person: str, name: str) -> None:
-        self._do("update people set name=? where id=?", name, person)
+    def rename(self, account: str, person: str, name: str, title: str) -> None:
+        """What somebody is called and what they do here. What they wrote goes by the new name too."""
+        p = self.person(person)
+        if not p or p["account"] != account:
+            raise ValueError("Not a valid request.")
+        self._do("update people set name=?, title=? where id=?", name, title, person)
+        if person != account and p["name"] != name:            # whoever opened the company stands in their messages without a name
+            for table in ("messages", "waiting"):
+                self._do(f"update {table} set writer=? where writer=? and employee in (select id from employees where account=?)", name, p["name"], account)
 
     def person(self, pid: str):
-        p = self._one("select id, account, name, email, role, phone from people where id=?", pid)
-        return p and self._named(p)
+        return self._one("select id, account, name, title, email, role, phone from people where id=?", pid)
 
     def name(self, person: str) -> str:
         """"" for whoever opened the company: that is who its employees work for."""
@@ -349,9 +363,7 @@ class Store:
             self._do("update people set password=? where id=?", _hash(password), link["person"])
             self._do("delete from logins where person=?", link["person"])
             return link["person"] if self.person(link["person"]) else ""
-        pid = self.sign_up(link["company"], link["email"], password)
-        self._do("update accounts set about=? where id=?", json.dumps({"you": link["name"]}, ensure_ascii=False), pid)       # the first question is already filled in
-        return pid
+        return self.sign_up(link["company"], link["email"], password, link["name"])
 
     def companies(self) -> list:
         return self._all("select id, company, email, paused, test, created from accounts order by created")
@@ -531,7 +543,8 @@ class Store:
 
     def _made(self, e: dict) -> dict:
         people = [{**p, "name": p["name"] or (called((e["answers"] or {}).get("you")) if p["first"] else "")} for p in self.people(e["account"]) if p["joined"]]
-        return {**e, "people": people, "their_name": next((p["name"] for p in people if p["id"] == e["their_person"]), ""), "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
+        team = [json.loads(c["profile"]) if isinstance(c["profile"], str) else c["profile"] for c in self._all("select profile from employees where account=? and id!=? and status='working' order by created", e["account"], e["id"])]
+        return {**e, "people": people, "team": [{"name": c.get("name", ""), "job": c.get("job_title", "")} for c in team if c], "their_name": next((p["name"] for p in people if p["id"] == e["their_person"]), ""), "made": [{"name": f["name"], "link": f["link"]} for f in self.files(e["id"]) if f["name"]],
                 "folders": self.folders(e["account"], e["id"]), "mail_shared": self.may(e["id"], "shared mailbox") == "always", "internet": self.may(e["id"], "internet") != "off",
                 "whatsapp": bool(self.phones(e["id"]))}
 

@@ -148,7 +148,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
             raise ValueError("Please fill in the company and your email.")
         if not 8 <= len(password) <= 200:
             raise ValueError("The password needs at least 8 characters.")
-        return logged_in(store.sign_up(company, email, password))
+        return logged_in(store.sign_up(company, email, password, " ".join(re.sub(r"[\[\]<>]", " ", str(body.get("name") or "")).split())[:60]))
 
     def number(x) -> str:
         """A phone as WhatsApp has it: only digits, with the country in front. One that starts with 0 is from Israel."""
@@ -168,11 +168,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
             if body.get("id") == account["person"]:
                 raise ValueError("You can’t change this for yourself.")
             return store.role(account["id"], str(body.get("id")), role)
-        if body.get("action") == "name":               # whoever opened the company was never asked; the others have the name of their invitation
-            name = " ".join(re.sub(r"[\[\]<>]", " ", str(body.get("name", ""))).split())
-            if account["person"] != account["id"] or not name or len(name) > 60:
+        if body.get("action") == "name":
+            name, title = (" ".join(re.sub(r"[\[\]<>]", " ", str(body.get(f) or "")).split()) for f in ("name", "title"))
+            if not name or len(name) > 60 or len(title) > 80:
                 raise ValueError("Please fill in a name.")
-            return store.rename(account["person"], name)
+            return store.rename(account["id"], str(body.get("id")), name, title)
         if body.get("action") == "phone":
             if store.expect(account["id"], str(body.get("id")), number(body.get("phone"))):
                 return None

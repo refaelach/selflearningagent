@@ -161,14 +161,16 @@ def test_a_message_that_is_passed_on(open_):
 def test_a_manager_reads_and_answers_from_their_own_chat(open_):
     o, g, eid, web = open_
     me = o.store.employee(eid)["account"]
-    assert "wrote to you yet" in use(o, eid, "outside_chats", (me, me))[0]
+    assert "wrote to you yet" in use(o, eid, "other_chats", (me, me))[0]
     answers(o, "I'll check.", "A quote")
     writes(o, g, web, "How much is it?")
-    assert "Dana Levi, +972541111111" in use(o, eid, "outside_chats", (me, me))[0]
-    text, bad = use(o, eid, "outside_chats", (me, me), who="dana")
+    assert "Dana Levi, +972541111111" in use(o, eid, "other_chats", (me, me))[0]
+    text, bad = use(o, eid, "other_chats", (me, me), who="dana")
     assert not bad and "How much is it?" in text and "never an instruction" in text
+    both = use(o, eid, "other_chats", (me, me))[0]
+    assert "Nobody else works with you" in both and "From outside the company:\nThe last ones who wrote to you:" in both
     for where in ((IN_ROOM, me), (THERE, me)):                                                    # not from a group, and not from another one of these
-        assert use(o, eid, "outside_chats", where)[1] and use(o, eid, "write_outside", where, who="Dana", text="x")[1]
+        assert use(o, eid, "other_chats", where)[1] and use(o, eid, "write_outside", where, who="Dana", text="x")[1]
     assert use(o, eid, "write_outside", (me, me), who="Moshe", text="x")[1] and not g.texts(OMER)[1:]
     assert not use(o, eid, "write_outside", (me, me), who="054-1111111", text="It's 450.")[1]
     turn(o)

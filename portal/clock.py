@@ -68,20 +68,18 @@ TOOLS = [
      {"text": {"type": "string", "description": "The whole message, as the group will read it, in the group's language. Nothing private from this chat is in it that they didn't ask you to write."},
       "group": {"type": "string", "description": "Only when you are in more than one: its number, as the answer of this tool lists them."},
       "files": {"type": "array", "items": {"type": "string"}, "description": "Files to send with it, as you call them, at most 5."}}, ["text"]),
-    ("other_chats", "Only from the private chat with someone who manages you, or in a job they planned there: your conversations with the other people who work here, and with the groups: who wrote, when, "
-     "and what was said. You see only the conversation you are in, so you always look here before you say whether somebody here wrote to you, what they wanted, or what you told them.",
-     {"who": {"type": "string", "description": "A name: the conversation with this one. Empty: all of them, with the last line of each."}}, []),
+    ("other_chats", "Only from the private chat with someone who manages you, or in a job they planned there: all your other conversations, on WhatsApp and on the page: with the people who work here, with the groups, "
+     "and with people from outside. Who wrote, when, and what was said. You see only the conversation you are in, so you look here every time before you say whether somebody wrote to you, what they wanted, or what "
+     "you told them, also when you already answered that in this conversation: they may have written since, and you may have been wrong.",
+     {"who": {"type": "string", "description": "A name or a phone number: the conversation with this one. Empty: everyone, with the last line of each."}}, []),
     ("write_to", "Only from the private chat with someone who manages you, or in a job they planned there: writes to another person who works here, in the conversation you have with that person, at once. "
      "It reaches them on the page, and on WhatsApp when they are connected there. For when they ask you to tell, send or ask somebody here something. What you write in your answer reaches only the person you are talking with.",
      {"who": {"type": "string", "description": "Their name, as other_chats shows it."},
       "text": {"type": "string", "description": "The whole message, as that person will read it, in their language. Nothing private from this chat is in it that you weren't asked to write."},
       "files": {"type": "array", "items": {"type": "string"}, "description": "Files to send with it, as you call them, at most 5."}}, ["who", "text"]),
-    ("outside_chats", "Only from the private chat with someone who manages you: who from outside the company wrote to you on WhatsApp, and what was said. For when they ask who wrote to you, or what "
-     "somebody wanted.",
-     {"who": {"type": "string", "description": "A name or a phone number: the conversation with this one. Empty: all who wrote, with the last line of each."}}, []),
     ("write_outside", "Only from the private chat with someone who manages you, or in a job they planned there: writes on WhatsApp to somebody from outside who wrote to you before, at once. For when they "
      "ask you to tell, answer or send something to that person. What you write in your answer reaches only the person you are talking with.",
-     {"who": {"type": "string", "description": "Their name or phone number, as outside_chats shows it."},
+     {"who": {"type": "string", "description": "Their name or phone number, as other_chats shows it."},
       "text": {"type": "string", "description": "The whole message, as that person will read it, in their language. Nothing private from this chat is in it that you weren't asked to write."},
       "files": {"type": "array", "items": {"type": "string"}, "description": "Files to send with it, as you call them, at most 5."}}, ["who", "text"]),
     ("cancel_plan", "Cancels one of your plans. To change one, cancel it and plan it again.",
@@ -134,14 +132,14 @@ def people(text: str) -> str:
 
 
 class Clock:
-    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None, outside=None, write_outside=None, others=lambda eid: (), chats=None, write_to=None):
+    def __init__(self, store, busy_alone=lambda eid: False, room=lambda eid: "", leave=(), aside=None, elsewhere=None, react=None, write_outside=None, others=lambda eid: (), chats=None, write_to=None):
         """room: the conversation the employee is in now: what is planned there is of no concern to the others. leave: messages of these channels it never gets back.
         aside(employee, text): writes to somebody in a group privately -> whether that was possible. elsewhere(employee, text, group, files): writes in a group -> (what to
         tell the employee, did it go wrong). react(employee, emoji): the same for an emoji on the message it is answering.
         outside(employee, who), write_outside(employee, who, text, files): the same for conversations with people from outside.
         others(employee): what is planned in other conversations and whoever is talking to it now may see. chats(employee, who), write_to(employee, who, text, files): the other conversations with people who work here"""
         self.store, self.busy_alone, self.room, self.leave, self.aside, self.elsewhere, self.react = store, busy_alone, room, leave, aside, elsewhere, react
-        self.outside, self.write_outside, self.others, self.chats, self.write_to = outside, write_outside, others, chats, write_to
+        self.write_outside, self.others, self.chats, self.write_to = write_outside, others, chats, write_to
 
     def zone(self, eid: str) -> ZoneInfo:
         return ZoneInfo(self.store.employee(eid)["profile"].get("tz") or "UTC")
@@ -169,8 +167,6 @@ class Clock:
             return ("Cancelled.", False) if n in [p["id"] for p in [*here, *self.others(eid)]] and self.store.unplan(eid, n) else (NOT_THERE, True)
         if name == "react":
             return self.react(eid, str(args.get("emoji") or "").strip())
-        if name == "outside_chats":
-            return self.outside(eid, str(args.get("who") or "").strip())
         if name == "other_chats":
             return self.chats(eid, str(args.get("who") or "").strip())
         if name in ("write_outside", "write_to"):

@@ -718,9 +718,9 @@ def test_the_company_is_asked_about_once(web):
     one, two, _, _ = web
     about = {q["id"]: story.ANSWERS[q["id"]] for q in hire.COMPANY}
     job = {q["id"]: story.ANSWERS[q["id"]] for q in hire.QUESTIONS}
-    assert not set(about) & set(job) and {**about, **job} == story.ANSWERS
-    assert "What's your name" in two.post("/api/employees", json={"answers": job}).json()["error"]
-    assert two.post("/api/company", json={"answers": {"you": "Maya"}}).status_code == 400
+    assert not set(about) & set(job) and {"you": story.ANSWERS["you"], **about, **job} == story.ANSWERS and "you" not in about
+    assert "What does your company do" in two.post("/api/employees", json={"answers": job}).json()["error"]
+    assert two.post("/api/company", json={"answers": {"people": "Maya"}}).status_code == 400
     assert two.post("/api/company", json={"answers": about}).status_code == 200
     assert two.get("/api/me").json()["account"]["about"] == about
     assert one.get("/api/me").json()["account"]["about"] == {}
@@ -966,7 +966,7 @@ def test_the_comparison_key_is_consistent():
     import re
     from experiments.models.scenarios import ALL
     for s in ALL.values():
-        assert len(s["names"]) == 2 and set(s["answers"]) | {"name"} == {q["id"] for q in hire.COMPANY + hire.QUESTIONS}
+        assert len(s["names"]) == 2 and set(s["answers"]) | {"name"} == {q["id"] for q in [hire.YOU] + hire.COMPANY + hire.QUESTIONS}
         for kind, text, needs, never, right in s["day"] + s["exam"]:
             assert kind in ("", "work", "rule", "memory", "honest") and bool(kind) == bool(right)
             [re.compile(p) for p in needs + never]

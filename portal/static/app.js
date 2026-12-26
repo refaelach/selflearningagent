@@ -96,6 +96,7 @@ function door(mode = 'signup') {
         await api(mode, Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value])));
         await start();
       }) },
+        up && field('name', t('Your name'), { autocomplete: 'name', maxLength: 60 }),
         up && field('company', t('Company name'), { autocomplete: 'organization' }),
         field('email', t('Email'), { type: 'email', autocomplete: 'email' }),
         field('password', t('Password'), { type: 'password', minLength: up ? 8 : 0, autocomplete: up ? 'new-password' : 'current-password' }),
@@ -160,9 +161,9 @@ function joining(first) {
       await api('company', { answers }); me = await api('me');
       if (!first) toast(t('Saved. Anyone you hire from now on will know this.'));
       go('/');
-    }) }, h('.story', {}, h('p', {}, fill('Hi, I’m [you]')), h('p', {}, fill('We’re {company}: [business]', v)), h('p', {}, fill('On the team: [people]'))),
+    }) }, h('.story', {}, h('p', {}, fill('We’re {company}: [business]', v)), h('p', {}, fill('On the team: [people]'))),
       h('.row', {}, h('button.go', {}, first ? t('Next') : t('Save')))), !first && everyone()), wall()));
-  if (first) $('q-you').focus();
+  if (first) $('q-business').focus();
 }
 // Who can log in here, and an invitation for one more: a link that works once.
 const ROLES = { admin: ['Admin', 'Hires, changes settings, and sees all the chats. Not one that another admin made private.'], user: ['User', 'Only a chat of their own with each employee.'] };
@@ -185,13 +186,14 @@ async function users() {
     row.replaceWith(h('form.learned.tel', { onsubmit: act(async () => { await api('people', { action: 'phone', id: p.id, phone: box.value }); await draw(); }) }, box, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); box.focus();
   };
   const rename = (p, row) => {
-    const box = h('input', { maxLength: 60, required: true, dir: 'auto', value: p.name, ariaLabel: t('Your name') });
-    row.replaceWith(h('form.learned.tel', { onsubmit: act(async () => { await api('people', { action: 'name', name: box.value }); await draw(); }) }, box, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); box.focus();
+    const n = h('input', { maxLength: 60, required: true, dir: 'auto', value: p.name, placeholder: t('Name'), ariaLabel: t('Name') }),
+      what = h('input', { maxLength: 80, dir: 'auto', value: p.title, placeholder: t('What they do here, like “the owner”'), ariaLabel: t('What they do here, like “the owner”') });
+    row.replaceWith(h('form.learned.tel.who', { onsubmit: act(async () => { await api('people', { action: 'name', id: p.id, name: n.value, title: what.value }); await draw(); }) }, n, what, h('button.link', {}, t('Save')), h('button.link', { type: 'button', onclick: draw }, t('Cancel')))); n.focus();
   };
   const draw = async () => {
     const all = await api('people');
-    list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.name && h('bdi', {}, p.email), p.name && ' ', p.me ? t('This is you') : p.first ? t('Opened the company') : t(ROLES[p.role][0]), !p.joined && ' · ' + t('Invitation open'), p.phone && [' · ', h('bdi', { dir: 'ltr' }, '+' + p.phone)])),
-      p.me && p.first && h('button.link', { onclick: ev => rename(p, ev.currentTarget.closest('.learned')) }, t(p.name ? 'Change name' : 'Add name')),
+    list.replaceChildren(...all.people.map(p => h('.learned', {}, h('.line', {}, auto(p.name || p.email), h('small', {}, p.title && [auto(p.title), ' · '], p.name && h('bdi', {}, p.email), p.name && ' ', p.me ? t('This is you') : p.first ? t('Opened the company') : t(ROLES[p.role][0]), !p.joined && ' · ' + t('Invitation open'), p.phone && [' · ', h('bdi', { dir: 'ltr' }, '+' + p.phone)])),
+      h('button.link', { onclick: ev => rename(p, ev.currentTarget.closest('.learned')) }, t('Name and role')),
       h('button.link', { onclick: ev => phone(p, ev.currentTarget.closest('.learned')) }, t(p.phone ? 'Change phone' : 'Add phone')), !p.joined && h('button.link', { onclick: act(() => invite(p.name, p.email, p.role)) }, t('New link')),
       !p.me && !p.first && h('button.link', { onclick: act(async () => { const to = p.role === 'admin' ? 'user' : 'admin'; if (await sure(t(to === 'admin' ? 'Make {name} an admin? They will be able to do everything here.' : 'Make {name} a user? They will only have a chat of their own.', { name: p.name }), t('Change'))) { await api('people', { action: 'role', id: p.id, role: to }); await draw(); } }) }, t(p.role === 'admin' ? 'Make user' : 'Make admin')),
       !p.me && !p.first && h('button.link', { onclick: remove(p, t('Remove {name}? They will be logged out right away.', { name: p.name })) }, t('Remove')))),

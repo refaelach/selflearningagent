@@ -8,10 +8,10 @@ from portal.brain import Shape
 from portal.folders import mounts
 from portal.store import called
 
+# Not asked with the company: a name and what they do belong to a person, on the Users page.
+YOU = {"id": "you", "ask": "What's your name, and what do you do at the company?"}
 # Asked once, when the company joins.
 COMPANY = [
-    {"id": "you", "ask": "What's your name, and what do you do at the company?",
-     "hint": "Maya Levi, the owner", "long": False},
     {"id": "business", "ask": "What does your company do?",
      "hint": "a dental clinic in Haifa, 3 dentists, about 40 patients a day", "long": True},
     {"id": "people", "ask": "Who works there, and what does each one do?",
@@ -135,14 +135,14 @@ def a_face(n) -> int:
 def write(brain, employee: str, answers: dict, shared: list = (), company: str = "") -> tuple:
     """answers -> (profile, what the employee knows). A line whose quote is not in the answers is kept
     but marked unchecked, so the person sees that it was guessed before anyone starts work."""
-    told = "\n\n".join(f"{q['ask']}\n{answers[q['id']] or '(no answer)'}" for q in COMPANY + QUESTIONS)
+    told = "\n\n".join(f"{q['ask']}\n{answers.get(q['id']) or '(no answer)'}" for q in [YOU] + COMPANY + QUESTIONS)
     f = brain.ask(employee, "hire", SYSTEM, (f"<company_name>{company}</company_name>\n\n" if company else "")
                   + f"<answers>\n{told}\n</answers>"
                   + ("\n\n<already_known>\n" + "\n".join(f"- {i['text']}" for i in shared) + "\n</already_known>"
                      if shared else "") + k.write_in(" ".join(map(str, answers.values()))), Files)
     if answers["name"]:
         f.name = answers["name"]
-    items, texts = [], [answers[q["id"]] for q in COMPANY + QUESTIONS]
+    items, texts = [], [answers.get(q["id"], "") for q in [YOU] + COMPANY + QUESTIONS]
     for kind, lines in (("fact", f.facts), ("rule", f.rules), ("preference", f.preferences)):
         for x in lines:
             if x.text.strip() and not k.secret(x.text):
@@ -169,7 +169,7 @@ def files(e: dict, settings, work: str) -> dict:
     return {
         "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on", signs(settings)),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
-                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("mail_shared", False), e.get("people", []), e.get("their_name") or ""),
+                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("mail_shared", False), e.get("people", []), e.get("their_name") or "", e.get("team", [])),
         **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
         "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),

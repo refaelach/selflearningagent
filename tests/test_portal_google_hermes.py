@@ -62,7 +62,7 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
         assert "Prices for January" in call("search_threads", query="medline")["text"]
         chat = next(r for r in reversed(fake.requests) if r.get("tools"))
         assert {t["name"] for t in chat["tools"]} == {
-            "memory", "todo_list", "skill_view", "skills_list", "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan", "mcp__clock__earlier", "mcp__clock__write_privately", "mcp__clock__write_in_group", "mcp__clock__react", "mcp__clock__outside_chats", "mcp__clock__write_outside", "mcp__clock__other_chats", "mcp__clock__write_to",
+            "memory", "todo_list", "skill_view", "skills_list", "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan", "mcp__clock__earlier", "mcp__clock__write_privately", "mcp__clock__write_in_group", "mcp__clock__react", "mcp__clock__write_outside", "mcp__clock__other_chats", "mcp__clock__write_to",
             *in_view, "tool_search", "tool_describe", "tool_call"}
         google, menu = asyncio.run(o.google.tools(eid)), next(t["description"] for t in chat["tools"] if t["name"] == "tool_search")
         assert all(f"mcp__google__{n}" in menu or n in menu or f"mcp__google__{n}" in in_view for n in google)                  # every name is there, what it takes is not

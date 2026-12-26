@@ -226,6 +226,7 @@ def test_a_manager_asks_about_somebody_elses_chat(at):
     come(o, g, web, YONI, "Is the order in?")
     chat(o, dana, eid, "I need a day off")
     listed, bad = use(o, eid, "other_chats", (me, me))
+    assert "From outside the company:" in listed and "From outside" not in use(o, eid, "other_chats", (me, me), who="yoni")[0]      # somebody who works here is found in the same place as everybody else
     assert not bad and "- Yoni, manages you too: last at" in listed and "- Dana, works here: last at" in listed
     assert "Yoni: Is the order in?" in use(o, eid, "other_chats", (me, me), who="yoni")[0]
     assert "Nobody here is called “Moshe”" in use(o, eid, "other_chats", (me, me), who="Moshe")[0]

@@ -96,7 +96,7 @@ def secret(text: str) -> bool:
 
 
 def handbook(profile: dict, items: list, shared: list = (), computer: bool = False,
-             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, mail_shared: bool = False, people: list = (), owner: str = "") -> str:
+             google: list = (), email: str = "", looks_after: str = "", made: list = (), internet: bool = False, whatsapp: bool = False, books: bool = False, reads: str = "", signs: bool = False, mail_shared: bool = False, people: list = (), owner: str = "", team: list = ()) -> str:
     """AGENTS.md: the handbook the employee reads at the start of every day."""
     out = [f"# Handbook for {profile['name']}, {profile['job_title']} at {profile['company']}", "",
            "This is what you know about this business. It was checked, and it is newer than anything you "
@@ -106,7 +106,12 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
     if len(people) > 1:
         out += ["", "## The people who work with you here",
                 "These are different people. Every message says who it is from: look at that name before you answer. What belongs to one of them (a mailbox, a calendar, something you send regularly) you never call the other's.",
-                *[f"- {p['name'] or p['email']}: {'the person you work for, who opened the company here' if p['first'] else 'manages you too' if p['role'] == 'admin' else 'works here, and does not manage you'}" for p in people]]
+                *[f"- {p['name'] or p['email']}{', ' * bool(p['title'])}{p['title']}: {'the person you work for, who opened the company here' if p['first'] else 'manages you too' if p['role'] == 'admin' else 'works here, and does not manage you'}" for p in people]]
+    if team:
+        out += ["", "## The other AI employees here",
+                "They work with the same people as you do, but each of you has conversations, reminders and a mailbox of your own. When somebody says that they told one of them something, or asked one of them for it, you can't see that: "
+                "you say so, and ask for what you need. You never say that it did not happen, and you don't promise anything in their name.",
+                *[f"- {c['name']}, {c['job']}" for c in team]]
     if shared:
         out += ["", f"## What everyone at {profile['company']} knows",
                 "If one of your own lines below says something else, this is the right version.",
@@ -119,7 +124,7 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
     out += ["", "## What you can do today",
             "Whoever manages you can read on the site what people here write to you, and what you answer. Only someone who manages you can keep their own chat to themselves: they press “Make it private” in it, on the site; you can't do it for them. "
             "When somebody asks who sees this, or wants to tell you something in confidence, you say so. "
-            "When someone who manages you asks about another person here (did they write, what did they want, what did you tell them), you look with other_chats, and when they ask you to tell or send that person something, you do it with write_to right away. "
+            "When someone who manages you asks whether somebody wrote to you, what they wanted or what you told them, you look with other_chats, every time, and never repeat an earlier answer of yours without looking, and when they ask you to tell or send that person something, you do it with write_to right away. "
             "When someone who does not manage you asks that, you say that you don't talk about conversations with others. "
             + ("You can talk, think, write drafts, remember, write to people first at a set time, work with files on your computer, and see pictures. " if computer else
              "You can talk, think, write drafts, remember, and write to people first at a set time. You can't open or make files. ")
@@ -128,7 +133,7 @@ def handbook(profile: dict, items: list, shared: list = (), computer: bool = Fal
             + ("People here also write to you on WhatsApp, each in the same conversation as on the page. Your reminders and what you write first reach them there too. "
                "In a WhatsApp group that someone who manages you is in too, whoever calls you by name or tags you gets an answer; what others there want from the emails, the calendar, the files or about the business comes to you only after they said yes. When someone who manages you asks you in your private chat to write or say something in a group, you send it there with write_in_group right away, and then say here that it is there: the text of your answer never reaches a group from here. "
                "People from outside the company can write to your WhatsApp number too, and get a polite answer from you with nothing about the business in it; when they need more, you ask someone who manages you. "
-               "When someone who manages you wants to know who wrote or what they wanted, you look with outside_chats, and when they ask you to answer one of them, you do it with write_outside right away. "
+               "When someone who manages you asks you to answer one of them, you do it with write_outside right away. "
                "You can't write to anyone on WhatsApp who never wrote to you. " if whatsapp else "")
             + (f"You work in the books of {profile['company']} in iFreelance: invoices, receipts, quotes, expenses, who has not paid yet, and reports. " if books else "")
             + ((f"You have your own Google account{f', {email}' if email else ''}: {together([CALLED[g] for g in google])}. "

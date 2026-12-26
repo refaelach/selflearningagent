@@ -9,7 +9,8 @@ from starlette.testclient import TestClient
 
 from portal import clock, hire, knowledge as k, night
 from portal.app import create
-from portal.store import Store
+from portal.store import Store, introduced
+from tests import portal_script as story
 from tests.test_portal import hired, office, until
 
 
@@ -114,17 +115,59 @@ def test_the_employee_knows_everyone_on_the_users_page_and_whose_mailbox_it_is(a
     assert "## The people who work with you here" not in book()                                   # one person: nobody to mix up
     yoni, dana = joined(boss, new), joined(boss, new, name="Dana", email="dana@example.com", role="user")
     assert "- Maya Levi: the person you work for, who opened the company here\n- Yoni: manages you too\n- Dana: works here, and does not manage you" in book()
-    boss.post("/api/company", json={"answers": {"you": "Rami Cohen, the owner", "business": "A clinic", "people": "Dana"}})
-    assert [p["name"] for p in yoni.get("/api/people").json()["people"]] == ["Rami Cohen", "Yoni", "Dana"]
-    assert yoni.post("/api/people", json={"action": "name", "name": "Me"}).status_code == 400 and boss.post("/api/people", json={"action": "name", "name": " "}).status_code == 400
-    assert boss.post("/api/people", json={"action": "name", "name": "Rami [boss] Cohen-Levi"}).status_code == 200
-    assert "- Rami boss Cohen-Levi: the person you work for" in book() and hire.boss(o.store.employee(eid)) == "Rami boss Cohen-Levi (the person you work for)"
     yonis = next(p["id"] for p in o.store.people(first) if p["name"] == "Yoni")
-    for owner, name in ((first, "Rami boss Cohen-Levi"), (yonis, "Yoni")):
+    name = lambda c, id, n, title="": c.post("/api/people", json={"action": "name", "id": id, "name": n, "title": title}).status_code
+    assert name(boss, first, " ") == 400 and name(dana, first, "Me") != 200 and name(boss, "nobody", "Me") == 400
+    yoni.post(f"/api/employees/{eid}/chat", json={"text": "Hi"})
+    until(lambda: not o.now)
+    assert name(yoni, yonis, "Yoni Levi", "the owner") == 200 == name(boss, first, "Rami [boss] Cohen-Levi", "Yoni's son")
+    assert "- Rami boss Cohen-Levi, Yoni's son: the person you work for" in book() and "- Yoni Levi, the owner: manages you too" in book()
+    assert hire.boss(o.store.employee(eid)) == "Rami boss Cohen-Levi (the person you work for)" and [m["writer"] for m in o.store.messages(eid) if m["who"] == "person"][-1] == "Yoni Levi"
+    for owner, name in ((first, "Rami boss Cohen-Levi"), (yonis, "Yoni Levi")):
         o.store.connect(eid + "+person", "someone@example.com", ["mail", "calendar"], "", owner)
         assert f"the mailbox of someone@example.com (it belongs to {name}, and to nobody else here)" in book() and f"the calendar of someone@example.com (it belongs to {name}" in book()
     other = hired(o)                                                                               # another company's people are not among them
     assert "Yoni" not in hire.files(o.store.employee(other), o.settings, "/w")["work/AGENTS.md"]
+
+
+def test_every_employee_of_a_company_knows_the_same_people(at):
+    """The people belong to the company, not to one employee: who is hired later knows them too, and a change on the Users page reaches everyone."""
+    o, eid, boss, new = at
+    first = o.store.employee(eid)["account"]
+    yoni = joined(boss, new)
+    second = o.hire(first, {**story.ANSWERS, "name": "Dalia"}, "Asia/Jerusalem")
+    until(lambda: o.store.employee(second)["status"] == "review")
+    o.start(second)
+    book = lambda e: hire.files(o.store.employee(e), o.settings, "/w")["work/AGENTS.md"]
+    people = lambda e: book(e).split("## The people who work with you here")[1].split("##")[0]
+    yonis = next(p["id"] for p in o.store.people(first) if p["name"] == "Yoni")
+    yoni.post("/api/people", json={"action": "name", "id": yonis, "name": "Yoni Levi", "title": "the owner"})
+    assert people(eid) == people(second) and "- Yoni Levi, the owner: manages you too" in people(second)
+    ours = {e: o.store.employee(e)["profile"]["name"] for e in (eid, second)}
+    for me, other in ((eid, second), (second, eid)):
+        team = book(me).split("## The other AI employees here")[1].split("##")[0]
+        assert f"- {ours[other]}, " in team and (ours[me] == ours[other] or f"- {ours[me]}, " not in team)
+    yoni.post(f"/api/employees/{eid}/chat", json={"text": "I told her about the order"})
+    until(lambda: not o.now)
+    o.where[second] = first, first                                                    # what was said to one is not in the chats of the other
+    assert "the order" not in o.clock.use(second, "other_chats", {"who": "Yoni"}, time.time())[0]
+    o.where[eid] = first, first
+    assert "the order" in o.clock.use(eid, "other_chats", {"who": "Yoni"}, time.time())[0]
+    assert "The other AI employees here" not in book(hired(o))                        # another company
+
+
+def test_the_name_moves_from_the_company_to_the_person(tmp_path):
+    """"I'm Rami the son of the owner Yoni ..." stood on the company's page, and all of it was taken for one name."""
+    for you, name, title in (("רמי כהן הבן של הבעלים יוני כהן הבעלים של כ.ה.ן(כהן)", "רמי כהן", "הבן של הבעלים יוני כהן הבעלים של כ.ה.ן(כהן)"), ("Maya Levi, the owner", "Maya Levi", "the owner"), ("אני מאיה", "מאיה", "")):
+        assert introduced(you) == (name, title)
+        st = Store(tmp_path / f"{len(you)}.db")
+        a = st.sign_up("Carmel", "maya@example.com", "long enough")
+        st.tell(a, {"you": you, "business": "x"})
+        st.close()
+        for _ in range(2):
+            st = Store(tmp_path / f"{len(you)}.db")
+            assert (st.person(a)["name"], st.person(a)["title"]) == (name, title)
+            st.close()
 
 
 def test_the_language_is_that_of_the_message_not_of_the_name():
