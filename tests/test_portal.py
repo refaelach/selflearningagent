@@ -903,9 +903,10 @@ def test_everything_shown_has_a_hebrew_text():
     pairs = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"([^"]*)"): '((?:[^'\\]|\\.)+)',""", table, re.M)
     he = {(a or b).replace("\\'", "'"): c for a, b, c in pairs}
     shown = set(re.findall(r"\b(?:t|fill)\('([^']+)'", page))
-    for name in ("SAYS", "TOOLS", "CHANNELS", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS", "POWERS", "DAYS", "TROUBLE", "TROUBLES", "LINES", "DID", "LATER", "GROUPS"):
+    for name in ("SAYS", "TOOLS", "STUCK", "TABS", "PARTS", "STARTS", "GOOGLE", "ASKS", "WHAT", "VALUES", "NUMBERS", "POWERS", "DAYS", "TROUBLE", "TROUBLES", "LINES", "DID", "LATER", "GROUPS"):
         shown |= set(re.findall(r"'([A-Z{][^']+)'", re.search(rf"const {name} = (.*?);\n", page, re.S)[1]))
     shown |= set(re.findall(r"(?:yes|no|late): '([A-Z][^']+)'", page))
+    shown |= set(re.findall(r"\bis\('\w+', '([^']+)'", page)) | set(re.findall(r"\bfield\('\w+', '([A-Z][a-z][^']+)'", page)) | {"One more step", "Connect", "No number yet"}
     for q in hire.COMPANY + hire.QUESTIONS:
         shown |= set(q["soon"]) if q["id"] == "job" else {q["ask"], q["hint"]}
     for f in STATIC.parent.glob("*.py"):

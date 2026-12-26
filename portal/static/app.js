@@ -264,7 +264,7 @@ async function employee(id, tab, room) {
   if (ready && tab === 'email' && e.google) return signUp(e);
   if (!tabs.some(([k]) => k === tab)) tab = 'chat';
   show(h(`.desk.c${e.face}`, {}, h('.side.moving', {}, home(), h('div', {}, h('.name', {}, auto(e.name)), h('.role', {}, auto(e.job_title))),
-    ready && h('nav', {}, tabs.map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e), k === 'tools' && standing(e).some(x => x.group === 'needs') && h('i.mark', { role: 'img', ariaLabel: t('Needs you') })))),
+    ready && h('nav', {}, tabs.map(([k, name]) => h('button' + (k === tab ? '.on' : ''), { onclick: () => go(`/e/${id}/${k}`), ariaCurrent: k === tab ? 'page' : null }, t(name, e), (k === 'tools' ? standing(e) : k === 'channels' ? [reach(e)] : []).some(x => x.group === 'needs') && h('i.mark', { role: 'img', ariaLabel: t('Needs you') })))),
     face(e.face)), paper));
   await (ready ? { chat, know, tools, channels }[tab] : review)(e, paper, room);
 }
@@ -465,7 +465,6 @@ function signUp(e) {
     h('.row', {}, on && kept ? h('button.go', { onclick: chat }, t('Start working with {name}', e)) : h('button.link', { onclick: chat }, t(on || kept ? 'Go on without it' : 'Later'))), face(e.face)));
   if (g.said) toast(t(g.said));
 }
-const CHANNELS = ['Chat', 'WhatsApp'];
 const inside = f => f.replace(/^@[^/]*\//, '');      // a file's name for people: without whose folder it is in
 const link = (f, name = inside(f)) => h('a', { href: `/api/files/get?path=${encodeURIComponent(f)}`, download: f.split('/').pop() }, h('bdi', {}, name));
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
@@ -489,21 +488,24 @@ const picker = (then, to) => h('input', { type: 'file', multiple: true, hidden: 
 } });
 const GROUPS = { needs: 'Needs you', on: 'In use', add: 'You can add' };
 const icon = id => h('span.icon', { ariaHidden: 'true' }, h('img', { src: `/static/tools/${id}.svg`, alt: '' }));
+// Tools and channels look the same: a short list by how each is doing, and a page for each. all: [{ id, group, word, href, title, text }]
+const kit = all => Object.entries(GROUPS).map(([group, name]) => { const some = all.filter(x => x.group === group);
+  return some.length > 0 && h('section.kit', {}, h('h2', {}, t(name)), h('ul', {}, some.map(x => h('li', {}, h('a.' + group, { href: x.href }, icon(x.id),
+    h('span.what', {}, h('b', {}, x.title), h('small', {}, x.text)), h('span.word', {}, x.word)))))); });
+const kitPage = (x, back, all, parts, more) => { const end = parts.at(-1)?.matches('.last') ? parts.pop() : '';
+  return h('.sheet.tool', {}, h('a.up', { href: back }, lang === 'he' ? '→ ' : '← ', t(all)), h('.head', {}, icon(x.id), h('h1', {}, x.title)), parts, more, end); };
 let draft = '';                                  // what to write, brought to the chat from another page
 async function tools(e, paper, which) {
-  const g = e.google, all = standing(e), one = all.find(x => x.id === which), back = `#/e/${e.id}/tools`, title = id => t(TOOLS[id][0], e);
+  const g = e.google, all = standing(e), back = `#/e/${e.id}/tools`, one = all.find(x => x.id === which);
   if (g?.said) toast(t(g.said));
   if (g?.checking) every(2500, async () => { if (!(await api('employees/' + e.id)).google.checking) { route(); return false; } });
   if (one) {
     const [, , ...tries] = TOOLS[which];
-    const parts = (await PAGES[which](e)).flat(9).filter(Boolean), end = parts.at(-1).matches('.last') ? parts.pop() : '';
-    return paper.append(h('.sheet.tool', {}, h('a.up', { href: back }, lang === 'he' ? '→ ' : '← ', t('Tools')), h('.head', {}, icon(which), h('h1', {}, title(which))), parts,
-      one.group === 'on' && [h('h2', {}, t('Try it')), h('.tries', {}, tries.map(x => h('button', { onclick: () => { draft = t(x, e); go(`/e/${e.id}/chat/me`); } }, t(x, e))))], end));
+    return paper.append(kitPage({ id: which, title: t(TOOLS[which][0], e) }, back, 'Tools', (await PAGES[which](e)).flat(9).filter(Boolean),
+      one.group === 'on' && [h('h2', {}, t('Try it')), h('.tries', {}, tries.map(x => h('button', { onclick: () => { draft = t(x, e); go(`/e/${e.id}/chat/me`); } }, t(x, e))))]));
   }
   const later = LATER.filter(x => !({ Email: g, Calendar: g, Invoices: e.books, Files: me.computer })[x]);
-  paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), Object.entries(GROUPS).map(([group, name]) => { const some = all.filter(x => x.group === group);
-    return some.length > 0 && h('section.kit', {}, h('h2', {}, t(name)), h('ul', {}, some.map(x => h('li', {}, h('a.' + group, { href: `${back}/${x.id}` }, icon(x.id),
-      h('span.what', {}, h('b', {}, title(x.id)), h('small', {}, t(TOOLS[x.id][1], e))), h('span.word', {}, t(x.word, { n: e.plans.length }))))))); }),
+  paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), kit(all.map(x => ({ ...x, href: `${back}/${x.id}`, title: t(TOOLS[x.id][0], e), text: t(TOOLS[x.id][1], e), word: t(x.word, { n: e.plans.length }) }))),
     h('p.later', {}, t('Coming later:'), ' ', later.map(x => t(x)).join(', '))));
 }
 // Their own folder and the company's, on the computer.
@@ -543,33 +545,46 @@ async function folders(e) {
 const DAYS = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
 const often = p => p.repeat === 'day' ? t('Every day') : p.repeat === 'month' ? t('Every month') : p.repeat === 'week' ? (p.days.length ? Object.keys(DAYS).filter(d => p.days.includes(d)).map(d => t(DAYS[d])).join(', ') : t('Every week')) : '';
 const TROUBLE = { not_allowed: 'WhatsApp doesn’t let {name} write to this number yet. We have to add it first.', limit: 'Today’s limit for WhatsApp messages was reached. It goes on tomorrow.', failed: 'The last message didn’t reach your phone. It’s here in the chat.' };
-function channels(e, paper) {
-  const w = e.whatsapp, on = w && w.on, title = h('h1', {}, t('Channels'));
-  const theirs = w && h('p', {}, t('{name}’s number:', e), ' ', h('bdi', { dir: 'ltr' }, '+' + w.number));
-  const phone = () => on ? [theirs, h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)), admin() && h('p', {}, t('In a group that you are in, {name} answers whoever writes “{name}”, also without a tag, and takes in the photos and files that were sent there. Emails, the calendar and files stay closed to others: you are asked first.', e)), w.phone && h('p', {}, t('Connected phone:'), ' ', h('bdi', { dir: 'ltr' }, '+' + w.phone)),
-      admin() && h('button.power', { role: 'switch', ariaChecked: String(e.strangers), onclick: act(async () => { await api(`employees/${e.id}/whatsapp/strangers`, { on: !e.strangers }); await route(); }) }, h('span', {}, t('{name} answers anyone who writes to this number', e)), h('i')),
-      admin() && h('p', {}, t('Customers, suppliers, anyone. {name} tells them only what every customer may know, and asks you about the rest. You see these chats under Chats.', e)),
-      w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
-      h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'))) act(async () => { await api(`employees/${e.id}/whatsapp/off`, {}); await route(); })(); } }, t('Disconnect')))]
-    : [h('p', {}, t('Your own chat, from your phone. Press, and send the message that is already written.')),
+const STUCK = { not_allowed: 'Not allowed yet', limit: 'Limit reached', failed: 'Last message failed' };
+function reach(e) {                              // how WhatsApp is doing
+  const w = e.whatsapp, is = (group, word) => ({ id: 'whatsapp', group, word });
+  return e.status === 'paused' ? is('add', 'On hold') : w?.on ? w.trouble ? is('needs', STUCK[w.trouble]) : is('on', 'On') : w?.hook ? is('needs', 'One more step') : is('add', w || admin() ? 'Connect' : 'No number yet');
+}
+function whatsapp(e) {
+  const w = e.whatsapp, call = (what, body) => api(`employees/${e.id}/whatsapp/${what}`, body), tel = n => h('bdi', { dir: 'ltr' }, '+' + n);
+  const ask = (question, yes, label, then) => h('button.link', { onclick: async () => { if (await sure(question, yes)) act(async () => { await then(); await route(); })(); } }, label);
+  const drop = w?.hook && admin() && ask(t('Remove this number? {name} will no longer be on WhatsApp.', e), t('Remove'), t('Remove this number'), () => call('number', { action: 'remove' }));
+  if (e.status === 'paused') return [h('p', {}, t(SAYS.paused))];
+  if (w?.on) return [w.trouble && h('p.failed', {}, t(TROUBLE[w.trouble], e)),
+    h('dl.apps', {}, h('div', {}, h('dt', {}, t('{name}’s number', e)), h('dd', {}, tel(w.number))), w.phone && h('div', {}, h('dt', {}, t('Your phone')), h('dd', {}, tel(w.phone)))),
+    h('p', {}, t('Reminders, and whatever {name} writes first, arrive there too.', e)),
+    admin() && [h('h2', {}, t('Who gets an answer?')),
+      h('button.power', { role: 'switch', ariaChecked: String(e.strangers), onclick: act(async () => { await call('strangers', { on: !e.strangers }); await route(); }) }, h('span', {}, t('{name} answers anyone who writes to this number', e)), h('i')),
+      h('p.soft', {}, t('Customers, suppliers, anyone. {name} tells them only what every customer may know, and asks you about the rest. You see these chats under Chats.', e)),
+      h('h2', {}, t('In groups')), h('p', {}, t('In a group that you are in, {name} answers whoever writes “{name}”, also without a tag, and takes in the photos and files that were sent there. Emails, the calendar and files stay closed to others: you are asked first.', e))],
+    h('.row.last', {}, ask(t('Disconnect WhatsApp? {name} will no longer answer there.', e), t('Disconnect'), t('Disconnect'), () => call('off', {})), drop)];
+  if (w) {
+    const mine = [h('p', {}, t('Your own chat, from your phone. Press, and send the message that is already written.')),
       h('.row', {}, h('a.go', { href: `https://wa.me/${w.number}?text=${encodeURIComponent(w.text)}`, target: '_blank', rel: 'noopener' }, t('Connect WhatsApp'))),
-      h('p', {}, t('Or from the phone itself, send this code:'), ' ', h('bdi', { dir: 'ltr' }, w.code)), theirs];
-  const send = body => api(`employees/${e.id}/whatsapp/number`, body);
-  // A number that the company brought: where its service sends what comes in, and the way out.
-  const where = () => w.hook && !on && [h('p', {}, t('First, whoever runs the WhatsApp service sets this address as WEBHOOK_URL:')), h('.setup', {}, h('code', { dir: 'ltr' }, w.hook), h('.row', {}, copy(() => w.hook)))];
-  const drop = () => w.hook && admin() && h('.row', {}, h('button.link', { onclick: async () => { if (await sure(t('Remove this number? {name} will no longer be on WhatsApp.', e), t('Remove'))) act(async () => { await send({ action: 'remove' }); await route(); })(); } }, t('Remove this number')));
-  const bring = () => {                          // no number yet: an admin sets one up, with secrets of its own
-    if (!admin()) return [h('p', {}, t('{name} has no WhatsApp number yet. Someone who manages {name} can add one here.', e))];
-    const f = {}, field = (k, label, type, more) => h('label', {}, t(label), f[k] = h('input', { type, required: true, autocomplete: 'off', dir: 'ltr', ...more }));
-    return [h('p', {}, t('{name} needs a phone number of a separate WhatsApp account. The details come from whoever runs your WhatsApp service.', e)),
-      h('form', { onsubmit: act(async () => { await send(Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); await route(); toast(t('Saved')); }) },
+      h('p.soft', {}, t('Or from the phone itself, send this code:'), ' ', h('bdi', { dir: 'ltr' }, w.code), h('br'), t('{name}’s number:', e), ' ', tel(w.number))];
+    return !w.hook ? mine : [h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Pass on this address')), h('p', {}, t('Whoever runs the WhatsApp service sets it as WEBHOOK_URL.')), h('code', { dir: 'ltr' }, w.hook), h('.row', {}, copy(() => w.hook))),
+      h('li', {}, h('b', {}, t('Connect your phone')), mine)), h('.row.last', {}, drop)];
+  }
+  if (!admin()) return [h('p', {}, t('{name} has no WhatsApp number yet. Someone who manages {name} can add one here.', e))];
+  const f = {}, field = (k, label, type, more) => h('label', {}, t(label), f[k] = h('input', { type, required: true, autocomplete: 'off', dir: 'ltr', ...more }));
+  return [h('p', {}, t('Write to {name} from your phone, in private or in a group.', e)),
+    h('ol.two-steps', {}, h('li', {}, h('b', {}, t('Get {name} a number', e)), h('p', {}, t('A phone number with a WhatsApp account of its own. Whoever runs your WhatsApp service gives you the other details.'))),
+      h('li', {}, h('b', {}, t('Fill in the details')), h('form', { onsubmit: act(async () => { await call('number', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); await route(); toast(t('Saved')); }) },
         field('number', 'Phone number, with country code', 'tel', { placeholder: '+972 50 000 0000' }), field('url', 'Address of the service', 'url', { placeholder: 'https://' }), field('key', 'AGENT_API_KEY', 'password'), field('secret', 'WEBHOOK_SECRET', 'password'),
-        h('p.soft', {}, t('The secrets stay locked here. Nobody sees them again, {name} included.', e)), h('button.go', {}, t('Connect WhatsApp')))];
-  };
-  const state = n => n === 'Chat' || on ? 'on' : w ? 'not connected' : 'not connected';
-  paper.append(h('.sheet', {}, title, h('p', {}, t('Where you talk to {name}.', e)),
-    h('ul.big', {}, CHANNELS.map(n => h('li' + (state(n) === 'on' ? '' : '.soon'), {}, t(n), h('small', {}, t(state(n)))))), h('section.google.phone', {}, ...(w ? [where(), phone(), drop()].flat().filter(Boolean) : bring()))));
-  if (w && !on) every(3000, async () => { if ((await api('employees/' + e.id)).whatsapp?.on) { toast(t('WhatsApp is connected')); route(); return false; } });
+        h('p.soft', {}, t('The secrets stay locked here. Nobody sees them again, {name} included.', e)), h('button.go', {}, t('Go on')))))];
+}
+function channels(e, paper, which) {
+  const back = `#/e/${e.id}/channels`, w = e.whatsapp;
+  if (w && !w.on) every(3000, async () => { if ((await api('employees/' + e.id)).whatsapp?.on) { toast(t('WhatsApp is connected')); route(); return false; } });
+  if (which === 'whatsapp') return paper.append(kitPage({ id: which, title: t('WhatsApp') }, back, 'Channels', whatsapp(e).flat(9).filter(Boolean)));
+  const wa = reach(e);
+  paper.append(h('.sheet', {}, h('h1', {}, t('Channels')), kit([{ id: 'chat', group: 'on', word: t('On'), href: `#/e/${e.id}/chat/me`, title: t('Chat'), text: t('Here on the site') },
+    { ...wa, word: t(wa.word), href: back + '/whatsapp', title: t('WhatsApp'), text: t('From your phone, in private or in a group') }])));
 }
 
 // ---- what an employee writes: paragraphs, lists, tables and bold, built as text ----
