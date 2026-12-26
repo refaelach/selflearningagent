@@ -229,7 +229,8 @@ async function hiring(first) {
     hire.textContent = t('Hire {name}', v);
   };
   b.name.addEventListener('input', () => { hire.textContent = t('Hire {name}', { name: saved.name || t('New employee') }); });
-    side.append(faces(people, saved.face, p => {
+  const big = h('img', { alt: '', src: `/static/faces/${saved.face}.svg` });
+  side.append(faces(people, saved.face, p => {
     if (!saved.name || people.some(x => x.name === saved.name)) b.name.textContent = saved.name = p.name;
     saved.face = p.face; big.src = `/static/faces/${p.face}.svg`; keep(); draw();
   }), big);
