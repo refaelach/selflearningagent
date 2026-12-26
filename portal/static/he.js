@@ -156,7 +156,7 @@ const HE = {
   '{name} made these alone': '{name} {יצרה|יצר} לבד',
   'From your work together. Everything here can be changed or deleted.': 'מתוך העבודה שלכם. אפשר לשנות או למחוק הכול.',
   'None yet. They come after {name} was shown how a job is done.': 'עדיין אין. הם נוצרים אחרי שמסבירים ל{name} איך עושים עבודה.',
-  'Made because you asked': 'נוצרו כי ביקשתם',
+  'Made in a chat with you': 'נוצרו בשיחה איתכם',
   'Made on {date}': 'נוצר ב-{date}',
   'changed by you': 'ערכתם אותו',
   'Edit': 'לערוך',

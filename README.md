@@ -67,7 +67,9 @@ A web page where a company tells about itself once (three questions), then hires
    - Cost: about $0.013 a night to look for how-tos and $0.07 to $0.10 for each one tried: roughly $0.50 more a month.
      A night with one takes about two minutes, like before.
    - A new one is first held against every skill there is. When one is for the same sort of job, the two become one.
-   - People see them all under Tools, on the page Skills: what the employee made alone, what was asked for, and what came
+     **Checked live** (26 Dec, Hebrew): 5 of 5 made-up skills went where they should, two into one there was and three into
+     their own. A workflow taught again in the chat (`experiments/models/same_skill.py`) changed the skill there was. A small check.
+   - People see them all under Tools, on the page Skills: what the employee made alone, what was made in a chat, and what came
      with the job. Every part of the first two can be changed there.
 6. **A computer** (`portal/folder.py`, `deploy/computer/`): each employee has a command line with Python in its own
    locked container: no network, no keys, 1 CPU, 768 MB, and only the folders it may open in it (`portal/folders.py`): its own, the company's, and what a colleague shared. The ready-made skill

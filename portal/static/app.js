@@ -478,7 +478,7 @@ const PAGES = {
   skills: e => [h('p', {}, t('A skill is a job that {name} knows step by step, and uses without being asked. {name} makes new ones from your work together, or when you ask in the chat.', e)),
     h('h2', {}, t('{name} made these alone', e)), h('p.soft', {}, t('From your work together. Everything here can be changed or deleted.')),
     e.how_tos.some(alone) ? h('div', {}, howTos(e, e.how_tos.filter(alone), route)) : h('p', {}, t('None yet. They come after {name} was shown how a job is done.', e)),
-    e.how_tos.some(s => !alone(s)) && [h('h2', {}, t('Made because you asked')), h('div', {}, howTos(e, e.how_tos.filter(s => !alone(s)), route))],
+    e.how_tos.some(s => !alone(s)) && [h('h2', {}, t('Made in a chat with you')), h('div', {}, howTos(e, e.how_tos.filter(s => !alone(s)), route))],
     h('h2', {}, t('Comes with the job')), h('div', {}, COMES_WITH().map(([title, text]) => h('details.how', {}, h('summary.line', {}, t(title)), h('div', {}, h('p.soft', {}, t(text))))))],
   // What they will do or write at a set time, by themselves.
   reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
