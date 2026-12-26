@@ -198,6 +198,14 @@ the conversation it was said in, where only she can look it up. The model judges
 folder is one too: every admin can open it.
 Not there yet: reminders by email to anyone but the first, a forgotten password.
 
+**A browser** (`portal/browser.py`, `portal/surf.py`, `deploy/browser/`): Chromium with Playwright, on our own server. An employee opens a website, sees its words with
+a number on everything that can be pressed, and presses, fills in, downloads and uploads. Each conversation gets a container of its own, thrown away after four quiet minutes: no network,
+only a socket behind which `browser.py` connects to public addresses. A form that was filled in, or a button that binds, waits for a yes on a card that shows exactly what goes where.
+Passwords and card numbers are never typed, and nothing runs because an email came in. Two at a time on this server (`AT_ONCE`).
+Tests with a real one: `BROWSER_PYTHON=<python with playwright> python -m pytest tests/test_portal_browser.py`.
+
+**Mailboxes** (`portal/mailbox.py`): one tool puts one email or thousands in order (labels, archive, read, spam, trash), in its own mailbox and in the one a person connected.
+
 **Internet** (`portal/internet.py`): an employee searches the web and reads pages by itself, and gives a link to the source. The search is
 Amazon's (AgentCore Web Search, $7 per 1,000; at most 150 a day each); its index is weak in Hebrew, so it searches in English with the
 country's name. It only opens an address that a search found or that a person wrote in the chat, never one it made up, so a page can't talk it into

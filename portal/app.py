@@ -342,7 +342,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days", "whose")} for p in office.planned(e, person)],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
                 "google": google_of(e, person) if office.google.client() else None, "books": books_of(e) if office.google.on else None,
-                "signing": office.google.signing.view(e, person) if office.google.signing.on else None}
+                "signing": office.google.signing.view(e, person) if office.google.signing.on else None,
+                "browser": office.google.powers(e["id"], ["web"]) if hire.browses(settings, e["internet"]) else None}
 
     def cancel_plan(request, body, account, e):
         if not (body.get("id") in [p["id"] for p in office.planned(e, account["person"])] and store.unplan(e["id"], body["id"])):
@@ -353,6 +354,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
         if e["status"] != "working" or not isinstance(body.get("on"), bool):
             raise ValueError("This can't be done right now.")
         store.allow(e["id"], "internet", "always" if body["on"] else "off")
+        if not body["on"]:
+            office.google.browser.gone(e["id"])
         office.new_tools(e["id"])
 
     # ---- WhatsApp ----
@@ -436,6 +439,12 @@ def create(office: Office, watch: bool = True) -> Starlette:
         """A page as it will be signed, on the card that asks."""
         page = request.query_params.get("page", "")
         return Response(office.google.signing.look(request.query_params.get("id", ""), int(page) if page.isdigit() else 0, account["person"]), media_type="image/jpeg")
+
+    def web(request, body, account, e):
+        """What it may send on websites without asking."""
+        if body.get("action") != "allow" or body.get("power") != "web" or not hire.browses(settings, e["internet"]):
+            raise ValueError("This can't be changed.")
+        office.google.allow(e["id"], "web", str(body.get("how")))
 
     # ---- the company's books, one connection for everyone who works there (portal/books.py) ----
 
@@ -675,6 +684,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/google", api(google), methods=["POST"]),
         Route(one + "/look", api(look)),
         Route(one + "/books", api(books), methods=["POST"]),
+        Route(one + "/browser", api(web), methods=["POST"]),
         Route(one + "/plans", api(cancel_plan), methods=["POST"]),
         Route(one + "/internet", api(internet), methods=["POST"]),
         Route(one + "/answer", api(answer), methods=["POST"]),

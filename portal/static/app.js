@@ -388,6 +388,7 @@ const TOOLS = {
   files: ['Files', 'Opens yours, and makes Word, Excel and PDF files', 'Make an Excel file for tracking expenses', 'Go over the last file I added and tell me what matters'],
   signing: ['Sign documents', 'Signs PDF files for you, after your yes', 'I have a PDF to sign. What do you need from me?'],
   internet: ['Internet', 'Prices, exchange rates, laws and opening hours', 'What is the dollar rate today?'],
+  browser: ['Browser', 'Opens websites, fills in forms and gets you off mailing lists', 'Take me off this mailing list', 'Fill in the form at this link for me'],
   reminders: ['Reminders', 'At the time you say, once or every week', 'Remind me every Sunday at 9:00 to check who hasn’t paid'],
 };
 const LATER = ['Email', 'Calendar', 'Files', 'Invoices', 'Payroll'];
@@ -395,7 +396,7 @@ const LATER = ['Email', 'Calendar', 'Files', 'Invoices', 'Payroll'];
 const GOOGLE = { mail: 'Email', calendar: 'Calendar', drive: 'Drive', docs: 'Docs', sheets: 'Sheets', slides: 'Slides', tasks: 'Tasks', contacts: 'Contacts' };
 const GOOGLE_APPS = Object.keys(GOOGLE);
 const POWERS = { read: 'Read emails and files from outside the company', send: 'Send emails', meet: 'Add and change meetings, and answer invitations', cancel: 'Cancel meetings', speak: 'Send emails from your address', tidy: 'Delete emails, or mark them as spam', share: 'Share files, or stop sharing them', change: 'Change files that others can open too',
-  bill: 'Issue invoices, receipts and quotes', expense: 'Record expenses', post: 'Send documents to customers' };
+  bill: 'Issue invoices, receipts and quotes', expense: 'Record expenses', post: 'Send documents to customers', web: 'Send forms on websites' };
 const toGoogle = (e, whose, then, label, quiet) => h('button.' + (quiet ? 'link' : 'go'), { onclick: act(async () => { location.href = (await api(`employees/${e.id}/google`, { action: 'connect', whose, then })).go; }) }, label);
 const unlink = (e, whose, question, reload) => h('button.link', { onclick: async () => { if (await sure(question, t('Disconnect'))) act(async () => { await api(`employees/${e.id}/google`, { action: 'disconnect', whose }); reload(); })(); } }, t('Disconnect'));
 const newAddress = e => h('p', {}, t('Add {name} in Google Admin, like any new employee, then sign in to Google as {name}.', e), ' ', e.google.like && [t('For example:'), ' ', h('bdi', {}, e.google.like), '. '],
@@ -416,7 +417,7 @@ function standing(e) {
   const state = (id, status, wrong, word) => ({ id, group: status === 'ended' || wrong ? 'needs' : status === 'on' ? 'on' : 'add', word: status === 'ended' ? 'Connect again' : wrong || word || (status === 'on' ? 'On' : 'Connect') });
   return [g && state('google', g.status, g.status === 'on' && (g.yours ? 'Wrong address' : lacks(g).length ? 'Something is missing' : broken.some(x => x !== 'theirs') && 'Google says no'), g.status === 'on' && busy),
     g && state('calendar', g.theirs.status, g.theirs.status === 'on' && (broken.includes('theirs') ? 'Google says no' : reading(g) && 'Connect again'), g.theirs.status === 'on' && (busy || half(g))),
-    b && state('books', b.status), me.computer && state('files', 'on'), e.signing && state('signing', e.signing.mine ? 'on' : '', '', !e.signing.mine && 'Add your signature'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'),
+    b && state('books', b.status), me.computer && state('files', 'on'), e.signing && state('signing', e.signing.mine ? 'on' : '', '', !e.signing.mine && 'Add your signature'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'), e.browser && state('browser', 'on'),
     state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
 }
 const refused = e => h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(e.google.trouble)));
@@ -461,6 +462,8 @@ const PAGES = {
   signing,
   internet: e => [h('p', {}, t('{name} looks up what changes, such as exchange rates, prices, laws and opening hours, and gives a link to the source.', e)),
     h('button.power', { role: 'switch', ariaChecked: String(e.internet), onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); await route(); }) }, h('span', {}, t('{name} may look things up online', e)), h('i'))],
+  browser: e => [h('p', {}, t('{name} has a browser of their own: opens links, presses buttons, fills in forms and downloads files. Passwords and payments stay with you.', e)), choices(e, e.browser, 'browser'),
+    h('p.soft', {}, t('It goes on and off together with the internet.'))],
   // What they will do or write at a set time, by themselves.
   reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
     e.plans.length > 0 && [h('h2', {}, t('What is planned')), h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text),
@@ -734,8 +737,8 @@ const ASKS = { add_signature: ['Add your signature', 'Save signature'], group: [
   share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
   update_spreadsheet: ['Change this sheet?', 'Change'],
-  sign_document: ['Sign this document?', 'Sign'], issue_document: ['Issue this document?', 'Issue'], issue_receipt: ['Issue this receipt?', 'Issue'], record_expense: ['Record this expense?', 'Record'], send_document: ['Send this document?', 'Send'] };
-const WHAT = { sender: 'From', mailbox: 'Mailbox', emails: 'How many', senders: 'From', label: 'Label', to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
+  sign_document: ['Sign this document?', 'Sign'], issue_document: ['Issue this document?', 'Issue'], issue_receipt: ['Issue this receipt?', 'Issue'], record_expense: ['Record this expense?', 'Record'], send_document: ['Send this document?', 'Send'], send_form: ['Send this on the website?', 'Send'] };
+const WHAT = { site: 'Website', button: 'Button', sender: 'From', mailbox: 'Mailbox', emails: 'How many', senders: 'From', label: 'Label', to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
   attendees: 'Invited', addedAttendees: 'Also invited', removedAttendeeEmails: 'No longer invited', location: 'Where', timeZone: 'Time zone', allDay: 'All day',
   addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also', asker: 'From', phone: 'Phone', pages: 'Signed pages', stamped: 'Company stamp',
   kind: 'Document', customer: 'Customer', supplier: 'Supplier', added: 'New in the books', vatNumber: 'VAT number', address: 'Address', email: 'Email', net: 'Before VAT', vat: 'VAT', total: 'Total', date: 'Date', due: 'To be paid by', paidBy: 'Paid by', paidOn: 'Paid on', bankDetails: 'Bank details', paymentNumber: 'Payment number', reference: 'Reference', remarks: 'Remarks', invoice: 'For invoice', closes: 'The invoice is closed', documentNumber: 'Number', details: 'What for', allocation: 'Allocation number', vatDate: 'In the VAT report of', category: 'Kind of expense', photo: 'Photo' };

@@ -26,7 +26,7 @@ from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from portal import books, clock, folders, howto, inbox, internet, mailbox, signing
+from portal import books, browser, clock, folders, howto, inbox, internet, mailbox, signing
 from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, TAKE, WHERE, card, file_reaches_out,
                                 note, plain, power_of, question, reaches_out, readable)
 
@@ -121,6 +121,8 @@ class Google:
         self.internet = internet.Internet(store, settings)
         self.books = books.Books(store, self)               # invoices and expenses, in the company's own account
         self.signing = signing.Signing(store, self)         # the signatures of the people here, each for its owner alone
+        self.browser = browser.Browser(store, self)         # one for each conversation, thrown away after use
+        self.room_of = lambda eid: ""                      # the conversation it is in now. The office says so
         self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
         self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did
         self.waiting = concurrent.futures.ThreadPoolExecutor(64, "ask")    # each open question holds one thread
@@ -911,7 +913,7 @@ class Google:
             def counter(ctx) -> str:
                 """The same gate has more counters: Google and the books, for who is connected, and the clock, the folders and the internet, for everyone."""
                 return ctx.request.headers.get("counter") or "google"
-            ours = {"clock": clock.TOOLS, "skillmaker": howto.TOOLS, "folders": folders.TOOLS, "internet": internet.TOOLS, "books": books.TOOLS, "signing": signing.TOOLS}
+            ours = {"clock": clock.TOOLS, "skillmaker": howto.TOOLS, "folders": folders.TOOLS, "internet": internet.TOOLS, "books": books.TOOLS, "signing": signing.TOOLS, "browser": browser.TOOLS}
 
             async def listed(ctx, params):
                 if self._who(ctx) and counter(ctx) in ours:
@@ -934,6 +936,8 @@ class Google:
                         text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.skillmaker, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "signing":
                         text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.signing.use, eid, params.name, params.arguments or {})
+                    elif counter(ctx) == "browser":
+                        text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.browser.use, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "clock":
                         text, bad = self.clock.use(eid, params.name, params.arguments or {}, time.time())
                     else:
@@ -942,7 +946,7 @@ class Google:
                     text, bad = str(e), True
                 except Exception as e:
                     print(f"google {eid} {params.name}: {e!r}"[:600], flush=True)
-                    text, bad = {"books": "iFreelance", "signing": "The signing tool", "skillmaker": "The try-out"}.get(counter(ctx), "Google") + " didn't answer. It is not known whether it was done: look before you try again.", True
+                    text, bad = {"books": "iFreelance", "signing": "The signing tool", "browser": "The browser", "skillmaker": "The try-out"}.get(counter(ctx), "Google") + " didn't answer. It is not known whether it was done: look before you try again.", True
                 return CallToolResult(content=[TextContent(type="text", text=text)], is_error=bad)
 
             app = Server("google", on_list_tools=listed, on_call_tool=called).streamable_http_app(
@@ -967,5 +971,6 @@ class Google:
         for n, (eid, _) in list(self.open.items()):
             self.decide(eid, n, None)
         self.waiting.shutdown(wait=False, cancel_futures=True)
+        self.browser.close()
         if self.server:
             self.server.should_exit = True

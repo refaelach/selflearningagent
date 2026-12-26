@@ -19,6 +19,7 @@ class Settings:
     idle_minutes: int = 20          # an employee nobody talks to is switched off (it wakes on a message)
     most_awake: int = 6             # employees switched on at once: each takes about 450 MB of memory
     computer: str = ""              # the Docker image employees work on (deploy/computer); without it, no computer
+    browser: str = ""               # the Docker image of the browser they use (deploy/browser); without it, no browser
     key: str = ""                   # locks the keys to people's Google accounts; without it, no Google
     google_setup: str = ""          # the word in our own one-time link (/#/google-app/<word>) for the product's Google app
     site: str = ""                  # https://… of the site itself, for a link in a WhatsApp message
@@ -35,7 +36,7 @@ class Settings:
                    idle_minutes=int(e.get("PORTAL_IDLE_MINUTES", "20")),
                    most_awake=int(e.get("PORTAL_MOST_AWAKE", "6")),
                    computer=e.get("PORTAL_COMPUTER", ""),
-                   key=e.get("PORTAL_KEY", ""), google_setup=e.get("PORTAL_GOOGLE_SETUP", ""), site=e.get("PORTAL_SITE", "").rstrip("/"),
+                   browser=e.get("PORTAL_BROWSER", ""), key=e.get("PORTAL_KEY", ""), google_setup=e.get("PORTAL_GOOGLE_SETUP", ""), site=e.get("PORTAL_SITE", "").rstrip("/"),
                    night_hour=int(e.get("PORTAL_NIGHT_HOUR", "2")),
                    secure_cookie=e.get("PORTAL_INSECURE_COOKIE", "") != "1")
 

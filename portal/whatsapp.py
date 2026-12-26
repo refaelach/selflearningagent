@@ -93,8 +93,8 @@ ASKS = {"send_message": "Send this email?", "create_event": "Add this meeting?",
         "stop_sharing": "Stop sharing this file?", "copy_file": "Copy this file?", "update_file": "Change this file?", "update_doc": "Change this document?",
         "update_presentation": "Change this presentation?", "update_values": "Write in this sheet?", "append_values": "Add to this sheet?",
         "update_formulas": "Write in this sheet?", "group": "Do this and answer in the group?", "guest": "Help with this and answer them?", "update_spreadsheet": "Change this sheet?",
-        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?", "sign_document": "Sign this document?", "add_signature": "Add your signature"}
-WHAT = {"sender": "From", "mailbox": "Mailbox", "emails": "How many", "senders": "From", "label": "Label", "to": "To", "cc": "Cc", "bcc": "Bcc", "subject": "Subject", "files": "Files", "summary": "Title", "title": "Title", "start": "Starts", "startTime": "Starts",
+        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?", "sign_document": "Sign this document?", "send_form": "Send this on the website?", "add_signature": "Add your signature"}
+WHAT = {"site": "Website", "button": "Button", "sender": "From", "mailbox": "Mailbox", "emails": "How many", "senders": "From", "label": "Label", "to": "To", "cc": "Cc", "bcc": "Bcc", "subject": "Subject", "files": "Files", "summary": "Title", "title": "Title", "start": "Starts", "startTime": "Starts",
         "end": "Ends", "endTime": "Ends", "attendees": "Invited", "addedAttendees": "Also invited", "removedAttendeeEmails": "No longer invited", "location": "Where",
         "timeZone": "Time zone", "allDay": "All day", "addGoogleMeetUrl": "Video link", "recurrenceData": "Repeats", "calendarId": "Calendar", "responseStatus": "Answer",
         "responseComment": "Message", "whose": "Whose calendar", "file": "File", "emailAddress": "With", "who": "With", "permissionId": "With", "outside": "From outside",
@@ -105,7 +105,7 @@ VALUES = {"yes": "Yes", "no": "No", "accepted": "Coming", "declined": "Not comin
           "doc_quote": "Price quote", "doc_order": "Order", "doc_proforma": "Proforma invoice", "doc_delivery_note": "Delivery note", "doc_invoice": "Tax invoice", "doc_credit_invoice": "Credit invoice", "doc_receipt": "Receipt", "doc_invoice_receipt": "Tax invoice and receipt", "paid_cash": "Cash", "paid_cheque": "Cheque", "paid_card": "Credit card", "paid_transfer": "Bank transfer", "paid_paypal": "PayPal"}
 POWERS = {"read": "Read emails and files from outside the company", "send": "Send emails", "meet": "Add and change meetings, and answer invitations",
           "cancel": "Cancel meetings", "speak": "Send emails from your address", "tidy": "Delete emails, or mark them as spam", "share": "Share files, or stop sharing them", "change": "Change files that others can open too",
-          "bill": "Issue invoices, receipts and quotes", "expense": "Record expenses", "post": "Send documents to customers"}
+          "bill": "Issue invoices, receipts and quotes", "expense": "Record expenses", "post": "Send documents to customers", "web": "Send forms on websites"}
 NOTES = {"outside": "Outside the company", "replyThreadId": "Answers an email in the same conversation"}
 SAYS = {                            # what this file itself says on WhatsApp: (English, Hebrew)
     "hello": ("Hi, it's {name}. From now on you can also write to me here. This is your own chat with me, the same one as on the site.",

@@ -167,9 +167,9 @@ def files(e: dict, settings, work: str) -> dict:
     """Every file Hermes needs for this employee: {path in its home: text}."""
     p = e["profile"]
     return {
-        "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on", signs(settings)),
+        "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on", signs(settings), browses(settings, e.get("internet", True))),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
-                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("mail_shared", False), e.get("people", []), e.get("their_name") or "", e.get("team", []), bool(looks_after(e, "tidy"))),
+                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings), e.get("mail_shared", False), e.get("people", []), e.get("their_name") or "", e.get("team", []), bool(looks_after(e, "tidy")), browses(settings, e.get("internet", True))),
         **{f: x for f, x in READY.items() if settings.computer or f.startswith("skills/skill-creator/")},
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
         "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),
@@ -201,6 +201,11 @@ def computer(settings, eid: str, account: str, folders: list = ()) -> dict:
 def signs(settings) -> bool:
     """Can employees sign documents here (portal/signing.py)? It takes the locked computer, and the key that locks the signatures."""
     return bool(settings.computer and settings.key)
+
+
+def browses(settings, internet: bool) -> bool:
+    """Do employees have a browser here (portal/browser.py)? It belongs to the internet, and goes off with it."""
+    return bool(internet and settings.browser and settings.computer)
 
 
 def works_with_google(e: dict) -> list:
@@ -258,11 +263,11 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         # No session_search: it finds what others said in their own conversation. `earlier` (portal/clock.py) looks only in this one.
         "platform_toolsets": {"api_server": ["memory", "todo", "skills",
                                              *(["file", "terminal"] + ["vision"] * settings.claude if settings.computer else []),
-                                             "clock", "skillmaker", *(["internet"] if internet else []), *(["folders"] if settings.computer else []), *(["google"] if google else []), *(["books"] if books else []), *(["signing"] if signs(settings) else [])]},
-        # Only our own gate (portal/google.py): the clock, the skills it makes, the internet, the folders, Google, the books and the signatures. It holds the keys, and it waits for a person before anything goes out.
+                                             "clock", "skillmaker", *(["internet"] if internet else []), *(["folders"] if settings.computer else []), *(["google"] if google else []), *(["books"] if books else []), *(["signing"] if signs(settings) else []), *(["browser"] if browses(settings, internet) else [])]},
+        # Only our own gate (portal/google.py): the clock, the skills it makes, the internet, the folders, Google, the books, the signatures and the browser. It holds the keys, and it waits for a person before anything goes out.
         "mcp_servers": {name: {"url": "http://127.0.0.1:${PORTAL_GATE}/mcp", "timeout": 900, "connect_timeout": 30,
                                "headers": {"Authorization": "Bearer ${PORTAL_GATE_KEY}", "Counter": name},
-                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock", "skillmaker"] + ["internet"] * internet + ["folders"] * bool(settings.computer) + ["google"] * google + ["books"] * books + ["signing"] * signs(settings)},
+                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock", "skillmaker"] + ["internet"] * internet + ["folders"] * bool(settings.computer) + ["google"] * google + ["books"] * books + ["signing"] * signs(settings) + ["browser"] * browses(settings, internet)},
         # The list of skills shows whole descriptions: at the usual 60 letters it can't be told when to use one.
         "skills": {"creation_nudge_interval": 0, "index_desc_limit": 1024, "disabled": ["hermes-agent"]},
         # Google's tools alone are longer than all the instructions: they come in when a job needs them, and until then

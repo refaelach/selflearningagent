@@ -806,7 +806,7 @@ def test_another_company_sees_nothing(web):
             assert two.request(m, path, **kw).status_code == 404, (m, path)
             assert stranger.request(m, path, **kw).status_code == 401, (m, path)
             seen += 1
-    assert seen == 24 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
+    assert seen == 25 and one.get(f"/api/employees/{eid}").json()["name"] == "Noa"
 
 
 def test_company_lines_over_the_web(web):

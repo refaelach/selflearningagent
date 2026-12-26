@@ -33,7 +33,9 @@ command -v docker >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninterac
 usermod -aG docker portal
 IMAGE=office-computer:$(sha256sum app/deploy/computer/Dockerfile | cut -c1-12)
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -q -t "$IMAGE" app/deploy/computer
-printf 'PORTAL_COMPUTER=%s\nPORTAL_MOST_AWAKE=4\n' "$IMAGE" > /etc/portal-computer.env      # 4 at a time fit in this server's memory
+BROWSER=office-browser:$(sha256sum app/deploy/browser/Dockerfile | cut -c1-12)
+docker image inspect "$BROWSER" >/dev/null 2>&1 || docker build -q -t "$BROWSER" app/deploy/browser
+printf 'PORTAL_COMPUTER=%s\nPORTAL_BROWSER=%s\nPORTAL_MOST_AWAKE=4\n' "$IMAGE" "$BROWSER" > /etc/portal-computer.env      # 4 at a time fit in this server's memory
 
 # The secrets are made here and never leave the machine by themselves.
 if [ ! -f /etc/portal.env ]; then

@@ -51,6 +51,7 @@ class Office:
         self.not_before = {}               # when to look for new email again after something went wrong
         self.where = {}                    # the conversation each employee is in: {id: (room, person)}
         self.on, self.put = {}, set()      # the message each employee is answering: {id: message}; who put an emoji on it
+        self.google.room_of = lambda eid: self.where.get(eid, ("", ""))[0]
         self.google.limited = lambda eid: not self.admin(self.where.get(eid, ("", ""))[1])
         self.google.alone_with = lambda eid: (lambda room, person: person if room == person else "")(*self.where.get(eid, ("", "")))
         self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react, self.write_outside, self.planned_elsewhere, self.other_chats, self.write_to)
@@ -215,6 +216,7 @@ class Office:
         """Removes the employee and everything it was told."""
         self.google.disconnect(eid)
         self.google.disconnect(eid, person=True)
+        self.google.browser.gone(eid)
         with self.lock(eid):
             e = self.store.employee(eid)
             self.building.close_desk(eid)
