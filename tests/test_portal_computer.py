@@ -109,7 +109,7 @@ def test_a_locked_computer(tmp_path, monkeypatch):
         system = "\n".join(b["text"] for b in chats[0]["system"])
         assert "- office-files: Making a file" in system and "closes at 18:00" in system and "Terminal backend" not in system
         assert {t["name"] for t in chats[0]["tools"]} == {
-            "memory", "todo_list", "skill_view", "skills_list", "read_file", "write_file", "patch",
+            "memory", "todo_list", "skill_view", "skills_list", "tool_search", "tool_describe", "tool_call", "read_file", "write_file", "patch",
             "search_files", "terminal", "process_manage", "vision_analyze", "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan", "mcp__clock__earlier", "mcp__clock__write_privately", "mcp__clock__write_in_group", "mcp__clock__react", "mcp__clock__write_outside", "mcp__clock__other_chats", "mcp__clock__write_to",
             "mcp__folders__folders", "mcp__folders__share_folder"}
     finally:

@@ -4,6 +4,7 @@
 #   bash scripts/test.sh            Needs uv, and Docker for the employees' computers (without Docker it says so, and those are not run)
 cd "$(dirname "$0")/.." || exit 1
 E=${TEST_ENVS:-$PWD/.test-envs}; OUT=$(mktemp -d); export NO_PROXY=127.0.0.1,localhost
+[ -n "$CHROMIUM" ] || export PLAYWRIGHT_BROWSERS_PATH=$E/chromium
 HERMES=$(grep -oP '^HERMES=\K\w+' deploy/setup.sh); mkdir -p "$E"
 pins() { grep -oE '[a-z][a-z-]*==[0-9.]+' "$1"; }
 [ -e "$E/web" ] || { uv venv -q --python 3.13 "$E/web" && uv pip install -q --python "$E/web/bin/python" -r deploy/requirements.txt -r deploy/requirements-test.txt; } || exit 1
@@ -11,6 +12,7 @@ pins() { grep -oE '[a-z][a-z-]*==[0-9.]+' "$1"; }
 [ -e "$E/browser" ] || { uv venv -q --python 3.13 "$E/browser" && uv pip install -q --python "$E/browser/bin/python" $(pins deploy/browser/Dockerfile) && [ -n "$CHROMIUM" ] || "$E/browser/bin/python" -m playwright install --with-deps chromium; } || exit 1
 [ -e "$E/hermes" ] || { git init -q "$E/hermes-code" && git -C "$E/hermes-code" fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$HERMES" && git -C "$E/hermes-code" checkout -q FETCH_HEAD \
   && uv venv -q --python 3.14 "$E/hermes" && (cd "$E/hermes-code" && uv pip install -q --python "$E/hermes/bin/python" -e ".[anthropic,bedrock,mcp]" aiohttp==3.14.5); } || exit 1
+[ -n "$CHROMIUM" ] || CHROMIUM=$("$E/browser/bin/python" -c "from playwright.sync_api import sync_playwright as s; p = s().start(); print(p.chromium.executable_path); p.stop()"); export CHROMIUM       # the tests start it with an empty environment
 export HERMES_PYTHON=$E/hermes/bin/python PDF_PYTHON=$E/pdf/bin/python BROWSER_PYTHON=$E/browser/bin/python
 if docker info >/dev/null 2>&1; then
   PORTAL_COMPUTER=office-computer:$(sha256sum deploy/computer/Dockerfile | cut -c1-12); export PORTAL_COMPUTER

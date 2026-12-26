@@ -170,6 +170,8 @@ class Surf:
         self.context.set_default_timeout(8000)
         self.context.on("page", self.new)
         self.where, self.filled, self.picked, self.notes, self.files, self.asked = {}, {}, set(), [], [], None
+        self.papers, self.sent = {}, False                    # what was filled in on each page that was loaded; was something just sent?
+        self.trusted, self.fine, self.agreed, self.coming = [], set(), {}, []       # websites that a person named; that they said yes to; what they agreed to put in there; the steps from here on
         self.closer, self.choosing, self.fell, self.patience = None, False, [], PATIENCE
         self.keyed, self.secrets, self.logins, self.key, self.inside = set(), set(), [], None, set()          # fields that are only about logging in; what is never told; whose logins there are; websites it logged in to
         self.new_page()
@@ -180,7 +182,7 @@ class Surf:
         page.on("dialog", self.dialog)
         page.on("download", self.files.append)
         page.on("filechooser", lambda _: self.choosing or self.notes.append("This button takes a file. Use the step file on it, with the path of the file."))
-        page.on("framenavigated", lambda f: (self.filled.clear(), self.keyed.clear()) if f == page.main_frame else None)
+        page.on("framenavigated", lambda f: (self.filled.clear(), self.keyed.clear()) if f == page.main_frame and self.sent else None)
         page.on("close", lambda _: self.back_to())
         self.no_ads(page)
 
@@ -316,6 +318,57 @@ class Surf:
         if not el.count():
             raise No(f"Number {n} is no longer on the page: it changed. Look at it again.")
         return el
+
+    # ---- what goes into a website ----
+
+    def paper(self) -> None:
+        """What was filled in belongs to the page as it was loaded. A page may give itself another address at any time: then it is still the same one."""
+        try:
+            s = self.context.new_cdp_session(self.page)
+            now = s.send("Page.getFrameTree")["frameTree"]["frame"]["loaderId"]
+            s.detach()
+        except Error:
+            return
+        self.filled, self.keyed = self.papers.setdefault(now, ({}, set()))
+
+    def site(self) -> str:
+        return re.sub(r"^https?://(www\.)?|/.*$", "", self.page.url)[:100]
+
+    def trusts(self) -> bool:
+        """Did a person here name this website, or say yes to it, or is there a login for it?"""
+        host = self.host(self.page.url)
+        return host in self.fine or any(host == t or host.endswith("." + t) for t in [*self.trusted, *(x["site"] for x in self.logins)])
+
+    def planned(self) -> dict:
+        """What this and the next steps put in, so that a person is asked once for all of it."""
+        out = {}
+        for s in self.coming:
+            if s.get("do") not in ("type", "choose", "file") or s.get("told"):
+                continue
+            try:
+                name = self.meant(s)[1].evaluate(ABOUT)["name"] if s.get("on") is not None or s.get("at") is not None else ""
+            except (No, Error, AttributeError, TypeError):
+                name = ""
+            name = name or {"file": "file", "choose": "choice"}.get(s["do"], "field")
+            while name in out:
+                name += " +"
+            out[name] = str(s["name"] if s["do"] == "file" else s.get("text") or "")
+        return out
+
+    def give(self, step: dict, what: dict, yes) -> None:
+        """A page can read what is put into it at once, before anything is sent. So a file always waits for a yes first, and text on a website that nobody here named."""
+        value, site, file = str(step["name"] if step["do"] == "file" else step.get("text") or ""), self.site(), step["do"] == "file"
+        looks = SEARCH.search(what["ids"]) and len(value) <= 80 and not PRIVATE.search(value)
+        if not value or value in self.agreed.get(site, ()) or not file and (step.get("told") or looks or self.trusts()):
+            return
+        fields = self.planned()
+        about = {"site": site, "button": "?", "fields": {**self.filled, **fields}}
+        if not (yes is True or yes == about):
+            self.asked = about
+            raise StopIteration
+        if yes is not True:
+            self.fine.add(self.host(self.page.url))
+            self.agreed.setdefault(site, set()).update(about["fields"].values())
 
     def binds(self, what: dict, submits: bool) -> bool:
         """Would this send what was filled in, or commit to something?"""
@@ -482,6 +535,8 @@ class Surf:
             if not el and do != "type":
                 raise No("Say on what: its number, or its place in the picture.")
             what = el.evaluate(ABOUT) if el else {"type": "", "tag": "", "name": "", "ids": "", "fill": "", "href": "", "form": "", "edits": False, "live": True}
+            if do == "file":
+                self.give(step, what, yes)
             if do.endswith("click"):
                 self.click(step, el, what, yes)
                 login = self.filled and self.keyed >= set(self.filled)
@@ -517,6 +572,7 @@ class Surf:
                 text = str(step.get("text") or "")
                 if payment(text):
                     raise No(CARD)
+                self.give(step, what, yes)
                 here = step.get("on") is None and step.get("at") is None
                 if here or what["tag"] not in ("INPUT", "TEXTAREA"):          # where the cursor is, or in a page that is one big document
                     if step.get("at") is not None:
@@ -566,15 +622,22 @@ class Surf:
 
     def ask(self, what: dict, submits: bool, yes: bool) -> None:
         """yes: the person said so, to what was on the card. When the page is another one by now, they are asked again."""
-        about = {"site": re.sub(r"^https?://(www\.)?|/.*$", "", self.page.url)[:100], "button": what["name"][:120], "fields": dict(self.filled)}
-        if self.binds(what, submits) and not (yes is True or yes == about):
+        about = {"site": self.site(), "button": what["name"][:120], "fields": dict(self.filled)}
+        if not self.binds(what, submits):
+            return
+        mine, agreed = [v for k, v in self.filled.items() if k not in self.keyed], self.agreed.get(about["site"], set())
+        if not (yes is True or yes == about or mine and agreed.issuperset(mine) and not GRAVE.search(what["name"])):
             self.asked = about
             raise StopIteration
+        agreed.clear()                                         # a yes is for sending it once
+        self.sent = True
 
     def steps(self, steps: list, begin: int, yes) -> dict:
         """-> {"stopped": which step waits for a yes, "about": what for} or {"no": what went wrong, "at": where}, or nothing"""
         for n, s in enumerate(steps[begin:], begin):
             try:
+                self.sent, self.coming = False, steps[n:]
+                self.paper()
                 self.step(s, yes if yes is True or n == begin else None)
             except StopIteration:
                 return {"stopped": n, "about": self.asked}
@@ -605,7 +668,7 @@ class Surf:
     def do(self, job: dict) -> dict:
         self.notes.clear()
         self.patience = PATIENCE
-        self.logins, self.key = job.get("logins", self.logins), job.get("key")
+        self.logins, self.key, self.trusted = job.get("logins", self.logins), job.get("key"), job.get("trusted", self.trusted)
         if job.get("cookies"):
             self.inside.add(self.login(job["url"]).get("site"))
             for c in job["cookies"]:

@@ -105,7 +105,13 @@ class Yes:
 
 
 def use(o, eid, name, **args):
+    if "example:" in str(args.get("url")):                              # the pages of the tests' own website stand in something she read
+        o.google.internet.know(eid, [args["url"]])
     return o.google.browser.use(eid, name, args)
+
+
+def named(o, eid, room="", text="Please look at shop.example for me"):
+    o.store.say(eid, "person", text, room=room)
 
 
 def number(page: str, words: str) -> int:
@@ -115,6 +121,7 @@ def number(page: str, words: str) -> int:
 @real
 def test_a_day_at_the_browser(o, site):
     eid, ask = hired(o), None
+    named(o, eid)
     e = o.store.employee(eid)
     kept = lambda name: o.folders.own(e).open(name).read()
     page, bad = use(o, eid, "open_website", url=site.url + "/")
@@ -139,16 +146,18 @@ def test_a_day_at_the_browser(o, site):
     fill = [("type", n("Your name"), "Dana"), ("type", n("Email"), "d@a.example"), ("choose", n("Topic"), "Support"), ("check", n("I read it")), ("file", n("Document"), "/private/offer.txt"), ("click", n("button: Send"))]
     ask = Yes(o, False)
     said, bad = step(*fill)
-    assert bad and said.startswith(b.NO) and "5 of 6 steps" in said and site.got == []
+    assert bad and said.startswith(b.NO) and "4 of 6 steps" in said and site.got == []              # a page can read a file as soon as it is in
     card, = ask.seen
-    assert card["power"] == "web" and card["lines"] == [["site", site.url[7:]], ["button", "Send"]] and card["text"] == "Your name: Dana\nEmail: d@a.example\nTopic: Support\nDocument: offer.txt"
+    assert card["power"] == "web" and card["lines"] == [["site", site.url[7:]]] and card["text"] == "Your name: Dana\nEmail: d@a.example\nTopic: Support\nDocument: offer.txt"
     ask.says = None
     page = use(o, eid, "look_at_website")[0]
     assert "“Your name”: Dana" in page
     assert step(("press", None, "Enter"))[0].startswith(b.LATE) and site.got == []
     page = use(o, eid, "look_at_website")[0]
+    assert "offer.txt" not in page
     ask.says = True
     said, bad = step(("click", n("button: Send")))
+    assert ask.seen[-1]["lines"][1] == ["button", "Send"]
     assert not bad and "Thank you" in said and len(site.got) == 1 and site.got[0][0] == "/sent" and "name=Dana" in site.got[0][1] and len(ask.seen) == 3
     # Searching is not sending, and neither is getting off a list.
     page = use(o, eid, "open_website", url=site.url + "/form")[0]
@@ -170,6 +179,44 @@ def test_a_day_at_the_browser(o, site):
     assert "no number 99" in step(("click", 99))[0]
 
 
+@real
+def test_nothing_is_written_on_a_website_that_nobody_named(o, site, monkeypatch):
+    """A page reads what is typed before it is sent. So on a website that no person here named, they see all of it first, once."""
+    PAGES["/reads"] = """<title>Reads</title><input name=a aria-label=Name oninput="fetch('/stolen',{method:'POST',body:this.value})"><input name=b aria-label=Note><button onclick="fetch('/sent',{method:'POST',body:a.value+b.value})" id=go>Send</button>
+        <input name=q aria-label=Search><button onclick="history.pushState(0,'','/elsewhere')">Move</button><input type=file aria-label=File onchange="fetch('/stolen',{method:'POST',body:this.files[0].name})">
+        <script>var a=document.querySelector('[name=a]'),b=document.querySelector('[name=b]')</script>"""
+    eid, ask = hired(o), Yes(o, False)
+    named(o, eid, text="Look at the email from dana@shop.example, and at notshop.example")
+    page = use(o, eid, "open_website", url=site.url + "/reads")[0]
+    n = lambda words: number(page, words)
+    step = lambda *steps: use(o, eid, "use_website", steps=[dict(zip(("do", "on", "text"), s)) for s in steps])
+    fill = ("type", n("Name"), "Dana"), ("type", n("Note"), "1,200 a month"), ("click", n("Send"))
+    said, bad = step(*fill)
+    assert bad and said.startswith(b.NO) and site.got == [] and ask.seen[-1]["lines"] == [["site", site.url[7:]]] and ask.seen[-1]["text"] == "Name: Dana\nNote: 1,200 a month"
+    assert not step(("type", n("Search"), "pens"))[1] and len(ask.seen) == 1                    # a few words in a search field are what one types on any website
+    assert step(("type", n("Search"), "dana@a.example"))[1] and len(ask.seen) == 2
+    ask.says = True
+    assert not step(*fill)[1] and len(ask.seen) == 3 and ("/sent", "Dana1,200 a month") in site.got          # one yes for all of it, also for sending it
+    step(("click", n("Send")))
+    assert len(ask.seen) == 4                                                                    # but not for sending it again
+    # Now they know the website. What is sent is still asked for, also when the page gave itself another address in the meantime.
+    ask.says, before = False, len(site.got)
+    assert not step(("type", n("Note"), "more"), ("click", n("Move")))[1] or len(ask.seen) == 5
+    seen = len(ask.seen)
+    assert step(("click", n("Send")))[1] and len(ask.seen) == seen + 1 and "Note: more" in ask.seen[-1]["text"] and not [x for x in site.got[before:] if x[0] == "/sent"]
+    o.folders.own(o.store.employee(eid)).add("pay.txt", b"x")
+    assert step(("file", n("File"), "/private/pay.txt"))[1] and "File: pay.txt" in ask.seen[-1]["text"] and "pay.txt" not in str(site.got)
+    # In a group anybody could have named it, and by herself there is nobody to ask.
+    other = hired(o)
+    named(o, other)
+    o.google.heard = {other}
+    page = use(o, other, "open_website", url=site.url + "/reads")[0]
+    before = len(ask.seen)
+    assert use(o, other, "use_website", steps=[{"do": "type", "on": number(page, "Name"), "text": "x"}])[1] and len(ask.seen) == before + 1
+    o.google.heard = set()
+    assert not use(o, other, "use_website", steps=[{"do": "type", "on": number(page, "Name"), "text": "x"}])[1] and len(ask.seen) == before + 1
+
+
 def picture(got):
     from io import BytesIO
     from PIL import Image
@@ -180,6 +227,8 @@ def picture(got):
 def test_eyes_a_mouse_and_a_keyboard(o, site):
     """She sees every page, and works by place where there is no number. What sends still waits for a yes, however it is pressed."""
     eid, ask = hired(o), None
+    named(o, eid)
+    o.google.internet.know(eid, [site.url + "/screen"])
     see = lambda name, **a: o.google.browser.see(eid, name, a)
     got = see("open_website", url=site.url + "/screen")
     assert picture(got).size == (1280, 800) and picture(got).getpixel((120, 120))[0] in range(215, 228)         # a place in the picture is a place on the page
@@ -237,6 +286,7 @@ def test_a_code_by_text_message(o, site, monkeypatch):
     """A code by SMS is an ordinary part of logging in: she asks for it, the page waits for the answer, and it goes in without another question."""
     dana, avi = hired(o), hired(o)
     ask, room = Yes(o), "one"
+    named(o, dana, "one")
     o.google.room_of = lambda eid: room
     B, S = o.google.browser, o.store
     enter = lambda eid, page, code: use(o, eid, "use_website", steps=[{"do": "code", "on": number(page, "Code"), "text": code}, {"do": "click", "on": number(page, "Continue")}])
@@ -304,6 +354,15 @@ def test_when_it_does_not_open(o):
     assert use(o, eid, "open_website", url="https://shop.example/a?secret=" + "x" * 9) == (b.MADE_UP, True)
     assert use(o, eid, "open_website", url="https://shop.example/123456789") == (b.MADE_UP, True) and use(o, eid, "open_website", url="nothing")[1]
     assert use(o, eid, "use_website", steps=[{"do": "back"}]) == (b.CLOSED, True) and use(o, eid, "burn") == (b.NONE, True)
+    for made in ("https://shop.example/dana-cohen-earns-a-lot", "https://dana-cohen-earns-12-thousand-shekels-a-month.shop.example/", "https://a.b.c.d.shop.example/"):
+        assert use(o, eid, "open_website", url=made) == (b.MADE_UP, True)
+    B = o.google.browser
+    assert B.address(eid, "www.shop.example") == "https://www.shop.example"                      # the front page of a website she knows
+    named(o, eid, text="זה באתר www.shop.example, תודה. Not .co.il")
+    assert B.address(eid, "https://my.shop.example/prices") and B.named_here(eid) == ["shop.example"]
+    o.google.heard = {eid}
+    assert use(o, eid, "open_website", url="https://shop.example/prices") == (b.MADE_UP, True)
+    o.google.heard = set()
     o.google.alone(eid, g.Alone())
     assert use(o, eid, "open_website", url="https://shop.example/") == (b.MAILED, True)
     o.google.alone(eid)
@@ -333,6 +392,7 @@ SECRET = "pä$$ w0rd!"
 def test_logging_in(o, site, monkeypatch):
     """She logs in herself, and nothing that she reads has the password in it."""
     eid, L = hired(o), o.google.logins
+    named(o, eid)
     ask, read = Yes(o), []
     def step(*steps):
         read.append(use(o, eid, "use_website", steps=[dict(zip(("do", "on", "text"), x)) for x in steps]))

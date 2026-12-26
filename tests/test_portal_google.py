@@ -42,6 +42,7 @@ def connect(o, eid, person=False, by=""):
     o.connected(o.google.back(account, state), "code-2" if person else "code-1")
     until(lambda: (o.building.desk(eid).home / "SOUL.md").read_text().count("# Google"))
     until(lambda: not person or f"calendar of {THEIRS}" in (o.building.desk(eid).home / "work/AGENTS.md").read_text())
+    until(lambda: not o.lock(eid).locked())                              # it is written, but whoever wrote it may still be at it: then no email is read
 
 
 @pytest.fixture

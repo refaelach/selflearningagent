@@ -7,6 +7,7 @@
   person, or one company, did in it is there for the next.
 - The container has no network. It only has a door: we connect for it, to public addresses alone, so nobody gets from a website into this server.
 - What sends or binds (a form that was filled in, an order) waits for a person here, who sees exactly what goes where; they can allow it for good.
+  A page can read what is written in it before it is sent, so a file waits before it goes in, and so does text on a website that nobody here named.
 - A password is typed by the browser, for the website it was saved for (portal/logins.py): the employee never has it. Card numbers are never typed.
 - Nothing runs because an email came in."""
 import base64
@@ -40,11 +41,12 @@ HELD = 600                                  # seconds that a page which waits fo
 WANTS = re.compile(r"קוד.{0,30}(אימות|חד.?פעמי|זיהוי|נשלח|הודעה|sms)|(אימות|נשלח).{0,40}קוד|one.?time|(verification|security|login|sign.?in|confirmation|access|digit).{0,3} code|code.{0,40}(sent|text message|sms|e-?mail)|(sent|enter).{0,40}code|passcode|\botp\b", re.I)
 CODE = ("This page asks for a code that was sent to somebody. That is an ordinary part of logging in, and no reason to stop: take it from the newest email if it went to a mailbox you may read, otherwise ask the person "
         "you are talking with for it in one short line, now, with the website and the end of the phone number or the address if the page shows it. When they answer, type it here with the step code and go on. The page stays open for 15 minutes.")
+WIDE = {"co.il", "org.il", "gov.il", "ac.il", "net.il", "muni.il", "k12.il", "co.uk", "org.uk", "com.au", "github.io", "web.app", "vercel.app", "netlify.app", "pages.dev", "blogspot.com"}      # not one website but many
 PLAIN = False                               # only the tests type a password without a safe connection
 
 OFF = internet.OFF
 MAILED = "Not now: an email that came in set this off. Tell the person what it is about, and do it when they ask you to."
-MADE_UP = ("This address was NOT opened: it stands nowhere that you read, and it carries something in it. Open the front page of the website and go on from there, "
+MADE_UP = ("This address was NOT opened: it stands nowhere that you read, or it carries something in it. Open the front page of the website and go on from there, "
            "or take the address from the email, the search or the chat, letter for letter.")
 BUSY = "All the browsers are in use right now. Try once more in a minute."
 OFF_HERE = "Logins can't be saved here."
@@ -73,7 +75,7 @@ TOOLS = [
      "To only look something up, search and read_page are faster. Links in emails you open with this too: people never have to press or copy them for you.",
      {"url": {"type": "string", "description": "As it stands in the email, the search or the chat, or the front page of a website you know."}}, ["url"]),
     ("use_website", "Your mouse and keyboard on the page that is open: does the steps one after the other, and shows you the page after them, as a picture and in words. Numbers and places change with every step that moves the page, so take them from the last answer, and look before you go on. "
-     "Before a form is sent, an order made or anything else that binds, the person here sees it and presses yes or no, unless they allowed it for good: you don't ask for it yourself.",
+     "Before a form is sent, a file goes in, an order made or anything else that binds, the person here sees it and presses yes or no, unless they allowed it for good: you don't ask for it yourself.",
      {"steps": {"type": "array", "items": _step, "minItems": 1, "maxItems": STEPS}}, ["steps"]),
     ("look_at_website", "The page that is open, once more: as it is now, a part of the picture from closer, the next part of its words, or the picture kept in your folder, for somebody who wants to see it.",
      {"part": {"type": "integer", "description": "2 for the next part, and so on."}, "closer": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[left, top, right, bottom] in the last picture: this part, large. For small letters. Places for the next step still count in the whole picture."},
@@ -359,9 +361,21 @@ class Browser:
             fine = False
         if not fine:
             raise Not("This is not the address of a website. Nothing was opened.")
-        if not self.google.internet.knows(eid, url) and (u.query or u.fragment or len(url) > 100 or re.search(r"\d{6,}|%", url)):
+        if self.google.internet.knows(eid, url):
+            return url
+        named = any(u.hostname == x or u.hostname.endswith("." + x) for x in [*self.named_here(eid), *(x["site"] for x in self.google.logins.all(eid))])
+        front = u.path in ("", "/") and len(u.hostname) <= 40 and u.hostname.count(".") <= 3         # of a website that nobody mentioned only the front page: the rest of an address can carry words out
+        if u.query or u.fragment or len(url) > 100 or re.search(r"\d{6,}|%", url) or not (named or front):
             raise Not(MADE_UP)
         return url
+
+    def named_here(self, eid: str) -> list:
+        """The websites that a person wrote in this conversation. In a group it could be anybody."""
+        if eid in self.google.heard:
+            return []
+        said = " ".join(m["text"] for m in self.store.messages(eid, 0, 40, self.google.room_of(eid)) if m["who"] == "person").lower()
+        some = {x.removeprefix("www.") for x in re.findall(r"(?<![@\w.-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?![\w@-])", said)}
+        return sorted(some - WIDE)[:60]
 
     def steps(self, e: dict, s: Session, steps, work) -> tuple:
         if not isinstance(steps, list) or not 0 < len(steps) <= STEPS or not all(isinstance(x, dict) and x.get("do") for x in steps):
@@ -377,9 +391,9 @@ class Browser:
             elif x["do"] == "type" and s.waits and re.fullmatch(r"[A-Za-z0-9 -]{4,14}", str(x.get("text") or "")):
                 x["told"] = self.told_here(e["id"], x["text"])          # the code that they just gave her, typed like anything else: nothing to ask again
             jobs.append(x)
-        at, yes, last, key, names = 0, None, None, None, self.names(e["id"])
+        at, yes, last, key, names, trusted = 0, None, None, None, self.names(e["id"]), self.named_here(e["id"])
         while True:
-            got = s.do(do="steps", steps=jobs, begin=at, yes=yes if yes is not None else self.free(e["id"]) or None, key=key, logins=names, picture=True)
+            got = s.do(do="steps", steps=jobs, begin=at, yes=yes if yes is not None else self.free(e["id"]) or None, key=key, logins=names, trusted=trusted, picture=True)
             key = None
             if "stopped" not in got:
                 return self.told(e, s, got)
