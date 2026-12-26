@@ -188,12 +188,12 @@ async function company(paper) {
 }
 const waiting = () => every(2000, async () => { if ((await api('company/site')).status !== 'reading') { await route(); return false; } });
 const reads = address => act(async () => { await api('company/site', { action: 'read', address, lang }); await route(); });
-const siteBox = site => h('input', { id: 'site', dir: 'ltr', required: true, maxLength: 200, inputMode: 'url', autocomplete: 'url', autocapitalize: 'off', spellcheck: false, value: site.address || site.suggested || '', placeholder: 'carmel.co.il', ariaLabel: t('The address of the website') });
+const siteBox = site => h('input', { id: 'site', dir: 'ltr', required: true, maxLength: 200, inputMode: 'url', autocomplete: 'url', autocapitalize: 'off', spellcheck: false, value: site.status === 'failed' && site.trying || site.address || site.suggested || '', placeholder: 'carmel.co.il', ariaLabel: t('The address of the website') });
 function website(site) {
   const box = siteBox(site), does = action => act(async () => { await api('company/site', { action }); await route(); });
   const ask = () => h('form.site', { onsubmit: ev => { ev.preventDefault(); reads(box.value)(ev); } }, h('b', {}, t(site.address ? 'The address of the website' : 'Is there a website?')), !site.address && h('p', {}, t('Enter its address, and what employees should know is filled in from there.')),
     site.status === 'failed' && h('p.wrong', { role: 'alert' }, t(site.error)), h('.row', {}, box, h('button.go', {}, t('Read the website'))));
-  if (site.status === 'reading') return h('.site', { ariaLive: 'polite' }, h('b', {}, t('Reading the website')), h('p', {}, t('About half a minute. You can leave this page.')), dots());
+  if (site.status === 'reading') return h('.site', { ariaLive: 'polite' }, h('b', {}, t('Reading the website')), h('p', {}, t('About a minute. You can leave this page.')), dots());
   if (!site.address || site.status === 'failed') return ask();
   const day = new Date(site.at * 1000), today = day.toDateString() === new Date().toDateString();
   const card = h('.site.have', {}, icon('internet'), h('div', {}, h('b', {}, h('a', { href: 'https://' + site.address, target: '_blank', rel: 'noopener noreferrer', dir: 'ltr' }, site.address)),
@@ -207,7 +207,7 @@ function website(site) {
 async function joining() {
   const site = await api('company/site'), half = (...x) => show(h('.half', {}, h('.words', {}, h('.top', {}, h('span.end'), other(), out()), ...x), wall()));
   if (site.status === 'reading') {
-    half(h('section.join', { ariaLive: 'polite' }, h('h1', {}, t('Reading the website')), h('p', {}, t('About half a minute, and there will be almost nothing left to type.')), dots()));
+    half(h('section.join', { ariaLive: 'polite' }, h('h1', {}, t('Reading the website')), h('p', {}, t('About a minute, and there will be almost nothing left to type.')), dots()));
     return waiting();
   }
   if (site.status !== 'done' && !sessionStorage.getItem('no-site')) {

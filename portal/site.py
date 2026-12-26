@@ -212,6 +212,16 @@ def plain(url: str) -> str:
     return (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
 
 
+def once(lines: list, seen: set) -> list:
+    """Without the menu and the bottom, which stand on every page. A line goes only when it stood on an earlier page beside the same line, or is a whole sentence
+    without a number: "10:00-18:00" stands beside more than one day, and each of them counts."""
+    flat = [k.flat(x) for x in lines]
+    pairs = [*zip(flat, flat[1:])]
+    out = [x for n, x in enumerate(lines) if not (any(p in seen for p in pairs[max(0, n - 1):n + 1]) or flat[n] in seen and len(flat[n].split()) > 3 and not re.search(r"\d", flat[n]))]
+    seen.update(pairs, flat)
+    return out
+
+
 def pages(host: str, get=internet.fetch, draw=None) -> list:
     """[(address, words)]. draw: a real browser, for a website that is empty without one."""
     front, bare = None, host.removeprefix("www.")
@@ -233,9 +243,8 @@ def pages(host: str, get=internet.fetch, draw=None) -> list:
     if sum(len(x) for _, x in out) < 600 and draw:
         out = [x for url in dict.fromkeys([front[0] if front else f"https://{host}/", *(best(front[2], front[0])[:3] if front else [])]) if (x := (url, tidy(draw(url))))[1]] or out
     seen, left, short = set(), WHOLE, []
-    for url, text in out:                            # the menu and the bottom stand on every page: once is enough
-        lines = [x for x in text.splitlines() if not (k.flat(x) in seen or seen.add(k.flat(x)))]
-        text = "\n".join(lines)[:min(LETTERS, left)]
+    for url, text in out:
+        text = "\n".join(once(text.splitlines(), seen))[:min(LETTERS, left)]
         left -= len(text)
         if text:
             short.append((url, text))
@@ -300,7 +309,7 @@ class Sites:
 
     def view(self, account: str) -> dict:
         s = self.store.site(account)
-        return {**{f: s.get(f, x) for f, x in (("address", ""), ("status", ""), ("error", ""), ("at", 0), ("business", ""), ("people", ""), ("added", 0), ("topics", []))},
+        return {**{f: s.get(f, x) for f, x in (("address", ""), ("trying", ""), ("status", ""), ("error", ""), ("at", 0), ("business", ""), ("people", ""), ("added", 0), ("topics", []))},
                 "undo": bool(s.get("before"))}
 
     def start(self, account: str, text, lang: str = "") -> None:
