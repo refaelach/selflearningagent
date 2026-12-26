@@ -83,6 +83,8 @@ create table if not exists going(
   id integer primary key autoincrement, line text not null, chat text not null, employee text not null, text text not null, file text not null, ask integer not null,
   key text not null, due real not null, created real not null);
 create table if not exists signatures(owner text primary key, sealed text not null, at real not null);
+create table if not exists sites(employee text not null, site text not null, sealed text not null, cookies text not null default '', at real not null, used real not null default 0,
+  primary key(employee, site));
 create table if not exists signed(
   id integer primary key autoincrement, account text not null, employee text not null, person text not null, file text not null, at real not null, was text not null, became text not null);
 create table if not exists news(id integer primary key autoincrement, employee text not null, text text not null, room text not null default '');
@@ -500,6 +502,23 @@ class Store:
     def log_out(self, token: str) -> None:
         self._do("delete from logins where token=?", hashlib.sha256((token or "").encode()).hexdigest())
 
+    # ---- logins for websites (portal/logins.py) ----
+
+    def keep_site(self, eid: str, site: str, sealed: str) -> None:
+        self._do("insert or replace into sites(employee, site, sealed, at) values(?,?,?,?)", eid, site, sealed, time.time())
+
+    def drop_site(self, eid: str, site: str) -> None:
+        self._do("delete from sites where employee=? and site=?", eid, site)
+
+    def sites(self, eid: str) -> list:
+        return self._all("select site, sealed, cookies, used from sites where employee=? order by site", eid)
+
+    def site_used(self, eid: str, site: str) -> None:
+        self._do("update sites set used=? where employee=? and site=?", time.time(), eid, site)
+
+    def site_cookies(self, eid: str, site: str, sealed: str) -> None:
+        self._do("update sites set cookies=? where employee=? and site=?", sealed, eid, site)
+
     # ---- signatures (portal/signing.py) ----
 
     def keep_signature(self, owner: str, sealed: str) -> None:
@@ -566,6 +585,7 @@ class Store:
             for table in ("messages", "nights", "usage", "connections", "asks", "made", "inbox", "looked_back", "allowed", "planned", "opens", "news", "waiting", "phones", "going", "circles", "kept", "seen", "judged", "shown"):
                 self._db.execute(f"delete from {table} where employee=?", (eid,))
             self._db.execute("delete from connections where employee=?", (eid + "+person",))
+            self._db.execute("delete from sites where employee=?", (eid,))
             self._db.execute("delete from opens where folder in (select id from folders where owner=?)", (eid,))
             self._db.execute("delete from folders where owner=?", (eid,))
             self._db.execute("delete from lines where employee=? and own!=''", (eid,))          # a number that the company brought is never anybody else's

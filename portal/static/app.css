@@ -118,6 +118,7 @@ dialog p{font-size:20px;line-height:1.35;margin-bottom:24px}
 .how ol{padding-inline-start:26px;display:grid;gap:6px;font-size:18px;margin:4px 0 8px}
 .everyone{padding-bottom:48px}.everyone h2{color:var(--soft)}.everyone .new-line{margin:16px 0 14px}
 form.line{display:grid;gap:6px}
+form.login{display:grid;gap:16px;max-width:380px;margin-top:14px}form.login p{margin:0;font-size:15px}[dir=rtl] form.login input{direction:ltr;text-align:right}
 form.line textarea{font-size:19px;line-height:1.4}
 .about{display:grid;gap:20px;margin-top:20px}
 .about .faces{justify-content:flex-start;padding:0;margin-inline-start:-4px}

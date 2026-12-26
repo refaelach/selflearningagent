@@ -343,7 +343,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
                 "google": google_of(e, person) if office.google.client() else None, "books": books_of(e) if office.google.on else None,
                 "signing": office.google.signing.view(e, person) if office.google.signing.on else None,
-                "browser": office.google.powers(e["id"], ["web"]) if hire.browses(settings, e["internet"]) else None}
+                "browser": office.google.powers(e["id"], ["web"]) if hire.browses(settings, e["internet"]) else None,
+                "logins": office.google.logins.view(e["id"]) if hire.browses(settings, e["internet"]) and office.google.logins.on else None}
 
     def cancel_plan(request, body, account, e):
         if not (body.get("id") in [p["id"] for p in office.planned(e, account["person"])] and store.unplan(e["id"], body["id"])):
@@ -441,8 +442,13 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return Response(office.google.signing.look(request.query_params.get("id", ""), int(page) if page.isdigit() else 0, account["person"]), media_type="image/jpeg")
 
     def web(request, body, account, e):
-        """What it may send on websites without asking."""
-        if body.get("action") != "allow" or body.get("power") != "web" or not hire.browses(settings, e["internet"]):
+        """What it may send on websites without asking, and the logins it has there (portal/logins.py). A password goes in, and never comes out."""
+        logins, what = office.google.logins, body.get("action")
+        if what == "forget":                               # also when the browser is off
+            return logins.forget(e["id"], str(body.get("site")))
+        if what == "login" and hire.browses(settings, e["internet"]) and logins.on:
+            return logins.keep(e["id"], body.get("site"), body.get("username"), body.get("password"))
+        if what != "allow" or body.get("power") != "web" or not hire.browses(settings, e["internet"]):
             raise ValueError("This can't be changed.")
         office.google.allow(e["id"], "web", str(body.get("how")))
 

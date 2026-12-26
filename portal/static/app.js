@@ -462,7 +462,7 @@ const PAGES = {
   signing,
   internet: e => [h('p', {}, t('{name} looks up what changes, such as exchange rates, prices, laws and opening hours, and gives a link to the source.', e)),
     h('button.power', { role: 'switch', ariaChecked: String(e.internet), onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); await route(); }) }, h('span', {}, t('{name} may look things up online', e)), h('i'))],
-  browser: e => [h('p', {}, t('{name} has a browser of their own: opens links, presses buttons, fills in forms and downloads files. Passwords and payments stay with you.', e)), choices(e, e.browser, 'browser'),
+  browser: e => [h('p', {}, t('{name} has a browser of their own: opens links, presses buttons, fills in forms and downloads files. Payments stay with you.', e)), e.logins && logins(e), choices(e, e.browser, 'browser'),
     h('p.soft', {}, t('It goes on and off together with the internet.'))],
   // What they will do or write at a set time, by themselves.
   reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
@@ -571,6 +571,22 @@ function drawOne(after, ...more) {
   const c = pad();
   return [h('p.soft', {}, t('Draw it here, with a finger or the mouse.')), c, h('.row', {}, h('button.go', { onclick: act(async () => { await keepArt('mine', cut(c)); await after(); }) }, t('Save signature')),
     h('button.link', { onclick: () => c.getContext('2d').clearRect(0, 0, c.width, c.height) }, t('Start over')), fromPicture('mine', 'Use a picture instead', after), ...more)];
+}
+// ---- logins for websites: they go in here, and a password never comes out again ----
+function loginForm(e, site, then, ...more) {     // site: the one that is asked for, or empty
+  const f = {}, field = (k, label, type, a) => h('label', {}, t(label), f[k] = h('input', { type, required: true, autocomplete: 'off', dir: 'ltr', ...a }));
+  return h('form.login', { onsubmit: act(async () => { await api(`employees/${e.id}/browser`, { action: 'login', site: f.site.value, username: f.username.value, password: f.password.value }); toast(t('Saved')); await then(); }) },
+    field('site', 'Website', 'text', { value: site, inputMode: 'url' }), field('username', 'User name', 'text'), field('password', 'Password', 'password', { required: false, autocomplete: 'new-password' }),
+    h('p.soft', {}, t('Leave the password empty if the website only sends a code.')), h('p.soft', {}, t('It stays locked here, and is typed only on this website. {name} never sees the password.', e)),
+    h('.row', {}, h('button.go', {}, t('Save')), more));
+}
+function logins(e) {
+  const { have, wanted } = e.logins, box = h('.own'), open = (site = '') => box.replaceChildren(loginForm(e, site, route));
+  if (wanted) open(wanted); else box.append(h('.row', {}, h('button.link', { onclick: () => { open(); box.querySelector('input').focus(); } }, t('Add a login'))));
+  return [h('h2', {}, t('Logins')), !have.length && !wanted && h('p.soft', {}, t('With a login, {name} can also work on websites that you sign in to, such as suppliers and utilities.', e)),
+    have.length > 0 && h('ul.files', {}, have.map(x => h('li', {}, h('bdi', {}, x.site), h('small', {}, h('bdi', {}, x.username), x.used > 0 && [' · ', t('Last used'), ' ', new Date(x.used * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' })]),
+      h('button.link', { ariaLabel: `${t('Delete')} ${x.site}`, onclick: async () => { if (await sure(t('Delete the login for {site}? {name} won’t be able to sign in there.', { ...e, site: x.site }), t('Delete'))) act(async () => { await api(`employees/${e.id}/browser`, { action: 'forget', site: x.site }); await route(); })(); } }, t('Delete'))))),
+    box, have.length > 0 && h('p.soft', {}, t('Whoever manages {name} can ask for work on these websites. No one can see the passwords.', e))];
 }
 function signing(e) {
   const s = e.signing, from = (what, label) => fromPicture(what, label, route), draw = () => drawOne(route);
@@ -737,7 +753,7 @@ const ASKS = { add_signature: ['Add your signature', 'Save signature'], group: [
   share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
   update_spreadsheet: ['Change this sheet?', 'Change'],
-  sign_document: ['Sign this document?', 'Sign'], issue_document: ['Issue this document?', 'Issue'], issue_receipt: ['Issue this receipt?', 'Issue'], record_expense: ['Record this expense?', 'Record'], send_document: ['Send this document?', 'Send'], send_form: ['Send this on the website?', 'Send'] };
+  sign_document: ['Sign this document?', 'Sign'], issue_document: ['Issue this document?', 'Issue'], issue_receipt: ['Issue this receipt?', 'Issue'], record_expense: ['Record this expense?', 'Record'], send_document: ['Send this document?', 'Send'], send_form: ['Send this on the website?', 'Send'], save_login: ['Add a login for this website', 'Save'], use_login: ['Log in to this website?', 'Log in'] };
 const WHAT = { site: 'Website', button: 'Button', sender: 'From', mailbox: 'Mailbox', emails: 'How many', senders: 'From', label: 'Label', to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
   attendees: 'Invited', addedAttendees: 'Also invited', removedAttendeeEmails: 'No longer invited', location: 'Where', timeZone: 'Time zone', allDay: 'All day',
   addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also', asker: 'From', phone: 'Phone', pages: 'Signed pages', stamped: 'Company stamp',
@@ -756,7 +772,8 @@ function askCard(e, a, then, who = '') {       // who: it was put to somebody el
   const [title, yes] = ASKS[a.what.tool] || ['Do this?', 'Yes'], open = a.status === 'open';
   const say = (ok, always) => act(async () => { then(await api(`employees/${e.id}/answer`, { id: a.id, yes: ok, always })); if (always) toast(t('From now on without asking. You can change it on the Tools page.')); });
   const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] && !(k === 'outside' && a.what.tool === 'read') ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
-  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: a.what.tool in { issue_document: 1, issue_receipt: 1, record_expense: 1, send_document: 1 } ? 'You said yes, but it isn’t certain that it worked. Look in iFreelance.' : 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }), ...(a.what.tool === 'add_signature' && { yes: 'Saved', no: 'Not now', late: 'No one answered in time.' }) }[a.status];
+  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: a.what.tool in { issue_document: 1, issue_receipt: 1, record_expense: 1, send_document: 1 } ? 'You said yes, but it isn’t certain that it worked. Look in iFreelance.' : 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }), ...(a.what.tool === 'add_signature' && { yes: 'Saved', no: 'Not now', late: 'No one answered in time.' }), ...(a.what.tool === 'save_login' && { yes: 'Saved', no: 'Not now', late: 'No one answered in time.' }), ...(a.what.tool === 'use_login' && { no: 'You said no.', late: 'No one answered in time.' }) }[a.status];
+  if (a.what.tool === 'save_login' && open && !who) return h('section.ask', { ariaLabel: t(title) }, h('h2', {}, t(title)), loginForm(e, a.what.lines[0][1], async () => {}, h('button.link', { type: 'button', onclick: say(false) }, t('Not now'))));
   if (a.what.tool === 'add_signature' && open && !who) return h('section.ask', { ariaLabel: t(title) }, h('h2', {}, t(title)),
     h('p.note', {}, t('{name} needs it to sign “{file}” for you. You draw it once, and you still say yes to every document.', { ...e, file: a.what.lines[0][1] })),
     drawOne(async () => {}, h('button.link', { onclick: say(false) }, t('Not now'))));

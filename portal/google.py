@@ -26,7 +26,7 @@ from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from portal import books, browser, clock, folders, howto, inbox, internet, mailbox, signing
+from portal import books, browser, clock, folders, howto, inbox, internet, logins, mailbox, signing
 from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, TAKE, WHERE, card, file_reaches_out,
                                 note, plain, power_of, question, reaches_out, readable)
 
@@ -122,6 +122,7 @@ class Google:
         self.books = books.Books(store, self)               # invoices and expenses, in the company's own account
         self.signing = signing.Signing(store, self)         # the signatures of the people here, each for its owner alone
         self.browser = browser.Browser(store, self)         # one for each conversation, thrown away after use
+        self.logins = logins.Logins(store, self)           # for websites. Typed by the browser, never seen by an employee
         self.room_of = lambda eid: ""                      # the conversation it is in now. The office says so
         self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
         self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did

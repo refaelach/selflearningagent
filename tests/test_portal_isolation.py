@@ -110,3 +110,15 @@ def test_a_signed_page_is_only_for_the_employee_who_asks(at):
     assert o.whatsapp.read(a, "look/token/1.jpg") == b"page"
     with pytest.raises(ValueError):
         o.whatsapp.read(b, "look/token/1.jpg")
+
+
+def test_a_login_for_a_website_stays_with_its_company(at):
+    o, _, a, web = at
+    _, _, theirs = another(o)
+    o.google.logins.keep(a, "shop.example", "dana", "the password")
+    for body in ({"action": "login", "site": "shop.example", "username": "x", "password": "y"}, {"action": "forget", "site": "shop.example"}):
+        assert theirs.post(f"/api/employees/{a}/browser", json=body).status_code == 404
+    assert theirs.get(f"/api/employees/{a}").status_code == 404
+    assert o.google.logins.at(a, "shop.example")["password"] == "the password"
+    web.post(f"/api/employees/{a}/browser", json={"action": "forget", "site": "shop.example"})
+    assert o.google.logins.all(a) == []

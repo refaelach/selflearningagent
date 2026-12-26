@@ -93,7 +93,7 @@ ASKS = {"send_message": "Send this email?", "create_event": "Add this meeting?",
         "stop_sharing": "Stop sharing this file?", "copy_file": "Copy this file?", "update_file": "Change this file?", "update_doc": "Change this document?",
         "update_presentation": "Change this presentation?", "update_values": "Write in this sheet?", "append_values": "Add to this sheet?",
         "update_formulas": "Write in this sheet?", "group": "Do this and answer in the group?", "guest": "Help with this and answer them?", "update_spreadsheet": "Change this sheet?",
-        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?", "sign_document": "Sign this document?", "send_form": "Send this on the website?", "add_signature": "Add your signature"}
+        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?", "sign_document": "Sign this document?", "send_form": "Send this on the website?", "use_login": "Log in to this website?", "save_login": "Add a login for this website", "add_signature": "Add your signature"}
 WHAT = {"site": "Website", "button": "Button", "sender": "From", "mailbox": "Mailbox", "emails": "How many", "senders": "From", "label": "Label", "to": "To", "cc": "Cc", "bcc": "Bcc", "subject": "Subject", "files": "Files", "summary": "Title", "title": "Title", "start": "Starts", "startTime": "Starts",
         "end": "Ends", "endTime": "Ends", "attendees": "Invited", "addedAttendees": "Also invited", "removedAttendeeEmails": "No longer invited", "location": "Where",
         "timeZone": "Time zone", "allDay": "All day", "addGoogleMeetUrl": "Video link", "recurrenceData": "Repeats", "calendarId": "Calendar", "responseStatus": "Answer",
@@ -116,6 +116,8 @@ SAYS = {                            # what this file itself says on WhatsApp: (E
     "lost": ("The file didn't reach me. Can you send it again?", "הקובץ לא הגיע אליי. אפשר לשלוח שוב?"),
     "large": ("{file} is too big for WhatsApp. It's on the site, in my folder.", "הקובץ {file} גדול מדי לוואטסאפ. הוא מחכה באתר, בתיקייה שלי."),
     "cut": ("I was cut off in the middle. Can you send me that again?", "נקטעתי באמצע. אפשר לשלוח לי את זה שוב?"),
+    "login": ("I need a login for {site} to go on. Fill in the user name and the password here, not in the chat:\n{link}\n\nThey stay locked, and I don't see the password. As soon as it is saved I go on.",
+              "כדי להמשיך חסרה לי כניסה לאתר {site}. ממלאים שם משתמש וסיסמה כאן, לא בצ׳אט:\n{link}\n\nהפרטים נשמרים נעולים, ואת הסיסמה אף אחד לא רואה. ברגע שזה נשמר אפשר להמשיך."),
     "signature": ("Before I can sign {file} for you, I need your signature. You draw it once, here:\n{link}\n\nAs soon as it is saved I go on.",
                   "כדי לחתום בשמך על {file} חסרה לי החתימה שלך. מציירים אותה פעם אחת, כאן:\n{link}\n\nברגע שהיא נשמרת אפשר להמשיך."),
     "how": ("Reply *yes* or *no*.", "אפשר לענות *כן* או *לא*."),
@@ -918,6 +920,12 @@ class WhatsApp:
         return True
 
     def question(self, e: dict, a: dict, p: dict) -> None:
+        if a["what"]["tool"] == "save_login":               # a password is never written in WhatsApp
+            if p and a["what"].get("link"):
+                self.say(e, "login", p, site=dict(a["what"]["lines"])["site"], link=a["what"]["link"])
+            elif p:
+                self.office.google.decide(e["id"], a["id"], None)
+            return
         if a["what"]["tool"] == "add_signature":            # it can't be drawn in WhatsApp, and yes is no answer to it
             if p and a["what"].get("link"):
                 self.say(e, "signature", p, file=dict(a["what"]["lines"])["file"], link=a["what"]["link"])

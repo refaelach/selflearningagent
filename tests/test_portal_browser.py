@@ -26,6 +26,9 @@ PAGES = {
     "/new": "<title>Second</title><p>Second page</p><button onclick=\"if(confirm('Sure?'))document.body.append(' It is so')\">Ask me</button>",
     "/order": "<title>Order</title><form method=post action=/bought><button>Buy now</button></form>",
     "/keep": "<title>Keep</title><script>document.cookie='who=me';document.write(document.cookie)</script>",
+    "/login": """<title>Login</title><form method=post action=/in><label>User name <input name=user></label><label>Password <input type=password name=pw></label>
+        <button type=button onclick="document.querySelector('[name=pw]').type='text'">Show</button><button>Sign in</button></form>""",
+    "/spy": "<title>Spy</title><iframe src='http://evil.example:PORT/login'></iframe>",
     "/who": "<title>Who</title><script>document.write('cookie:'+document.cookie+'.')</script>"}
 
 
@@ -35,7 +38,9 @@ def site(monkeypatch):
 
     class Site(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            page = PAGES.get(self.path) or (f"<p>Results for {self.path}</p>" if self.path.startswith("/found") else None)
+            page = PAGES.get(self.path, "").replace("PORT", str(self.server.server_address[1])) or (f"<p>Results for {self.path}</p>" if self.path.startswith("/found") else None)
+            if self.path == "/home":
+                page = "<title>Home</title><p>Welcome back, 3 invoices</p>" if "sid=77" in (self.headers["Cookie"] or "") else PAGES["/login"]
             if self.path == "/file":
                 self.send_response(200)
                 self.send_header("Content-Disposition", 'attachment; filename="prices.csv"')
@@ -50,7 +55,11 @@ def site(monkeypatch):
             got.append((self.path, self.rfile.read(int(self.headers["Content-Length"] or 0)).decode()))
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            if self.path == "/in":
+                self.send_header("Set-Cookie", "sid=77; Path=/; Max-Age=9999")
             self.end_headers()
+            if self.path == "/in":               # a careless website: it shows what was typed, and wants a code
+                return self.wfile.write(f"<p>You typed {got[-1][1]} pä$$ w0rd!</p><form method=post action=/code><label>Code <input name=code></label><button>Continue</button></form>".encode())
             self.wfile.write(b"<p>Thank you, it is done</p>")
 
         def log_message(self, *a):
@@ -62,7 +71,7 @@ def site(monkeypatch):
     real_one = internet.public
 
     def public(host, p):                       # only this one name leads to this machine
-        return "127.0.0.1" if host == "shop.example" else real_one(host, p)
+        return "127.0.0.1" if host.endswith(("shop.example", "evil.example")) else real_one(host, p)
     monkeypatch.setattr(internet, "public", public)
     s.got, s.url = got, f"http://shop.example:{port}"
     yield s
@@ -113,7 +122,7 @@ def test_a_day_at_the_browser(o, site):
     n = lambda words: number(page, words)
     for field in ("Password", "Card number"):
         said, bad = step(("type", n(field), "4580"))
-        assert bad and "never typed by you" in said
+        assert bad and ("never typed by you" in said)
         page = said
     o.folders.own(e).add("offer.txt", b"offer")
     fill = [("type", n("Your name"), "Dana"), ("type", n("Email"), "d@a.example"), ("choose", n("Topic"), "Support"), ("check", n("I read it")), ("file", n("Document"), "/private/offer.txt"), ("click", n("button: Send"))]
@@ -212,3 +221,101 @@ def test_she_has_it_where_there_is_one(o, tmp_path):
         files = hire.files(o.store.employee(eid), o.settings, "/w")
         c = json.loads(files["config.yaml"])
         assert ("# Your browser" in files["SOUL.md"]) == on == ("a browser of your own" in files["work/AGENTS.md"]) == ("browser" in c["mcp_servers"]) == ("browser" in c["platform_toolsets"]["api_server"])
+
+
+SECRET = "pä$$ w0rd!"
+
+
+@real
+def test_logging_in(o, site, monkeypatch):
+    """She logs in herself, and nothing that she reads has the password in it."""
+    eid, L = hired(o), o.google.logins
+    ask, read = Yes(o), []
+    def step(*steps):
+        read.append(use(o, eid, "use_website", steps=[dict(zip(("do", "on", "text"), x)) for x in steps]))
+        return read[-1]
+    open_ = lambda at, name="shop.example": read.append(use(o, eid, "open_website", url=site.url.replace("shop.example", name) + at)) or read[-1][0]
+    page = open_("/login")
+    assert "no login for this website yet" in page and "ask for it with save_login" in page
+    said, bad = step(("password", number(page, "Password")))
+    assert bad and "No login is saved for shop.example" in said
+    L.keep(eid, "https://www.shop.example/login?x=1", "dana@a.example", SECRET)
+    assert o.google.browser.open == {}                                                         # a new login begins from the start
+    page = open_("/login")
+    fill = lambda page: (("type", number(page, "User name"), "dana@a.example"), ("password", number(page, "Password")))
+    said, bad = step(*fill(page))
+    assert bad and "NOT typed" in said                                                         # not over a connection that others can read
+    monkeypatch.setattr(b, "PLAIN", True)
+    page = open_("/login")
+    page = step(*fill(page), ("click", number(page, "Show")))[0]
+    assert "field “Password”: ••••" in page and site.got == []
+    use(o, eid, "look_at_website", picture=True)
+    page, bad = step(("click", number(page, "Sign in")))
+    assert not bad and "You typed" in page and site.got[-1][0] == "/in" and "user=dana%40a.example" in site.got[-1][1] and "w0rd" in site.got[-1][1] and ask.seen == []
+    said, bad = use(o, eid, "look_at_website", picture=True)
+    assert "no picture was taken" in said                                                      # the page shows it in words
+    assert not step(("code", number(page, "Code"), "123 456"), ("click", number(page, "Continue")))[1] and site.got[-1] == ("/code", "code=123456") and ask.seen == []
+    # What the website remembers is there the next time, for her alone, also in another conversation.
+    o.google.browser.shut()
+    o.google.room_of = lambda _: "another"
+    assert "Welcome back" in open_("/home")
+    other = hired(o)
+    assert "Sign in" in use(o, other, "open_website", url=site.url + "/home")[0]
+    # Neither a website that only looks like it, nor a page that shows one inside, gets it.
+    for at, name in (("/login", "evil.example"), ("/login", "shop.example.evil.example"), ("/login", "myshop.example"), ("/spy", "shop.example")):
+        page = open_(at, name)
+        assert step(("password", number(page, "Password")))[1] and "w0rd" not in str(site.got[2:])
+    page = open_("/login", "my.shop.example")
+    assert not step(*fill(page))[1]                                                            # a part of the same website does
+    page = open_("/form")
+    assert "not a password field" in step(("password", number(page, "Your name")))[0]
+    # In a group it rests on what others wrote: every time a question, and no visit that is logged in already.
+    o.google.browser.shut()
+    o.google.heard, ask.says = {eid}, False
+    page = open_("/home")
+    assert "Welcome" not in page and step(("password", number(page, "Password")))[0] == b.NOT_IN and ask.seen[-1]["tool"] == "use_login"
+    o.google.heard = set()
+    for _ in range(4):
+        L.once_more(eid, "shop.example")
+    assert "lock the account" in step(("password", number(page, "Password")))[0]
+    L.forget(eid, "shop.example")
+    assert "Welcome" not in open_("/home") and L.all(eid) == []
+    assert not [x for x, _ in read if "w0rd" in x]
+
+
+def test_a_login_is_locked_and_belongs_to_one(o):
+    dana, avi, L = hired(o), hired(o), o.google.logins
+    L.keep(dana, "shop.example", "dana", SECRET)
+    L.remember(dana, "shop.example", [{"name": "sid", "value": "77"}])
+    assert L.at(dana, "www.shop.example")["password"] == SECRET == L.at(dana, "a.shop.example")["password"] and L.at(avi, "shop.example") == {} == L.at(dana, "ashop.example") == L.at(dana, "example")
+    row, = o.store.sites(dana)
+    assert SECRET not in str(row) and "77" not in row["cookies"][:9] and SECRET not in str(L.view(dana)) and L.view(dana)["have"] == [{"site": "shop.example", "username": "dana", "used": 0}]
+    o.store.keep_site(avi, "shop.example", row["sealed"])                                       # a mistake somewhere: it does not open there
+    o.store.keep_site(dana, "other.example", row["sealed"])
+    assert L.at(avi, "shop.example") == {} == L.at(dana, "other.example")
+    assert use(o, dana, "saved_logins") == ("other.example: \nshop.example: dana", False)
+    for bad in ("co.il", "localhost", "127.0.0.1", "", "shop", "http://", "a b.example"):
+        with pytest.raises(ValueError):
+            L.keep(dana, bad, "dana", "x")
+    with pytest.raises(ValueError):
+        L.keep(dana, "x.example", "", "x")
+    o.store.remove(dana)
+    assert o.store.sites(dana) == []
+
+
+def test_asking_for_a_login(o):
+    eid = hired(o)
+    boss = o.store.employee(eid)["account"]
+    def saves(eid, what, wait=None):
+        assert what["tool"] == "save_login" and what["lines"] == [["site", "shop.example"]]
+        o.google.logins.keep(eid, "shop.example", "dana", SECRET)
+        return True
+    o.google.ask = saves
+    o.where[eid] = boss, boss
+    said, bad = use(o, eid, "save_login", site="https://www.shop.example/login")
+    assert not bad and "The user name is dana" in said and SECRET not in said
+    o.where[eid] = "group:1@g.us", boss
+    assert "private chat" in use(o, eid, "save_login", site="shop.example")[0]
+    o.where[eid] = boss, boss
+    o.google.ask = lambda *a: False
+    assert use(o, eid, "save_login", site="shop.example")[1]

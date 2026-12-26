@@ -201,7 +201,9 @@ Not there yet: reminders by email to anyone but the first, a forgotten password.
 **A browser** (`portal/browser.py`, `portal/surf.py`, `deploy/browser/`): Chromium with Playwright, on our own server. An employee opens a website, sees its words with
 a number on everything that can be pressed, and presses, fills in, downloads and uploads. Each conversation gets a container of its own, thrown away after four quiet minutes: no network,
 only a socket behind which `browser.py` connects to public addresses. A form that was filled in, or a button that binds, waits for a yes on a card that shows exactly what goes where.
-Passwords and card numbers are never typed, and nothing runs because an email came in. Two at a time on this server (`AT_ONCE`).
+Card numbers are never typed, and nothing runs because an email came in.
+Logins (`portal/logins.py`): a person saves a user name and a password for one website, on a card or on the Tools page. They are locked with `PORTAL_KEY`, bound to that employee and website;
+the browser types the password only on that website, over https, and strikes it out of everything the employee reads. Two at a time on this server (`AT_ONCE`).
 Tests with a real one: `BROWSER_PYTHON=<python with playwright> python -m pytest tests/test_portal_browser.py`.
 
 **Mailboxes** (`portal/mailbox.py`): one tool puts one email or thousands in order (labels, archive, read, spam, trash), in its own mailbox and in the one a person connected.

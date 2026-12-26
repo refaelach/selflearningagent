@@ -1,12 +1,14 @@
 """Runs inside the browser's own container (portal/browser.py starts it, one for each conversation): opens pages, says what is on them with a number on
 everything that can be pressed or filled in, and presses and fills in. One JSON line in, one out. It holds nothing of ours, and its only way out is the door."""
 import base64
+import html
 import json
 import os
 import re
 import socket
 import sys
 import threading
+from urllib.parse import quote, quote_plus, urlsplit
 
 from playwright.sync_api import Error, TimeoutError as Late, sync_playwright
 
@@ -14,9 +16,11 @@ LARGE = 25_000_000
 SEARCH = re.compile(r"search|query|find|filter|keyword|\bq\b|חיפוש|חפש|סינון", re.I)
 PRIVATE = re.compile(r"\S@\S+\.\w|\d{8,}")
 # What binds or can't be undone is asked for, also when nothing was filled in.
-GRAVE = re.compile(r"\b(pay|buy|purchase|order now|place (the |your )?order|check ?out|subscribe|book now|reserve|confirm (order|booking|purchase)|donate|delete|close account|sign|i agree|accept offer)\b"
+GRAVE = re.compile(r"\b(pay|buy|purchase|order now|place (the |your )?order|check ?out|subscribe|book now|reserve|confirm (order|booking|purchase)|donate|delete|close account|sign(?![ -]?in\b)|i agree|accept offer)\b"
                    r"|לתשלום|תשלום|לשלם|קנ[הו]|רכיש|להזמין|הזמנה|הזמן|הירשם|להירשם|למחוק|מחיק|תרומ|לחתום|אני מסכי", re.I)
 LEAVE = re.compile(r"unsubscribe|opt.?out|הסר|ביטול הרשמה|להסיר", re.I)
+PASSWORD = "A password is never typed by you: use the step password, which types the saved one."
+CARD = "Card numbers are never typed by you. The person does this part themselves."
 KEYS = {"Enter", "Escape", "Tab", "PageDown", "PageUp", "ArrowDown", "ArrowUp", "Backspace"}
 
 SEE = r"""(from) => {
@@ -111,6 +115,10 @@ class No(Exception):
     """Carries the sentence for the employee."""
 
 
+class Key(Exception):
+    """The password for this website is needed."""
+
+
 class Surf:
     def __init__(self, play, port: int, language: str):
         browser = play.chromium.launch(executable_path=os.environ.get("CHROMIUM") or None, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],         # the container is the sandbox
@@ -119,13 +127,14 @@ class Surf:
         self.context.set_default_timeout(8000)
         self.context.on("page", self.new)
         self.where, self.filled, self.picked, self.notes, self.files, self.asked = {}, {}, set(), [], [], None
+        self.keyed, self.secrets, self.logins, self.key, self.inside = set(), set(), [], None, set()          # fields that are only about logging in; what is never told; whose logins there are; websites it logged in to
         self.page = self.context.new_page()
 
     def new(self, page) -> None:
         self.page = page
         page.on("dialog", self.dialog)
         page.on("download", self.files.append)
-        page.on("framenavigated", lambda f: self.filled.clear() if f == page.main_frame else None)
+        page.on("framenavigated", lambda f: (self.filled.clear(), self.keyed.clear()) if f == page.main_frame else None)
         page.on("close", lambda _: self.back_to())
 
     def back_to(self) -> None:
@@ -186,7 +195,85 @@ class Surf:
         """Would this send what was filled in, or commit to something?"""
         if not submits or LEAVE.search(what["name"]) and all(k in self.picked or re.fullmatch(r"\S+@\S+", v) for k, v in self.filled.items()):          # off a mailing list
             return False
-        return bool(self.filled or GRAVE.search(what["name"]))
+        # Logging in sends nothing but what was saved for this very website. Enter doesn't say what it does, so that one is asked for.
+        rest = [k for k in self.filled if k not in self.keyed]
+        return bool(rest or GRAVE.search(what["name"]) or self.filled and what["name"] == "Enter")
+
+    # ---- logging in ----
+
+    @staticmethod
+    def host(url: str) -> str:
+        return (urlsplit(url).hostname or "").lower().removeprefix("www.")
+
+    def login(self, url: str) -> dict:
+        """The website there is a login for, when this is an address of it."""
+        some = [x for x in self.logins if self.host(url) == x["site"] or self.host(url).endswith("." + x["site"])]
+        return max(some, key=lambda x: len(x["site"]), default={})
+
+    def password(self, step: dict, el, what: dict) -> None:
+        """The portal gives it when it is needed, for one website. It goes into a password field on that website, and nowhere else."""
+        frame = self.where[step["on"]]
+        if what["type"] != "password":
+            raise No("This is not a password field.")
+        if not self.key:
+            raise Key(self.host(frame.url))
+        key, self.key = self.key, None
+        if self.login(frame.url).get("site") != key["site"] or urlsplit(frame.url).scheme != "https" and not key["plain"]:
+            raise No("This page is not a safe page of the website that the login is for. The password was NOT typed.")
+        if len(key["password"]) > 3:
+            self.secrets.add(key["password"])
+        try:
+            el.fill(key["password"])
+        except Error:
+            raise No("The password field did not take it.") from None          # what Playwright says may have it in it
+        self.filled[what["name"] or "password"] = "••••"
+        self.keyed.add(what["name"] or "password")
+        self.inside.add(key["site"])
+
+    def code(self, step: dict, el, what: dict) -> None:
+        text = re.sub(r"[\s-]", "", str(step.get("text") or ""))
+        site = self.login(self.where[step["on"]].url).get("site")
+        if not site or not re.fullmatch(r"[A-Za-z0-9]{4,10}", text):
+            raise No("A code is 4 to 10 letters or figures, and it only goes to a website that there is a login for.")
+        el.click()
+        self.page.keyboard.press("ControlOrMeta+A")
+        self.page.keyboard.type(text, delay=40)                # sometimes every figure has a field of its own
+        self.filled[what["name"] or "code"] = text
+        self.keyed.add(what["name"] or "code")
+        self.inside.add(site)
+
+    def clean(self, got):
+        """A page can show a password again, also in its address. Nobody reads it there."""
+        if isinstance(got, dict):
+            return {k: self.clean(v) for k, v in got.items()}
+        if isinstance(got, list):
+            return [self.clean(v) for v in got]
+        if isinstance(got, str):
+            for x in self.secrets:
+                for form in {x, " ".join(x.split()), quote(x), quote(x, safe=""), quote_plus(x), html.escape(x), json.dumps(x)[1:-1]}:
+                    got = got.replace(form, "••••") if form else got
+        return got
+
+    def picture(self) -> bytes:
+        cover = []
+        if self.secrets:
+            for f in self.page.frames:
+                try:
+                    if any(x in f.locator("body").inner_text(timeout=2000) for x in self.secrets):
+                        raise No("The page shows the password, so no picture was taken.")
+                    fields = f.locator("input:not([type=password]):not([type=hidden]), textarea")
+                    cover += [fields.nth(i) for i in range(fields.count()) if any(x in fields.nth(i).input_value(timeout=1000) for x in self.secrets)]
+                except Error:
+                    continue
+        return self.page.screenshot(type="jpeg", quality=70, mask=cover)
+
+    def remembered(self) -> list:
+        """What the website knows this login by, for the next time."""
+        site = self.login(self.page.url).get("site")
+        if not site or site not in self.inside:
+            return []
+        near = lambda d: d == site or d.endswith("." + site) or site.endswith("." + d) and "." in d
+        return [c for c in self.context.cookies() if near(c["domain"].lstrip(".").removeprefix("www."))]
 
     def step(self, step: dict, yes: bool) -> None:
         do = step.get("do")
@@ -203,13 +290,20 @@ class Surf:
             if step["text"] == "Enter":
                 self.ask({"name": "Enter"}, True, yes)
             self.page.keyboard.press(step["text"])
+        elif do in ("password", "code"):
+            el = self.thing(step)
+            getattr(self, do)(step, el, el.evaluate(ABOUT))
         elif do in ("click", "type", "choose", "check", "uncheck", "file"):
             el = self.thing(step)
             what = el.evaluate(ABOUT)
             if do == "click":
                 # A link to another page sends nothing that was filled in; a link that only the page's own program answers may.
                 self.ask(what, not (what["href"] and not what["href"].startswith(("#", "javascript:"))) and not what["type"] in ("checkbox", "radio") and what["tag"] != "SUMMARY", yes)
+                login = self.filled and self.keyed >= set(self.filled)
                 el.click()
+                if login:
+                    self.filled.clear()                       # it was sent. What comes now on the same page is something else
+                    self.keyed.clear()
             elif do == "file":
                 f = {"name": step["name"], "mimeType": step["kind"], "buffer": base64.b64decode(step["data"])}
                 if what["type"] == "file":
@@ -221,11 +315,14 @@ class Surf:
                 self.filled[what["name"] or "file"] = step["name"]
             elif do == "type":
                 if what["type"] == "password" or what["fill"].startswith("cc-") or re.search(r"card.?(number|num|no)\b|cvv|cvc|מספר כרטיס|אשראי", what["ids"], re.I):
-                    raise No("Passwords and card numbers are never typed by you. The person does this part themselves.")
+                    raise No(PASSWORD if what["type"] == "password" else CARD)
                 text = str(step.get("text") or "")
                 el.fill(text)
                 if text and (not SEARCH.search(what["ids"]) or PRIVATE.search(text)):
                     self.filled[what["name"] or "field"] = text
+                    self.keyed.discard(what["name"] or "field")
+                    if text == self.login(self.where[step["on"]].url).get("username"):
+                        self.keyed.add(what["name"] or "field")
             elif do == "choose":
                 try:
                     el.select_option(label=str(step.get("text")))
@@ -237,7 +334,7 @@ class Surf:
             else:
                 el.set_checked(do == "check", force=True)
         else:
-            raise No("do is one of: click, type, choose, check, uncheck, file, press, scroll, back, wait.")
+            raise No("do is one of: click, type, password, code, choose, check, uncheck, file, press, scroll, back, wait.")
 
     def ask(self, what: dict, submits: bool, yes: bool) -> None:
         """yes: the person said so, to what was on the card. When the page is another one by now, they are asked again."""
@@ -253,6 +350,8 @@ class Surf:
                 self.step(s, yes if yes is True or n == begin else None)
             except StopIteration:
                 return {"stopped": n, "about": self.asked}
+            except Key as e:
+                return {"stopped": n, "key": str(e)}
             except No as e:
                 return {"no": str(e), "at": n}
             except Error as e:
@@ -277,16 +376,26 @@ class Surf:
 
     def do(self, job: dict) -> dict:
         self.notes.clear()
+        self.logins, self.key = job.get("logins", self.logins), job.get("key")
+        if job.get("cookies"):
+            self.inside.add(self.login(job["url"]).get("site"))
+            for c in job["cookies"]:
+                try:
+                    self.context.add_cookies([c])
+                except Error:
+                    pass
         out = {}
         if job["do"] == "open":
             self.open(job["url"])
         elif job["do"] == "steps":
             out = self.steps(job["steps"], job.get("begin", 0), job.get("yes"))
         if job.get("picture"):
-            out["picture"] = base64.b64encode(self.page.screenshot(type="jpeg", quality=70)).decode()
+            out["picture"] = base64.b64encode(self.picture()).decode()
         if "stopped" not in out:
             out["view"] = self.view()
-        return {**out, "files": self.got(), "notes": list(self.notes)}
+        seen = out.pop("picture", None)
+        out = {**self.clean({**out, "notes": list(self.notes)}), **({"picture": seen} if seen else {})}
+        return {**out, "files": self.got(), "cookies": self.remembered() if "view" in out else []}
 
 
 def main() -> None:
