@@ -540,23 +540,29 @@ function pad() {                                 // where to draw with a finger 
   c.onpointerup = c.onpointercancel = () => { last = null; };
   return c;
 }
+const UNUSABLE = 'This picture can’t be used. Try another one.';
+async function put(what, picture) {              // what: mine or stamp. Mine is only ever saved for whoever is logged in
+  if (!picture) throw Error(t(what === 'mine' ? 'There is no signature on it yet.' : UNUSABLE));
+  const body = await new Promise(done => picture.toBlob(done, 'image/png')); let r;
+  try { r = await fetch('/api/signature?what=' + what, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }); } catch { throw Error(t('No connection. Try again.')); }
+  if (!r.ok) throw Error(t((await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }))).error));
+  toast(t('Saved'));
+}
+function fromPicture(what, label, after) {
+  const pick = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => {
+    try { let art = null; try { art = await lift(pick.files[0]); } catch { throw Error(t(UNUSABLE)); } if (!art) throw Error(t(UNUSABLE)); await put(what, art); await after(); } catch (x) { toast(x.message); } pick.value = ''; } });
+  return [h('button.link', { type: 'button', onclick: () => pick.click() }, t(label)), pick];
+}
+function drawOne(after, ...more) {
+  const c = pad();
+  return [h('p.soft', {}, t('Draw it here, with a finger or the mouse.')), c, h('.row', {}, h('button.go', { onclick: act(async () => { await put('mine', cut(c)); await after(); }) }, t('Save signature')),
+    h('button.link', { onclick: () => c.getContext('2d').clearRect(0, 0, c.width, c.height) }, t('Start over')), fromPicture('mine', 'Use a picture instead', after), ...more)];
+}
 function signing(e) {
-  const s = e.signing, bad = 'This picture can’t be used. Try another one.';
-  const send = async (what, picture) => {
-    if (!picture) throw Error(t(what === 'mine' ? 'There is no signature on it yet.' : bad));
-    const body = await new Promise(done => picture.toBlob(done, 'image/png')); let r;
-    try { r = await fetch('/api/signature?what=' + what, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }); } catch { throw Error(t('No connection. Try again.')); }
-    if (!r.ok) throw Error(t((await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }))).error));
-    await route(); toast(t('Saved'));
-  };
-  const from = (what, label, main) => { const pick = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => {
-    try { let art = null; try { art = await lift(pick.files[0]); } catch { throw Error(t(bad)); } if (!art) throw Error(t(bad)); await send(what, art); } catch (x) { toast(x.message); } pick.value = ''; } });
-    return [h('button.' + (main ? 'go' : 'link'), { type: 'button', onclick: () => pick.click() }, t(label)), pick]; };
+  const s = e.signing, from = (what, label) => fromPicture(what, label, route), draw = () => drawOne(route);
   const has = (what, at, question) => [h('img.sign', { src: `/api/signature?what=${what}&at=${at}`, alt: t(what === 'mine' ? 'Your signature' : 'Company stamp') }),
     h('.row', {}, what === 'mine' && h('button.link', { onclick: ev => { ev.target.closest('.own').replaceChildren(...draw()); } }, t('Draw a new one')), what === 'stamp' && from('stamp', 'Another picture'),
       h('button.link', { onclick: async () => { if (await sure(t(question, e), t('Remove'))) act(async () => { await api('signature?what=' + what, null, 'DELETE'); await route(); })(); } }, t('Remove')))];
-  const draw = () => { const c = pad(); return [h('p.soft', {}, t('Draw it here, with a finger or the mouse.')), c,
-    h('.row', {}, h('button.go', { onclick: act(async () => send('mine', cut(c))) }, t('Save signature')), h('button.link', { onclick: () => c.getContext('2d').clearRect(0, 0, c.width, c.height) }, t('Start over')), from('mine', 'Use a picture instead'))]; };
   return [h('p', {}, t('Send {name} a PDF. {name} fills it in and signs it for you, and you see the signed page and say yes before anything is kept.', e)),
     h('h2', {}, t('Your signature')), h('.own', {}, s.mine ? has('mine', s.mine, 'Remove your signature? {name} won’t be able to sign for you.') : draw()),
     h('h2', {}, t('Company stamp')), s.stamp ? has('stamp', s.stamp, 'Remove the stamp? {name} won’t be able to stamp documents.') : [h('p.soft', {}, t('Only if you need one. A photo of the stamp on white paper is enough.')), h('.row', {}, from('stamp', 'Add a picture of the stamp'))],
@@ -711,7 +717,7 @@ function rich(text, whole) {              // whole: text to copy and send keeps 
 // ---- chat ----
 const STARTS = ['What can you take off my plate this week?', 'Write a message to a supplier for me', 'What else do you need to know?'];
 // What {name} wants to do outside. Everything that will go out is on the card; nothing happens before a yes.
-const ASKS = { group: ['Do this and answer in the group?', 'Yes'], guest: ['Help with this and answer them?', 'Yes'], send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
+const ASKS = { add_signature: ['Add your signature', 'Save signature'], group: ['Do this and answer in the group?', 'Yes'], guest: ['Help with this and answer them?', 'Yes'], send_message: ['Send this email?', 'Send'], create_event: ['Add this meeting?', 'Add'], update_event: ['Change this meeting?', 'Change'],
   delete_event: ['Cancel this meeting?', 'Cancel the meeting'], respond_to_event: ['Send this answer to the invitation?', 'Send'], google: ['Google asks', 'Yes'], read: ['Read what came from outside?', 'Yes'],
   share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
@@ -735,7 +741,10 @@ function askCard(e, a, then, who = '') {       // who: it was put to somebody el
   const [title, yes] = ASKS[a.what.tool] || ['Do this?', 'Yes'], open = a.status === 'open';
   const say = (ok, always) => act(async () => { then(await api(`employees/${e.id}/answer`, { id: a.id, yes: ok, always })); if (always) toast(t('From now on without asking. You can change it on the Tools page.')); });
   const row = (k, v) => NUMBERS[k] === 1 ? null : NUMBERS[k] && !(k === 'outside' && a.what.tool === 'read') ? h('div.note', {}, t(NUMBERS[k])) : h('div', {}, h('dt', {}, WHAT[k] ? t(WHAT[k]) : k.replace(/([A-Z])/g, ' $1').toLowerCase()), h('dd', {}, h('bdi', {}, VALUES[v] ? t(VALUES[v]) : when(v))));
-  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: a.what.tool in { issue_document: 1, issue_receipt: 1, record_expense: 1, send_document: 1 } ? 'You said yes, but it isn’t certain that it worked. Look in iFreelance.' : 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }) }[a.status];
+  const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: a.what.tool in { issue_document: 1, issue_receipt: 1, record_expense: 1, send_document: 1 } ? 'You said yes, but it isn’t certain that it worked. Look in iFreelance.' : 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }), ...(a.what.tool === 'add_signature' && { yes: 'Saved', no: 'Not now', late: 'No one answered in time.' }) }[a.status];
+  if (a.what.tool === 'add_signature' && open && !who) return h('section.ask', { ariaLabel: t(title) }, h('h2', {}, t(title)),
+    h('p.note', {}, t('{name} needs it to sign “{file}” for you. You draw it once, and you still say yes to every document.', { ...e, file: a.what.lines[0][1] })),
+    drawOne(async () => {}, h('button.link', { onclick: say(false) }, t('Not now'))));
   return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(who ? { yes: 'Yes', no: 'No' }[a.status] || '' : said))),
     h('dl', {}, a.what.about && Object.entries(a.what.about).filter(([, v]) => v).map(([k, v]) => row(k, v)), a.what.lines.map(([k, v]) => row(k, v))),
     a.what.text && h('.letter', { dir: 'auto' }, a.what.text), open && a.what.look && signed(e, a.what),

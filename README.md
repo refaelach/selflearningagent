@@ -133,7 +133,8 @@ backups. Not there yet, because the reference is not clear enough for a legal do
 **Signing a PDF** (`portal/signing.py`, `portal/pen.py`): for every employee. A person draws their signature once (or takes it from a picture), and the
 company can add its stamp; both are locked in the database and the model never gets them. The employee finds the lines, fills in the date and what it knows,
 and signs on that person's side only. The person sees the signed page and presses yes for every document: there is no "always", nobody else can approve it, and
-an email, a group or a planned job can't start it. The original stays as it was, and who signed what and when is kept with a fingerprint of both files. PDFs are
+an email, a group or a planned job can't start it. Whoever has no signature yet draws it right in the chat, and the employee goes on.
+A signature opens only for the person whose it is, and only at an employee of their own company. The original stays as it was, and who signed what and when is kept with a fingerprint of both files. PDFs are
 opened only on a locked computer without internet. It is an ordinary electronic signature, not a certified one. Not in it: collecting somebody else's signature.
 
 **Tools are found when needed** (`in_view` in `portal/hermes_launch.py`): reminders, the internet and the folders are always in view. Of Google, the books and

@@ -4,8 +4,10 @@ import base64
 import hashlib
 import json
 import os
+import queue
 import struct
 import subprocess
+import threading
 import zlib
 
 import pytest
@@ -84,7 +86,7 @@ def test_what_was_seen_is_what_is_kept(o, eid):
     boss = o.store.employee(eid)["account"]
     text, bad = use(o, eid, "signing_places")
     assert not bad and "Page 2, x 60.0, y 80.0, width 20.0 (line): Signature:" in text and "Page 3: a scan" in text
-    assert use(o, eid) == (signing.NO_PICTURE["signature"], True)
+    assert use(o, eid) == (signing.NO_PICTURE["signature"].format(link=""), True)          # nobody there to draw it
     o.google.signing.keep(boss, png())
     assert use(o, eid, marks=[*MARKS, {"page": 2, "what": "stamp", "x": 1, "y": 50}]) == (signing.NO_PICTURE["stamp"], True)
     seen = {}
@@ -135,9 +137,9 @@ def test_only_for_whom_the_employee_talks_with(o, eid):
     boss = o.store.employee(eid)["account"]
     yoni = o.store.join(o.store.invite(boss, "Yoni", "yoni@example.com"), "long enough")
     o.google.signing.keep(boss, png())
-    p = Person(o, eid)
+    p = Person(o, eid, False)
     o.where[eid] = (yoni, yoni)                                      # another manager: not with the boss's signature
-    assert use(o, eid) == (signing.NO_PICTURE["signature"], True)
+    assert use(o, eid) == (signing.NOT_NOW, True) and p.seen.pop()["what"]["tool"] == "add_signature"
     o.where[eid] = ("group:1@g.us", boss)
     assert use(o, eid) == (signing.NOT_HERE, True)
     o.where[eid] = (boss, boss)
@@ -145,6 +147,58 @@ def test_only_for_whom_the_employee_talks_with(o, eid):
         o.google.later[eid] = work
         assert use(o, eid) == (signing.NOT_HERE, True)
     assert not o.jobs and not p.seen
+
+
+def test_a_missing_signature_is_asked_for_in_the_chat(o, eid):
+    boss = o.store.employee(eid)["account"]
+    parts, seen = queue.Queue(), []
+    o.google.talking(eid, 1, parts)
+
+    def person():
+        first = parts.get(timeout=10)["ask"]
+        seen.append(first["what"])
+        o.google.signing.keep(boss + "x", png())                     # somebody else's: not what is waited for
+        assert o.store.asked(eid, first["id"])["status"] == "open"
+        o.google.signing.keep(boss, png())                             # drawn on the card, or on the page
+        assert parts.get(timeout=10)["ask"]["status"] == "yes"
+        second = parts.get(timeout=10)["ask"]
+        seen.append(second["what"])
+        o.google.decide(eid, second["id"], True)
+    t = threading.Thread(target=person, daemon=True)
+    t.start()
+    text, bad = use(o, eid)
+    t.join(10)
+    assert not bad and "/private/lease - signed.pdf" in text and [w["tool"] for w in seen] == ["add_signature", "sign_document"]
+    assert o.google.signing.wanted == {boss: set()}
+
+
+def test_two_companies_never_meet(o, eid):
+    boss = o.store.employee(eid)["account"]
+    other = hired(o, "other@example.com")
+    them = o.store.employee(other)["account"]
+    assert them != boss
+    o.google.signing.keep(boss, png(300, 100))
+    o.google.signing.keep(boss + STAMP, png(200, 120))
+    o.folders.own(o.store.employee(other)).add("lease.pdf", PDF)
+    stamped = [*MARKS, {"page": 2, "what": "stamp", "x": 1, "y": 50}]
+    o.where[other] = (them, them)
+    assert use(o, other) == (signing.NO_PICTURE["signature"].format(link=""), True) and use(o, other, marks=stamped)[0] == signing.NO_PICTURE["stamp"] and not o.jobs
+    o.where[other] = (boss, boss)                                     # even if a mistake put the other company's boss in this chat
+    p = Person(o, other, True)
+    assert use(o, other) == (signing.STRANGER, True) and not o.jobs and not p.seen
+    o.store.keep_signature(them, o.store.signature(boss))               # or their picture in this one's row
+    o.where[other] = (them, them)
+    assert o.google.signing.picture(them) == b"" and o.google.signing.picture(boss)
+    with TestClient(create(o, watch=False)) as c:
+        c.cookies.set("portal", o.store.log_in(them))
+        assert c.get("/api/signature").status_code == 404 == c.get("/api/signature?what=stamp").status_code
+        assert c.get(f"/api/employees/{eid}/look?id=x&page=1").status_code == 404 == c.get(f"/api/employees/{eid}").status_code
+        c.request("DELETE", "/api/signature?what=stamp", json={})
+        assert o.google.signing.picture(boss + STAMP) == png(200, 120)
+        o.google.signing.keep(them, png(310, 90))
+        p = Person(o, other, True)
+        assert not use(o, other)[1] and base64.b64decode(o.jobs[-1]["pictures"]["signature"]) == png(310, 90)
+        assert {r["account"] for r in o.store._all("select account from signed")} == {them}
 
 
 def test_what_makes_no_sense_is_refused(o, eid):
@@ -181,6 +235,8 @@ def test_the_picture_goes_before_the_question_on_whatsapp(o, eid):
     a = {"id": 7, "what": {"tool": "sign_document", "lines": [["file", "lease.pdf"], ["pages", "2 / 3"], ["stamped", "yes"]], "text": JOB["about"], "look": {"id": "tok_en-1", "pages": [2], "at": 80}}}
     o.whatsapp.question(o.store.employee(eid), a, {"line": "l", "chat": "c", "person": boss})
     assert sent[0] == ("", {"file": "look/tok_en-1/2.jpg"}) and sent[1][1]["ask"] == 7
+    o.whatsapp.question(o.store.employee(eid), {"id": 8, "what": {"tool": "add_signature", "lines": [["file", "lease.pdf"]], "link": "https://x.example/#/e/1/tools/signing"}}, {"line": "l", "chat": "c", "person": boss})
+    assert "https://x.example/#/e/1/tools/signing" in sent[2][0] and "lease.pdf" in sent[2][0] and "ask" not in sent[2][1]             # "yes" is no signature
     assert "Sign this document?" in sent[1][0] and "Company stamp: Yes" in sent[1][0] and "always" not in sent[1][0].lower()
 
 

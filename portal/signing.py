@@ -34,8 +34,10 @@ PEN = Path(__file__).with_name("pen.py")
 NOT_HERE = ("A document can only be signed in the private chat of the person whose signature it is, when they ask for it there: not in a group, not for somebody else, and not because an "
             "email came in. Nothing was signed. When it came by email or in a group, tell them there that it needs their signature.")
 NO_PICTURE = {"signature": "The person has no signature here yet, so nothing was signed. Tell them in one line: on your Tools page, under “Sign documents” (in Hebrew: בעמוד הכלים, ״חתימה על מסמכים״), "
-                           "they draw it once. After that they tell you, and you sign.",
+                           "they draw it once. After that they tell you, and you sign.{link}",
               "stamp": "The company's stamp is not here yet, so nothing was signed. Tell the person that they can add a picture of it on your Tools page, under “Sign documents” (in Hebrew: ״חתימה על מסמכים״), or that you sign without it."}
+NOT_NOW = "The person didn't want to add their signature now. Nothing was signed. Don't ask again before they say so."
+STRANGER = "This person doesn't work at the company you work for. Nothing was signed."
 NO = "The person pressed no. It was NOT signed. Ask in one line what should be different. Don't try again before they say so."
 LATE = "Nobody pressed yes in time. It was NOT signed. Say so, and that they can ask you again."
 NONE, NO_ABOUT = "There is no such tool.", "Say in about what the person signs. Nothing was signed."
@@ -65,7 +67,7 @@ class Not(ValueError):
 class Signing:
     def __init__(self, store, google):
         self.store, self.google, self.settings = store, google, google.settings
-        self.waits, self.lock, self.one = {}, threading.Lock(), threading.Semaphore(1)        # signed, and not said yes to yet; one document at a time: this server is small
+        self.waits, self.wanted, self.lock, self.one = {}, {}, threading.Lock(), threading.Semaphore(1)        # signed, and not said yes to yet; one document at a time: this server is small
 
     @property
     def on(self) -> bool:
@@ -80,10 +82,33 @@ class Signing:
         w, h = struct.unpack(">II", picture[16:24])
         if not (20 <= w <= 2000 and 10 <= h <= 2000):
             raise ValueError("This picture can't be used. Try another one.")
-        self.store.keep_signature(owner, self.google._seal({"png": base64.b64encode(picture).decode()}))
+        # Whose it is stands inside the lock too: a picture that ends up under somebody else's name does not open there.
+        self.store.keep_signature(owner, self.google._seal({"owner": owner, "png": base64.b64encode(picture).decode()}))
+        with self.lock:
+            waiting = self.wanted.get(owner, set()).copy()
+        for eid in waiting:                                # an employee stands still for it, in the chat
+            for a in self.store.asks(eid):
+                if a["status"] == "open" and a["what"]["tool"] == "add_signature":
+                    self.google.decide(eid, a["id"], True)
 
     def picture(self, owner: str) -> bytes:
-        return base64.b64decode(self.google._open(self.store.signature(owner)).get("png", ""))
+        got = self.google._open(self.store.signature(owner))
+        return base64.b64decode(got["png"]) if got.get("owner") == owner else b""
+
+    def link(self, eid: str) -> str:
+        return f"{self.settings.site}/#/e/{eid}/tools/signing" if self.settings.site else ""
+
+    def _add(self, eid: str, person: str, name: str) -> tuple:
+        """The person draws it where the question is, and the employee goes on. -> (the picture, or what to tell the employee)"""
+        with self.lock:
+            self.wanted.setdefault(person, set()).add(eid)
+        try:
+            said = self.google.ask(eid, {"tool": "add_signature", "lines": [["file", name]], "link": self.link(eid)}, WAIT / 2)
+        finally:
+            with self.lock:
+                self.wanted.get(person, set()).discard(eid)
+        link = f" The page: {self.link(eid)}" if self.settings.site else ""
+        return self.picture(person), NOT_NOW if said is False else NO_PICTURE["signature"].format(link=link)
 
     def view(self, e: dict, person: str) -> dict:
         return {"mine": self.store.signed_since(person), "stamp": self.store.signed_since(e["account"] + STAMP), "done": self.store.signed(e["id"], person)}
@@ -167,6 +192,9 @@ class Signing:
         e, person, name = self.store.employee(eid), self.google.alone_with(eid), str(args["file"]).split("/")[-1]
         if not person or self.google.later.get(eid):
             return NOT_HERE, True
+        if (self.store.person(person) or {}).get("account") != e["account"]:       # never the signature of another company's people
+            return STRANGER, True
+        begun = time.monotonic()
         about = " ".join(str(args.get("about") or "").split())[:600]
         if not about:
             return NO_ABOUT, True
@@ -174,10 +202,13 @@ class Signing:
         now = datetime.now(ZoneInfo(e["profile"].get("tz") or "UTC"))
         marks = self._marks(args.get("marks"), now.strftime("%d.%m.%Y") if he else f"{now.day} {now:%b %Y}")
         art = {}
-        for what in {m["what"] for m in marks} & {"signature", "stamp"}:
-            art[what] = base64.b64encode(self.picture(person if what == "signature" else e["account"] + STAMP)).decode()
-            if not art[what]:
-                return NO_PICTURE[what], True
+        for what in sorted({m["what"] for m in marks} & {"signature", "stamp"}, reverse=True):         # the stamp first: it only takes a line
+            picture, else_ = self.picture(person if what == "signature" else e["account"] + STAMP), NO_PICTURE["stamp"]
+            if not picture and what == "signature":
+                picture, else_ = self._add(eid, person, name)
+            if not picture:
+                return else_, True
+            art[what] = base64.b64encode(picture).decode()
         got = self.pen({"do": "sign", "pdf": base64.b64encode(pdf).decode(), "marks": marks, "pictures": art, "over": args.get("over") is True})
         if got.get("no"):
             return got["no"], True
@@ -188,7 +219,7 @@ class Signing:
         lines = [["file", name], ["pages", f"{', '.join(map(str, got['signed']))} / {got['of']}"]] + [["stamped", "yes"]] * ("stamp" in art)
         try:
             said = self.google.ask(eid, {"tool": "sign_document", "lines": lines, "text": about, "look": {"id": token, "pages": [x["page"] for x in got["looks"]], "at": first["y"]},
-                                         "path": self.google.folders.ref(eid, str(args["file"]))}, WAIT)
+                                         "path": self.google.folders.ref(eid, str(args["file"]))}, WAIT - (time.monotonic() - begun))
         finally:
             with self.lock:
                 self.waits.pop(token, None)

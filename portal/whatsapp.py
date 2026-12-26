@@ -92,7 +92,7 @@ ASKS = {"send_message": "Send this email?", "create_event": "Add this meeting?",
         "stop_sharing": "Stop sharing this file?", "copy_file": "Copy this file?", "update_file": "Change this file?", "update_doc": "Change this document?",
         "update_presentation": "Change this presentation?", "update_values": "Write in this sheet?", "append_values": "Add to this sheet?",
         "update_formulas": "Write in this sheet?", "group": "Do this and answer in the group?", "guest": "Help with this and answer them?", "update_spreadsheet": "Change this sheet?",
-        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?", "sign_document": "Sign this document?"}
+        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?", "sign_document": "Sign this document?", "add_signature": "Add your signature"}
 WHAT = {"to": "To", "cc": "Cc", "bcc": "Bcc", "subject": "Subject", "files": "Files", "summary": "Title", "title": "Title", "start": "Starts", "startTime": "Starts",
         "end": "Ends", "endTime": "Ends", "attendees": "Invited", "addedAttendees": "Also invited", "removedAttendeeEmails": "No longer invited", "location": "Where",
         "timeZone": "Time zone", "allDay": "All day", "addGoogleMeetUrl": "Video link", "recurrenceData": "Repeats", "calendarId": "Calendar", "responseStatus": "Answer",
@@ -115,6 +115,8 @@ SAYS = {                            # what this file itself says on WhatsApp: (E
     "lost": ("The file didn't reach me. Can you send it again?", "הקובץ לא הגיע אליי. אפשר לשלוח שוב?"),
     "large": ("{file} is too big for WhatsApp. It's on the site, in my folder.", "הקובץ {file} גדול מדי לוואטסאפ. הוא מחכה באתר, בתיקייה שלי."),
     "cut": ("I was cut off in the middle. Can you send me that again?", "נקטעתי באמצע. אפשר לשלוח לי את זה שוב?"),
+    "signature": ("Before I can sign {file} for you, I need your signature. You draw it once, here:\n{link}\n\nAs soon as it is saved I go on.",
+                  "כדי לחתום בשמך על {file} חסרה לי החתימה שלך. מציירים אותה פעם אחת, כאן:\n{link}\n\nברגע שהיא נשמרת אפשר להמשיך."),
     "how": ("Reply *yes* or *no*.", "אפשר לענות *כן* או *לא*."),
     "always": ("Reply *yes*, *no* or *always*.\nAlways means: {power}, from now on without asking.", "אפשר לענות *כן*, *לא* או *תמיד*.\nתמיד זה: {power}, מעכשיו בלי לשאול."),
     "yes": ("👍", "👍"), "no": ("OK, nothing was sent or changed.", "בסדר, שום דבר לא נשלח ולא השתנה."),
@@ -867,6 +869,12 @@ class WhatsApp:
         return True
 
     def question(self, e: dict, a: dict, p: dict) -> None:
+        if a["what"]["tool"] == "add_signature":            # it can't be drawn in WhatsApp, and yes is no answer to it
+            if p and a["what"].get("link"):
+                self.say(e, "signature", p, file=dict(a["what"]["lines"])["file"], link=a["what"]["link"])
+            elif p:
+                self.office.google.decide(e["id"], a["id"], None)           # no address to send: the employee says where it is
+            return
         if p:
             for n in (look := a["what"].get("look") or {"pages": []})["pages"]:        # what will be signed is seen before the question
                 self.store.go(p["line"], p["chat"], e["id"], "", file=f"look/{look['id']}/{n}.jpg")

@@ -21,6 +21,7 @@ class Settings:
     computer: str = ""              # the Docker image employees work on (deploy/computer); without it, no computer
     key: str = ""                   # locks the keys to people's Google accounts; without it, no Google
     google_setup: str = ""          # the word in our own one-time link (/#/google-app/<word>) for the product's Google app
+    site: str = ""                  # https://… of the site itself, for a link in a WhatsApp message
     night_hour: int = 2             # local hour at which employees sleep
     secure_cookie: bool = True      # False only on 127.0.0.1
 
@@ -34,7 +35,7 @@ class Settings:
                    idle_minutes=int(e.get("PORTAL_IDLE_MINUTES", "20")),
                    most_awake=int(e.get("PORTAL_MOST_AWAKE", "6")),
                    computer=e.get("PORTAL_COMPUTER", ""),
-                   key=e.get("PORTAL_KEY", ""), google_setup=e.get("PORTAL_GOOGLE_SETUP", ""),
+                   key=e.get("PORTAL_KEY", ""), google_setup=e.get("PORTAL_GOOGLE_SETUP", ""), site=e.get("PORTAL_SITE", "").rstrip("/"),
                    night_hour=int(e.get("PORTAL_NIGHT_HOUR", "2")),
                    secure_cookie=e.get("PORTAL_INSECURE_COOKIE", "") != "1")
 
