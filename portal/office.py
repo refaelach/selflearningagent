@@ -54,7 +54,7 @@ class Office:
         self.google.room_of = lambda eid: self.where.get(eid, ("", ""))[0]
         self.google.limited = lambda eid: not self.admin(self.where.get(eid, ("", ""))[1])
         self.google.alone_with = lambda eid: (lambda room, person: person if room == person else "")(*self.where.get(eid, ("", "")))
-        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react, self.write_outside, self.planned_elsewhere, self.other_chats, self.write_to)
+        self.clock = self.google.clock = clock.Clock(self.store, lambda eid: eid in self.google.later, lambda eid: self.where.get(eid, ("", ""))[0], ALONE, self.aside, self.elsewhere, self.react, self.write_outside, self.planned_elsewhere, self.other_chats, self.write_to, self.to_whom, self.reaches)
         self.google.skillmaker = self.make_skill
         self.folders = self.google.folders = Folders(self.store, settings.data, self.reopen, lambda eid: eid in self.google.later)
         self.whatsapp = whatsapp.WhatsApp(self)
@@ -410,11 +410,62 @@ class Office:
         person = person or e["account"]
         names, since = {p["id"]: p["name"] for p in self.store.people(e["account"])}, {r["id"]: r.get("since", 0) for r in self.rooms(e, person)}
         def seen(p):
-            if p["room"] == person or self.admin(person) and p["room"].startswith(("group:", "guest:")):
+            if p["room"] == person or self.admin(person) and (person in p["goes"] or p["room"].startswith(("group:", "guest:"))):
                 return True
             opened = since.get(p["room"])
             return opened is not None and (not opened or p["created"] > (self.store.message(e["id"], opened) or {"created": time.time()})["created"])
-        return [{**p, "whose": names.get(p["room"], "") if p["room"] != person else ""} for p in self.store.plans(e["id"]) if seen(p)]
+        called = {x["id"]: x for x in self.reachable(e["id"])}
+        return [{**p, "whose": names.get(p["room"], "") if p["room"] != person else "",
+                 "to": [{"id": r, "kind": "you" if r == person else called.get(r, {}).get("kind", ""), "name": called.get(r, {}).get("name", "")} for r in self.goes_to(e["id"], p)]}
+                for p in self.store.plans(e["id"]) if seen(p)]
+
+    def reachable(self, eid: str) -> list:
+        """Every conversation a plan can go to: [{id, name, kind: user, group or guest}]. Only of this company, and only as it is now."""
+        e = self.store.employee(eid)
+        lines = {p["line"] for p in self.store.phones(eid) if self.admin(p["person"])}
+        return [*({"id": p["id"], "name": p["name"] or p["email"], "kind": "user"} for p in self.store.people(e["account"]) if p["joined"]),
+                *({"id": g["id"], "name": g["name"], "kind": "group"} for g in self.whatsapp.groups(eid)),
+                *({"id": g["id"], "name": g["name"] or g["phone"], "kind": "guest"} for g in self.store.guests(eid) if g["line"] in lines)]
+
+    def goes_to(self, eid: str, p: dict) -> list:
+        """The conversations a plan reaches: where it was asked for, or those that somebody who manages it chose, as far as they are still here."""
+        there = {x["id"] for x in self.reachable(eid)} if p["goes"] else ()
+        return [r for r in p["goes"] if r in there] or [p["room"]]
+
+    def reaches(self, eid: str, p: dict) -> list:
+        """The same in words for the employee."""
+        called, now = {x["id"]: x["name"] or "a WhatsApp group" for x in self.reachable(eid)}, self.where.get(eid, ("", ""))[0] or self.store.employee(eid)["account"]
+        return [("everyone in this group" if chat_of(r) else "whoever you are talking with now") if r == now else called.get(r, "a WhatsApp group" if chat_of(r) else "whoever opened the company")
+                for r in self.goes_to(eid, p)]
+
+    def to_whom(self, eid: str, who: list) -> tuple:
+        """Names, as they were said -> (the conversations they mean, why not). [] is the one it is asked in."""
+        room, person = self.where.get(eid, ("", ""))
+        room, all_, out = room or self.store.employee(eid)["account"], self.reachable(eid), []
+        for x in who:
+            if x.casefold() in ("me", "אני", "לי"):
+                at = [{"id": room}]
+            else:
+                kinds = [named([y for y in all_ if y["kind"] == kind], x) for kind in ("user", "group", "guest")]
+                at = next((k for k in kinds if k), []) or self.guest_named(eid, x)
+                at = [y for y in at if y["id"] in [z["id"] for z in all_]]
+            if len(at) != 1:
+                some = at or [y for y in all_ if y["kind"] != "guest"]
+                return [], f"Who is “{x}”? If you can't tell from what they said, ask them. " + ("These could be meant: " if at else "These are here: ") + ", ".join(y["name"] or "a group" for y in some) + "."
+            out.append(at[0]["id"])
+        out = list(dict.fromkeys(out))
+        if out == [room]:
+            return [], ""
+        return (out, "") if not (why := self.not_from_here(eid)) else ([], why)
+
+    def readdress(self, e: dict, person: str, n: int, to: list) -> bool:
+        """Somebody who manages the employee chose on the page who gets it."""
+        p = next((p for p in self.planned(e, person) if p["id"] == n), None)
+        there = {x["id"] for x in self.reachable(e["id"])} | set([r["id"] for r in p["to"]] if p else [])
+        if not p or not self.admin(person) or not to or not set(to) <= there:
+            return False
+        self.store.plan_goes(e["id"], n, [] if to == [p["room"]] else list(dict.fromkeys(to)))
+        return True
 
     def planned_elsewhere(self, eid: str) -> list:
         """The same for the employee, when somebody who manages it asks in their own private chat: what is planned in other conversations."""
@@ -684,10 +735,12 @@ class Office:
 
     def remind(self, p: dict, now: float = None) -> None:
         self.clock.take(p, now or time.time())
-        self.whatsapp.tell(p["employee"], self.store.say(p["employee"], "employee", p["text"], channel="reminder", room=p["room"]))
+        to = self.goes_to(p["employee"], p)
+        for room in to:
+            self.whatsapp.tell(p["employee"], self.store.say(p["employee"], "employee", p["text"], channel="reminder" if room == p["room"] else "sent", room=room))
         self.store.planned_done(p["id"])
         if p["email"]:
-            threading.Thread(target=self.by_email, args=(p["employee"], p["text"], p["text"], p["room"]), daemon=True).start()
+            threading.Thread(target=lambda: [self.by_email(p["employee"], p["text"], p["text"], room) for room in to], daemon=True).start()
 
     def do_job(self, p: dict, now: float = None, may_read: bool = False) -> None:
         """may_read: again, after the person said yes to reading what Google had asked about."""
@@ -697,20 +750,31 @@ class Office:
                 if p["id"] not in [x["id"] for x in self.store.plans(eid)]:         # cancelled while it waited for its turn
                     return
                 self.clock.take(p, now or time.time())
-            time_ = self.clock.says(now or time.time(), self.clock.zone(eid))
+            time_, to = self.clock.says(now or time.time(), self.clock.zone(eid)), self.goes_to(eid, p)
+            called = {x["id"]: x["name"] or "a WhatsApp group" for x in self.reachable(eid)} if to != [p["room"]] else {}
+            names = " and ".join(called.get(r) or self.who_asked(eid, r) for r in to) if called else ""
             try:
-                hebrew, final, did = self.by_herself(eid, work, "job", lambda hebrew: clock.task(p["text"], time_, "Hebrew" if hebrew else "the language they write in", self.who_asked(eid, p["room"])), p["room"])
+                hebrew, final, did = self.by_herself(eid, work, "job", lambda hebrew: clock.task(p["text"], time_, "Hebrew" if hebrew else "the language they write in", self.who_asked(eid, p["room"]), names), p["room"])
             except Exception as x:
                 print(f"job {eid}: {x!r}"[:400], flush=True)
                 return self.could_not(p)
             self.store.planned_done(p["id"])
+            ready = "הכנתי את זה, ונשאר רק לאשר:" if hebrew else "I prepared this. It only needs your yes:"
+            waits = bool(work.prepared or work.unread)
             if inbox.nothing(final):
-                if not (work.prepared or work.unread):
+                if not waits:
                     return
-                final = "הכנתי את זה, ונשאר רק לאשר:" if hebrew else "I prepared this. It only needs your yes:"
-            self.hand_over(eid, "job", final, did, work, again={f: p[f] for f in ("id", "employee", "text", "email", "room")} if work.unread else None, room=p["room"])
+                final, to = ready, [p["room"]]
+            if work.unread:                            # it goes on after a yes, which only whoever asked can give
+                to = [p["room"]]
+            if p["room"] in to or waits:
+                self.hand_over(eid, "job", final if p["room"] in to else ready, did, work, again={f: p[f] for f in ("id", "employee", "text", "email", "room", "goes")} if work.unread else None, room=p["room"])
+            for room in to:
+                if room != p["room"]:
+                    self.whatsapp.tell(eid, self.store.say(eid, "employee", final, channel="sent", room=room))
         if p["email"]:
-            self.by_email(eid, p["text"], final, p["room"])
+            for room in to:
+                self.by_email(eid, p["text"], final, room)
 
     def who_asked(self, eid: str, room: str) -> str:
         """Whose conversation a plan was made in, by name: what comes of it goes there."""

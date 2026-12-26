@@ -225,7 +225,8 @@ taken back, all 7 checks right in Hebrew and in English, one run each. After sha
 **Pictures**: an employee with a computer sees the photos, screenshots and scans in its folders (Hermes's `vision_analyze`; HEIC from iPhones too,
 large ones made smaller). It opens files only, no web addresses: its computer has no internet, and an address could carry something out.
 
-**At a set time** (`portal/clock.py`): people ask in the chat for a reminder, or for a job every day, week or month. The employee plans it with a
+**At a set time** (`portal/clock.py`): people ask in the chat for a reminder, or for a job every day, week or month. It reaches whoever asked, or the
+people and groups a manager names (`who`); the Reminders page always says who gets it, and it is changed there. The employee plans it with a
 tool of ours, through the same gate, and the portal looks every five seconds what is due. A reminder goes into the chat without the model; for a job the
 employee is woken, and what needs a yes waits under its message. Both are also sent by email when the employee has an address. The Tools page shows every
 plan, with a cancel button. Hermes's own clock is not used: it stops when an idle employee is switched off. An email that came in can't plan anything.

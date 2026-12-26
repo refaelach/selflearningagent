@@ -93,7 +93,7 @@ create index if not exists messages_by on messages(employee, id);
 create index if not exists nights_by on nights(employee, id);
 """
 TITLE = 80                              # letters of what somebody does at the company
-JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "did", "files", "report", "before", "shared", "skills", "can", "their_can", "what", "days"}
+JSON_COLUMNS = {"about", "answers", "profile", "knowledge", "did", "files", "report", "before", "shared", "skills", "can", "their_can", "what", "days", "goes"}
 
 
 def _row(r) -> dict:
@@ -141,7 +141,7 @@ class Store:
                                          ("connections", "person", ""), ("accounts", "shared", "[]"), ("employees", "skills", "[]"), ("lines", "account", ""),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
-                                         ("waiting", "person", ""), ("planned", "room", ""), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("lines", "ref", ""), ("people", "role", "admin"),
+                                         ("waiting", "person", ""), ("planned", "room", ""), ("planned", "goes", "[]"), ("circles", "person", ""), ("circles", "name", ""), ("circles", "kind", "group"), ("circles", "phone", ""), ("employees", "strangers", "1"), ("news", "room", ""), ("lines", "own", ""), ("lines", "ref", ""), ("people", "role", "admin"),
                                          ("invites", "role", "admin"), ("people", "phone", ""), ("people", "title", ""), ("invites", "phone", ""), ("messages", "wa", ""), ("messages", "mark", ""), ("waiting", "wa", ""), ("going", "react", ""), ("going", "message", "0")):
                 if column not in [c["name"] for c in self._db.execute(f"pragma table_info({table})")]:
                     self._db.execute(f"alter table {table} add column {column} text not null default '{empty}'")
@@ -901,10 +901,13 @@ class Store:
 
     # ---- plans ----
 
-    def plan(self, eid: str, text: str, job: bool, at: str, repeat: str, days: list, email: bool, due: float, room: str = "") -> int:
-        """at: the first time, as the clock on the wall says it; due: the next time."""
-        return self._do("insert into planned(employee,text,job,at,repeat,days,email,due,created,room) values(?,?,?,?,?,?,?,?,?," + self.WHOSE + ")", eid, text, int(job),
-                        at, repeat, json.dumps(days), int(email), due, time.time(), room, eid).lastrowid
+    def plan(self, eid: str, text: str, job: bool, at: str, repeat: str, days: list, email: bool, due: float, room: str = "", goes: list = ()) -> int:
+        """at: the first time, as the clock on the wall says it; due: the next time. room: where it was asked for; goes: the conversations it reaches instead."""
+        return self._do("insert into planned(employee,text,job,at,repeat,days,email,due,created,goes,room) values(?,?,?,?,?,?,?,?,?,?," + self.WHOSE + ")", eid, text, int(job),
+                        at, repeat, json.dumps(days), int(email), due, time.time(), json.dumps(list(goes)), room, eid).lastrowid
+
+    def plan_goes(self, eid: str, n: int, goes: list) -> None:
+        self._do("update planned set goes=? where employee=? and id=?", json.dumps(goes), eid, n)
 
     def plans(self, eid: str) -> list:
         return self._all("select * from planned where employee=? and due>0 order by due", eid)

@@ -466,8 +466,8 @@ const PAGES = {
     h('p.soft', {}, t('It goes on and off together with the internet.'))],
   // What they will do or write at a set time, by themselves.
   reminders: e => [h('p', {}, t('Ask {name} in the chat to remind you of something, or to do something every day or week.', e)),
-    e.plans.length > 0 && [h('h2', {}, t('What is planned')), h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text),
-      h('small', {}, [p.whose, often(p), new Date(p.due * 1000).toLocaleString(lang, { ...(p.repeat !== 'day' && { weekday: p.repeat === 'week' ? undefined : 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })].filter(Boolean).join(' · ')),
+    e.plans.length > 0 && [h('h2', {}, t('What is planned')), h('ul.files.plans', {}, e.plans.map(p => h('li', {}, h('span', { dir: 'auto' }, p.text), whoGets(e, p),
+      h('small', {}, [p.whose && t('Asked by {name}', { name: p.whose }), often(p), new Date(p.due * 1000).toLocaleString(lang, { ...(p.repeat !== 'day' && { weekday: p.repeat === 'week' ? undefined : 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })].filter(Boolean).join(' · ')),
       h('button.link', { ariaLabel: `${t('Cancel')}: ${p.text}`, onclick: act(async () => { await api(`employees/${e.id}/plans`, { id: p.id }); await route(); }) }, t('Cancel')))))]],
 };
 const notHers = e => t('This is your own address. {name} needs a separate one: at Google, choose “Use another account” and sign in as {name}.', e);
@@ -635,6 +635,19 @@ async function folders(e) {
     h('h2', {}, t('Company files')), h('p', {}, t('One folder for the whole company. Everyone who works for you here can open it.')), add('company'), all];
 }
 const DAYS = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
+function whoGets(e, p) {                          // who a plan reaches, always said, and changed right there
+  const names = p.to.map(x => x.kind === 'you' ? t('to you') : x.kind === 'group' ? x.name ? t('to the group {name}', x) : t('to a WhatsApp group') : t('to {name}', { name: x.name || t('whoever opened the company') }));
+  const all = [...e.reach, ...p.to.filter(x => !e.reach.some(y => y.id === x.id))], box = h('div.gets');
+  const said = () => box.replaceChildren(h('b', {}, `${t(p.job ? 'What comes out goes' : 'Goes')} ${names.join(', ')}`), e.reach.length > 1 ? h('button.link', { ariaLabel: `${t('Change')}: ${p.text}`, onclick: choose }, t('Change')) : '');
+  const choose = () => {
+    const boxes = all.map(x => h('input', { type: 'checkbox', checked: p.to.some(y => y.id === x.id), value: x.id }));
+    box.replaceChildren(h('form', { onsubmit: act(async () => { await api(`employees/${e.id}/plans`, { id: p.id, to: boxes.filter(b => b.checked).map(b => b.value) }); await route(); }) },
+      h('b', {}, t('Who gets it?')), all.map((x, i) => h('label', {}, boxes[i], h('span', {}, x.kind === 'group' ? x.name ? t('The group {name}', x) : t('A WhatsApp group') : p.to.some(y => y.id === x.id && y.kind === 'you') || x.id === e.me ? t('To me') : x.name || t('whoever opened the company')))),
+      h('.row', {}, h('button.go', {}, t('Save')), h('button.link', { type: 'button', onclick: said }, t('Cancel')))));
+  };
+  said();
+  return box;
+}
 const often = p => p.repeat === 'day' ? t('Every day') : p.repeat === 'month' ? t('Every month') : p.repeat === 'week' ? (p.days.length ? Object.keys(DAYS).filter(d => p.days.includes(d)).map(d => t(DAYS[d])).join(', ') : t('Every week')) : '';
 const TROUBLE = { not_allowed: 'WhatsApp doesn’t let {name} write to this number yet. We have to add it first.', limit: 'Today’s limit for WhatsApp messages was reached. It goes on tomorrow.', failed: 'The last message didn’t reach your phone. It’s here in the chat.' };
 const STUCK = { not_allowed: 'Not allowed yet', limit: 'Limit reached', failed: 'Last message failed' };

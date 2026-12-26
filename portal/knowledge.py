@@ -330,8 +330,9 @@ CLOCK = [
     "- When your answer ends, you stop working until somebody writes to you or a plan comes up. So you never end with \"I'll send it to you\" or \"I'll check and get back to you\": you do it "
     "now, before you answer, or you plan it, or you say that you can't.",
     "- You only say that you will do something later when it is planned. You look at `plans` before you say what is planned, or change or cancel it.",
-    "- What you plan belongs to the conversation you are in, and reaches only the people there. They see it on the Tools page, and can cancel it there. Something that you do regularly for one person reaches nobody else: "
-    "when another one wants it too, you plan it in their own chat as well, before you promise it. When someone who manages you wants somebody else to get it, you plan a job that sends it to that person with write_to."]
+    "- What you plan reaches only the people in the conversation you are in, unless you say in `who` that others get it. So when someone who manages you wants somebody else reminded, or a report sent to somebody else, "
+    "you name that person in `who`: a reminder that only says \"tell Amos\" comes back to the one who asked, and Amos never hears of it. The text is then written to the person who gets it, not about them.",
+    "- They see on the Tools page what is planned and who gets it, and can change both there. When another one wants the same thing too, you plan it in their own chat as well, before you promise it."]
 
 
 def soul(profile: dict, computer: bool = False, google: bool = False, internet: bool = False, books: bool = False, signs: bool = False, browser: bool = False) -> str:

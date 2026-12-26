@@ -339,7 +339,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 "knowledge": unquoted(office.fresh(e) + e["knowledge"] + e["shared"]),
                  "how_tos": e["skills"], "made": e["made"],
                 "internet": e["internet"], "strangers": bool(e["strangers"]),
-                "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days", "whose")} for p in office.planned(e, person)],
+                "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days", "whose", "to")} for p in office.planned(e, person)],
+                "me": person, "reach": [x for x in office.reachable(e["id"]) if x["kind"] != "guest"],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
                 "google": google_of(e, person) if office.google.client() else None, "books": books_of(e) if office.google.on else None,
                 "signing": office.google.signing.view(e, person) if office.google.signing.on else None,
@@ -347,6 +348,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 "logins": office.google.logins.view(e["id"]) if hire.browses(settings, e["internet"]) and office.google.logins.on else None}
 
     def cancel_plan(request, body, account, e):
+        """Cancels it, or with "to": who gets it from now on."""
+        if "to" in body:
+            if not (isinstance(body["to"], list) and all(isinstance(x, str) for x in body["to"]) and office.readdress(e, account["person"], body.get("id"), body["to"])):
+                raise ValueError("Not a valid request.")
+            return {}
         if not (body.get("id") in [p["id"] for p in office.planned(e, account["person"])] and store.unplan(e["id"], body["id"])):
             raise ValueError("This is no longer planned.")
 

@@ -263,7 +263,7 @@ def test_managers_see_and_cancel_what_is_planned_for_the_others(at):
     shown = lambda c: {(p["text"], p["whose"]) for p in c.get(f"/api/employees/{eid}").json().get("plans", [])}
     boss = o.store.person(me)["name"]
     assert shown(yoni) == {("Mine", boss), ("Yoni's", ""), ("Dana's", "Dana")} and shown(dana) == set()
-    assert all(x in use(o, eid, "plans", (y, y))[0] for x in ("Mine", "Yoni's", "Dana's", "(for Dana: it reaches only them"))
+    assert all(x in use(o, eid, "plans", (y, y))[0] for x in ("Mine", "Yoni's", "Dana's", "It goes to: Dana. Asked for by Dana."))
     in_dana = use(o, eid, "plans", (d, d))[0]
     assert "Dana's" in in_dana and "Mine" not in in_dana and "Yoni's" not in in_dana                     # not a manager
     in_group = use(o, eid, "plans", (IN_ROOM, y))[0]
@@ -277,6 +277,66 @@ def test_managers_see_and_cancel_what_is_planned_for_the_others(at):
     web.post(f"/api/employees/{eid}/private", json={"on": False})
     assert "Mine" not in {t for t, _ in shown(yoni)}                                                     # planned while it was private
     assert not use(o, eid, "cancel_plan", (y, y), id=n["Dana's"])[1] and "Dana's" not in {p["text"] for p in o.store.plans(eid)}
+
+
+def test_a_plan_reaches_whoever_it_is_for(at):
+    """A manager asks for a reminder for somebody else: that person gets it, not the one who asked. The page says who, and it can be changed there."""
+    o, g, eid, web = at
+    (yoni, y), (dana, d) = join(web), join(web, "Dana", "user")
+    connect(o, g, web, eid)
+    phone_of(o, g, yoni, web, eid, YONI, "972533333333")
+    room(o, g, web, "Noa, hi")
+    g.sent.clear()
+    me = o.store.employee(eid)["account"]
+    ask = lambda where, text, who=None, **more: use(o, eid, "plan", where, text=text, job=False, in_minutes=1, email=False, **({"who": who} if who else {}), **more)
+    said, bad = ask((me, me), "Yoni, the invoice", ["yoni"])
+    assert not bad and "It goes to: Yoni." in said
+    assert "It goes to: whoever you are talking with now, Yoni." in ask((me, me), "Both of us", ["me", "Yoni"])[0]
+    assert "It goes to: whoever you are talking with now." in ask((me, me), "Only mine")[0]
+    group = o.whatsapp.groups(eid)[0]
+    o.store._do("update circles set name='Office' where employee=? and kind='group'", eid)
+    assert not ask((me, me), "All of you", ["Office"])[1]
+    for where, who in (((me, me), ["Moshe"]), ((me, me), ["Yoni", "Moshe"]), ((d, d), ["Yoni"]), ((IN_ROOM, me), ["Dana"])):
+        said, bad = ask(where, "No", who)
+        assert bad and "NOT planned" in said                                                     # nobody of that name; not a manager; others read along
+    plans = {p["text"]: p for p in web.get(f"/api/employees/{eid}").json()["plans"]}
+    to = lambda c, text: [(x["kind"], x["name"]) for p in c.get(f"/api/employees/{eid}").json()["plans"] if p["text"] == text for x in p["to"]]
+    assert to(web, "Yoni, the invoice") == [("user", "Yoni")] and to(yoni, "Yoni, the invoice") == [("you", "Yoni")] and to(web, "Only mine")[0][0] == "you" and to(web, "All of you") == [("group", "Office")]
+    assert "It goes to: Yoni." in use(o, eid, "plans", (me, me))[0]
+    # Changed on the page.
+    move = lambda c, text, to: c.post(f"/api/employees/{eid}/plans", json={"id": plans[text]["id"], "to": to}).status_code
+    assert web.get(f"/api/employees/{eid}").json()["reach"][0]["id"] == me and "reach" not in dana.get(f"/api/employees/{eid}").json()
+    stranger = o.store.employee(hired(o))["account"]                                               # another company
+    assert [move(web, "Only mine", x) for x in ([], [stranger], [d, stranger], "x", [1])] == [400] * 5 and move(dana, "Only mine", [d]) == 403
+    assert move(web, "Only mine", [d]) == 200 and to(web, "Only mine") == [("user", "Dana")]
+    o.ring(False, time.time() + 100)
+    turn(o)
+    assert g.texts(YONI) == ["Yoni, the invoice", "Both of us"] and g.texts(MAYA) == ["Both of us"] and g.texts(ROOM) == ["All of you"]
+    assert texts(dana, eid)[-1] == "Only mine" and "Only mine" not in texts(web, eid) and not o.store.plans(eid)
+    # Whoever left gets nothing any more, and it is not lost.
+    ask((me, me), "For Dana", ["Dana"])
+    o.store.part(o.store.employee(eid)["account"], d)
+    assert to(web, "For Dana")[0][0] == "you"
+
+
+def test_what_comes_out_of_a_job_reaches_whoever_it_is_for(at):
+    o, g, eid, web = at
+    yoni, y = join(web)
+    me, desk = o.store.employee(eid)["account"], o.building.desk(eid)
+    got, says = [], ["Two orders are open.", "NOTHING", "It is ready."]
+    def chat(session, text, *a, **k):
+        got.append((text, o.where[eid]))
+        if len(got) == 3:
+            o.google.later[eid].prepared.append(({"tool": "send_message", "lines": [], "text": ""}, ("send_message", {})))
+        yield "done", {"text": says[len(got) - 1], "usage": {}}
+    desk.chat = chat
+    before = texts(web, eid)
+    for n in range(3):
+        assert not use(o, eid, "plan", (me, me), text=f"Check the orders {n}", job=True, in_minutes=1, email=False, who=["Yoni"])[1]
+        o.ring(True, time.time() + 100)
+    assert "one short message to Yoni" in got[0][0] and got[0][1] == (me, me)                     # with the eyes of whoever asked, not of Yoni
+    assert texts(yoni, eid)[-2:] == ["Two orders are open.", "It is ready."]
+    assert texts(web, eid) == [*before, "I prepared this. It only needs your yes:"]                 # the yes is for whoever asked
 
 
 def test_what_is_planned_stays_where_it_was_asked(at):

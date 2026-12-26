@@ -821,6 +821,8 @@ def test_new_email_from_outside_that_google_asks_about(o, eid, fake):
     assert desk.got[1] == ("Denied.", True) or desk.got[1][1]
     o.decide(eid, a["id"], True, True)
     until(lambda: o.store.messages(eid)[-1]["text"] == "Dana's prices went up.")
+    with o.lock(eid):                                                        # new email waits while she is still at the last one
+        pass
     fake.mail("Dana <dana@medline.example>", "More")
     o.mail(eid)                                                              # and from now on by herself
     assert o.store.messages(eid)[-1]["text"] == "Dana again." and len(o.store.asks(eid)) == 1 and len(fake.did("get_thread")) == 2

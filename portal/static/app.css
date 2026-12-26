@@ -132,7 +132,7 @@ form.line textarea{font-size:19px;line-height:1.4}
 .files{list-style:none;padding:0;margin-top:14px}
 .files li{display:flex;gap:4px 16px;align-items:baseline;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #e4e4e1;font-size:18px}
 .files a,.file a{color:var(--ink);text-decoration-thickness:1px;text-underline-offset:4px}.file a{text-decoration:none}.file a:hover{text-decoration:underline}
-.plans span{flex:1 1 100%;overflow-wrap:anywhere}.plans small{flex:1}
+.plans span{flex:1 1 100%;overflow-wrap:anywhere}.plans small{flex:1}.gets{flex:1 1 100%;font-size:16px}.gets b{font-weight:500;margin-inline-end:12px}.gets form{display:grid;gap:2px;padding:6px 0 10px}.gets label{display:flex;gap:10px;align-items:center;min-height:40px;margin:0;color:var(--ink);font-size:17px}.gets input{width:20px;height:20px;accent-color:var(--ink);flex:none}.gets label span{flex:initial}
 .files a{overflow-wrap:anywhere;margin-inline-end:auto}.files small{color:var(--soft);font-size:15px}.files .link{min-height:32px;font-size:15px;color:var(--soft)}
 .full img{margin-top:auto;width:min(92%,58dvh);aspect-ratio:1}
 .steps{list-style:none;padding:0;display:grid;gap:4px;font-size:clamp(18px,1.6vw,22px);text-align:start}
