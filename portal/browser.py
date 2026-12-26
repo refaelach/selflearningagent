@@ -374,6 +374,8 @@ class Browser:
                 x = {**x, "name": f["filename"], "kind": f["mimeType"], "data": f["content"]}
             if x["do"] == "code":
                 x |= {"told": self.told_here(e["id"], x.get("text")), "plain": PLAIN}
+            elif x["do"] == "type" and s.waits and re.fullmatch(r"[A-Za-z0-9 -]{4,14}", str(x.get("text") or "")):
+                x["told"] = self.told_here(e["id"], x["text"])          # the code that they just gave her, typed like anything else: nothing to ask again
             jobs.append(x)
         at, yes, last, key, names = 0, None, None, None, self.names(e["id"])
         while True:

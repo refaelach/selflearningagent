@@ -269,6 +269,11 @@ def test_a_code_by_text_message(o, site, monkeypatch):
     said, bad = enter(dana, page, "482 913")
     assert not bad and "Thank you" in said and site.got == [("/code", "code=482913")] and ask.seen == []
     assert not hers.waits
+    page = use(o, dana, "open_website", url=site.url + "/sms")[0]                              # typed like anything else: the same, and only that code
+    typed = lambda text: use(o, dana, "use_website", steps=[{"do": "click", "on": number(page, "Code")}, {"do": "type", "text": text}, {"do": "click", "on": number(page, "Continue")}])
+    assert not typed("482913")[1] and len(site.got) == 2 and ask.seen == []
+    page, ask.says = use(o, dana, "open_website", url=site.url + "/sms")[0], False
+    assert typed("111222")[1] and len(site.got) == 2 and len(ask.seen) == 1
 
 
 def test_which_pages_ask_for_a_code():

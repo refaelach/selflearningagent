@@ -533,7 +533,7 @@ class Surf:
                 if text and (not SEARCH.search(what["ids"]) or PRIVATE.search(text)):
                     self.filled[what["name"] or "field"] = text
                     self.keyed.discard(what["name"] or "field")
-                    if text == self.login(frame.url).get("username"):
+                    if text == self.login(frame.url).get("username") or step.get("told"):
                         self.keyed.add(what["name"] or "field")
             elif do == "choose":
                 try:
