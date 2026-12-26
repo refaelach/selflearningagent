@@ -57,7 +57,6 @@ class Read(Shape):
     people: str
     short: list[Fact]
     topics: list[Topic]
-    outdated: list[str]
 
 
 SYSTEM = f"""You read the website of a small business and write down what its new office employee should know. The employee \
@@ -70,7 +69,7 @@ email, WhatsApp, the main services or products, the area it works in, how to ord
 all the hours in one line, phone and email in one line. Don't repeat what stands in business and people.
 - topics: the details that somebody asks about now and then: single services, prices, common questions with their answers, delivery, returns, branches. \
 Up to {TOPICS} topics with a short plain title, up to {DETAILS} lines altogether. Not what already stands in short. None when there is nothing more.
-- outdated: the numbers of those lines under <read_before> that the website now contradicts. A line that is only missing from it is not outdated.
+- short is the whole list each time, and takes the place of <read_before>, the last one. A line there that is still right and complete you write again letter for letter; one that changed or was only half, you write anew.
 - One fact on each line, up to 25 words, understandable by itself. Names, numbers, hours, prices and addresses exactly as they stand there.
 - Every line has a quote: 3 to 15 words from the page that say it, copied letter for letter, in the language of the page.
 - Leave out: slogans and praise, awards, reviews, news and blog posts, job ads, legal texts, bank details, what menus and buttons say, and anything about private life.
@@ -262,11 +261,11 @@ def read(brain, account: str, company: str, found: list, known: list, before: li
     text = "\n\n".join(f'<page address="{u}">\n{x.replace("</page", "< /page")}\n</page>' for u, x in found)
     listed = lambda name, lines: f"<{name}>\n" + ("\n".join(lines) or "(none)") + f"\n</{name}>\n\n"
     got = brain.ask(account, "site", SYSTEM, f"<company_name>{company}</company_name>\n\n" + listed("known", [f"- {x}" for x in known])
-                    + listed("read_before", [f"{i['id']}. {i['text']}" for i in before]) + listed("struck_out", [f"- {x}" for x in struck])
+                    + listed("read_before", [f"- {i['text']}" for i in before]) + listed("struck_out", [f"- {x}" for x in struck])
                     + text + ("\n\nWrite everything in Hebrew, the everyday Hebrew of an Israeli office. Only the quotes stay as they stand on the page." if lang == "he"
                               else "\n\nWrite everything in English. Only the quotes stay as they stand on the page." if lang == "en" else k.write_in(text)), Read, "low")
     words, numbers = k.flat("\n".join(x for _, x in found)), {int(n) for _, x in found for n in re.findall(r"\d+", x)}
-    taken = {k.flat(x) for x in [*known, *struck, *(i["text"] for i in before)]}
+    taken = {k.flat(x) for x in [*known, *struck]}
 
     def keep(lines: list, most: int) -> list:
         out = []
@@ -353,8 +352,9 @@ class Sites:
         got = read(self.office.brain, account, self.store.company(account), found, known, before if same else [], s.get("struck", []), lang)
         texts = [f.text for f in got.short] + [f.text for t in got.topics for f in t.lines] + [t.title for t in got.topics]
         bad = {texts[n] for n in self.office.building.scan(texts)}
-        gone = [i for i in before if not same or i["id"] in got.outdated]
-        new = [k.for_all("fact", f.text, "site", f.quote) for f in got.short if f.text not in bad][:max(0, SHORT - len(before) + len(gone))]
+        short, had = [f for f in got.short if f.text not in bad], {k.flat(i["text"]) for i in before}
+        gone = [i for i in before if not same or short and k.flat(i["text"]) not in {k.flat(f.text) for f in short}]       # nothing found this time: the old ones stay
+        new = [k.for_all("fact", f.text, "site", f.quote) for f in short if k.flat(f.text) not in had or not same]
         topics = [{"title": t.title, "lines": some} for t in got.topics if t.title not in bad and (some := [f.text for f in t.lines if f.text not in bad])]
         if not (new or topics or got.business or before):
             raise ValueError(EMPTY)

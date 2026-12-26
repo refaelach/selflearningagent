@@ -26,7 +26,7 @@ READ = {"business": "A dental clinic for families in Haifa.", "people": "Dana Le
                   line("Transfers go to account 12-345-678901.", "Bank account number 12-345-678901 for transfers")],
         "topics": [{"title": "Prices", "lines": [line("A first check-up costs 250 shekels and takes 40 minutes.", "A first check-up costs 250 shekels"),
                                                  line("Whitening costs 1,200 shekels.", "Whitening costs 1,200 shekels")]},
-                   {"title": "Empty", "lines": []}], "outdated": []}
+                   {"title": "Empty", "lines": []}]}
 
 
 def web(pages, seen=None):
@@ -125,13 +125,17 @@ def test_once_more_and_back(at):
     reading(o, account)
     hours, place = o.store.shared(account)
     now = {**SITE, "/contact/": "<p>New hours: open Sunday to Thursday, 9:00 to 19:00.</p>"}
-    o.sites.get, o.brain.also["Read"] = web(now), {**READ, "topics": [], "short": [line("Open Sunday to Thursday, 9:00 to 19:00.", "open Sunday to Thursday, 9:00 to 19:00")], "outdated": [hours["id"], "c-nobody"]}
+    o.sites.get, o.brain.also["Read"] = web(now), {**READ, "topics": [], "short": [line("Open Sunday to Thursday, 9:00 to 19:00.", "open Sunday to Thursday, 9:00 to 19:00"), READ["short"][1]]}
     got = reading(o, account)
     assert [i["text"] for i in o.store.shared(account)] == [place["text"], "Open Sunday to Thursday, 9:00 to 19:00."] and got["topics"]         # nothing new about prices: they stay
+    assert got["added"] == 1 and o.store.shared(account)[0]["id"] == place["id"]                 # what did not change is the same line, and no line stands twice
     o.sites.undo(account)
     assert {i["text"] for i in o.store.shared(account)} == {hours["text"], place["text"]} and not o.sites.view(account)["undo"]
     with pytest.raises(ValueError):
         o.sites.undo(account)
+    o.brain.also["Read"] = {**READ, "topics": [], "short": []}
+    reading(o, account)
+    assert len(o.store.shared(account)) == 2                                                # a reading that found nothing takes nothing away
 
 
 def test_when_it_does_not_work(at):
