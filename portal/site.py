@@ -36,7 +36,7 @@ PAYING = re.compile(r"\biban\b|\bswift\b|bank account|account number|מספר ח
 
 NO_ADDRESS = "This is not the address of a website."
 ONLY_SITES = "This works with a website, not with a page on a social network."
-CLOSED = "The website could not be read. Check the address, or fill it in yourself."
+CLOSED = "This website could not be read. Some websites block automatic reading. Check the address, or fill it in yourself."
 EMPTY = "There is almost nothing to read on this website. Please fill it in yourself."
 OFTEN = "The website was read many times today. Try again tomorrow."
 NOW = "The website is being read right now."

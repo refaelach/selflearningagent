@@ -226,7 +226,7 @@ const HE = {
   'What the company’s website says': 'מה כתוב באתר של החברה',
   'Prices, services and common questions from the website. It stays closed until somebody asks about one of them.': 'מחירים, שירותים ושאלות נפוצות מהאתר. נפתח רק כשמישהו שואל על אחד מהם.',
   'This works with a website, not with a page on a social network.': 'זה עובד עם אתר, לא עם עמוד ברשת חברתית.',
-  'The website could not be read. Check the address, or fill it in yourself.': 'לא הצלחנו לקרוא את האתר. כדאי לבדוק את הכתובת, או למלא לבד.',
+  'This website could not be read. Some websites block automatic reading. Check the address, or fill it in yourself.': 'לא הצלחנו לקרוא את האתר. יש אתרים שחוסמים קריאה אוטומטית. כדאי לבדוק את הכתובת, או למלא לבד.',
   'There is almost nothing to read on this website. Please fill it in yourself.': 'אין כמעט מה לקרוא באתר הזה. עדיף למלא לבד.',
   'The website was read many times today. Try again tomorrow.': 'האתר כבר נקרא הרבה פעמים היום. אפשר לנסות שוב מחר.',
   'The website is being read right now.': 'האתר נקרא ממש עכשיו.',
