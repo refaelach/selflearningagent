@@ -1,5 +1,7 @@
-"""The employees at work: one Hermes process each, with its own folder, port and key. Started by the
-first message, stopped after a while without one. Nothing here is shared between two employees."""
+"""The employees at work: one Hermes process each, with its own folder and key, behind its own walls (portal/walls.py). Started by the
+first message, stopped after a while without one. Nothing here is shared between two employees. An employee can write anything in its
+own folder, so what we read or write there goes through `Folder`, which never follows a link out of it.
+Without a computer (on a developer's machine) there are no walls, and Hermes is an ordinary process."""
 import http.client
 import json
 import os
@@ -13,8 +15,10 @@ import time
 from pathlib import Path
 
 from portal import hire, howto
+from portal.folder import Folder
 from portal.folders import Folders
 from portal.settings import Settings
+from portal.walls import Walls
 
 LAUNCH = Path(__file__).with_name("hermes_launch.py")
 SEP = "\n§\n"                      # how Hermes separates the entries of its notebook
@@ -64,72 +68,68 @@ class Desk:
     def __init__(self, home: Path, settings: Settings, google=None):
         self.home, self.settings, self.key, self.google = home, settings, secrets.token_urlsafe(32), google
         self.process, self.port, self.used, self.lock, self.opened = None, 0, time.time(), threading.RLock(), None
+        self.files, self.walls = Folder(home), Walls(home, settings) if settings.computer else None
 
     def write(self, e: dict) -> None:
-        work = self.home / "work"
-        for d in (work, self.home / "memories", self.home / "tmp"):
-            d.mkdir(parents=True, exist_ok=True)
+        for d in ("work", "memories", "tmp", "skills"):
+            self.files.dir(d)
         os.chmod(self.home, 0o700)
         if self.settings.computer:
             Folders(None, self.settings.data).make(e)
-        for path, text in hire.files(e, self.settings, str(work)).items():
-            (self.home / path).parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.home / (path + ".new")
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, self.home / path)
+        for path, text in hire.files(e, self.settings, str(self.home / "work")).items():
+            self.files.put(path, text)
+            if path == "config.yaml":
+                self.note_computer(text)
         have = {s["id"] for s in e.get("skills", [])}
-        for old in (self.home / "skills").glob("*/SKILL.md"):
-            if old.parent.name not in have and (old.parent.name.startswith("how-")
-                                                or howto.MARKED in old.read_text(encoding="utf-8")):
-                shutil.rmtree(old.parent, ignore_errors=True)
-        user = self.home / "memories" / "USER.md"
-        if not user.exists():
-            user.write_text(SEP.join(e["profile"].get("boss", [])), encoding="utf-8")
+        for old in Folder(self.home / "skills").dirs():
+            if old not in have and (old.startswith("how-") or howto.MARKED in self.files.read(f"skills/{old}/SKILL.md")):
+                shutil.rmtree(self.home / "skills" / old, ignore_errors=True)
+        if not os.path.lexists(self.home / "memories" / "USER.md"):
+            self.files.put("memories/USER.md", SEP.join(e["profile"].get("boss", [])))
 
     def reopen(self, e: dict) -> None:
         """Does its computer open other folders than it may now? Then off: its next start opens the right ones, and the conversation goes on."""
-        new, at = hire.files(e, self.settings, str(self.home / "work"))["config.yaml"], self.home / "config.yaml"
+        new = hire.files(e, self.settings, str(self.home / "work"))["config.yaml"]
         if self.running() and self.opened != json.loads(new)["terminal"].get("docker_volumes"):
             self.stop()
-        if at.exists() and at.read_text(encoding="utf-8") != new:
+        if (self.home / "config.yaml").exists() and self.files.read("config.yaml") != new:
             if self.settings.computer:
                 Folders(None, self.settings.data).make(e)
-            tmp = at.with_name("config.yaml.new")
-            tmp.write_text(new, encoding="utf-8")
-            os.replace(tmp, at)                        # whoever reads it now gets the old one or the new one, never half
+            self.files.put("config.yaml", new)
+        self.note_computer(new)
+
+    def note_computer(self, config: str) -> None:
+        """What its computer opens is kept where the employee can't write: Hermes's own settings are in its home."""
+        if self.walls:
+            Folder(self.walls.at).put("computer.json", json.dumps(json.loads(config)["terminal"]))
 
     def outdated(self, e: dict) -> bool:
         """Would this version write this employee other instructions than the ones it has?"""
         new = hire.files(e, self.settings, str(self.home / "work"))
-        return any(not (self.home / f).exists() or (self.home / f).read_text(encoding="utf-8") != new[f]
-                   for f in new if f.endswith((".md", ".py")))
+        return any(self.files.read(f) != new[f] for f in new if f.endswith((".md", ".py")))
 
     def notebook(self) -> list:
         out = []
         for name in ("MEMORY.md", "USER.md"):
-            p = self.home / "memories" / name
-            if p.exists():
-                out += [t.strip() for t in p.read_text(encoding="utf-8").split(SEP) if t.strip()]
+            out += [t.strip() for t in self.files.read(f"memories/{name}").split(SEP) if t.strip()]
         return out
 
     def forget(self, lines: list) -> dict:
         """Take these lines out of the notebook; -> the files as they were, for undo."""
         before = {}
         for name in ("MEMORY.md", "USER.md"):
-            p = self.home / "memories" / name
-            if p.exists():
-                before[name] = p.read_text(encoding="utf-8")
+            if (self.home / "memories" / name).exists():
+                before[name] = self.files.read(f"memories/{name}")
                 left = [t for t in before[name].split(SEP) if t.strip() and t.strip() not in lines]
-                p.write_text(SEP.join(left), encoding="utf-8")
+                self.files.put(f"memories/{name}", SEP.join(left))
         return before
 
     def remember(self, before: dict) -> None:
         """Undo of `forget`: the old lines come back, and anything written since stays."""
         for name, text in before.items():
-            p = self.home / "memories" / name
-            now = p.read_text(encoding="utf-8").split(SEP) if p.exists() else []
+            now = self.files.read(f"memories/{name}").split(SEP)
             old = [t for t in text.split(SEP) if t.strip()]
-            p.write_text(SEP.join(old + [t for t in now if t.strip() and t not in old]), encoding="utf-8")
+            self.files.put(f"memories/{name}", SEP.join(old + [t for t in now if t.strip() and t not in old]))
 
     # ---- the process ----
 
@@ -139,8 +139,7 @@ class Desk:
                 "HERMES_DISABLE_LAZY_INSTALLS": "1",      # or it downloads plugins into every home by itself
                 "API_SERVER_ENABLED": "true", "API_SERVER_HOST": "127.0.0.1", "API_SERVER_PORT": str(self.port),
                 "API_SERVER_KEY": self.key,
-                # Docker has to see the same folders as Hermes, and the service's own /tmp is private.
-                "TMPDIR": str(self.home / "tmp"), "HERMES_DOCKER_BINARY": shutil.which("docker") or "",
+                "TMPDIR": str(self.home / "tmp"),
                 **({"PORTAL_GATE": str(self.google.open_gate()), "PORTAL_GATE_KEY": self.google.key_for(self.home.name)}
                    if self.google else {})}
 
@@ -156,11 +155,17 @@ class Desk:
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 self.port = s.getsockname()[1]
-            self.opened = json.loads((self.home / "config.yaml").read_text(encoding="utf-8"))["terminal"].get("docker_volumes")
-            with open(self.home / "hermes.log", "ab") as log:
-                self.process = subprocess.Popen(
-                    [self.settings.hermes_python, str(LAUNCH), "run"], env=self.env(), cwd=self.home / "work",
-                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            command, env, at = [self.settings.hermes_python, str(LAUNCH), "run"], self.env(), self.home
+            if self.walls:
+                terminal = json.loads(Folder(self.walls.at).read("computer.json") or "{}")
+                if not terminal:
+                    raise DeskError("The employee could not start. The reason is in its log.")        # it was never written
+                self.opened, at = terminal["docker_volumes"], self.walls.at
+                self.walls.open(int(env.get("PORTAL_GATE", 0)), terminal)
+                command, env = self.walls.command(env, int(env.get("PORTAL_GATE", 0)))
+            with open(at / "hermes.log", "ab") as log:
+                self.process = subprocess.Popen(command, env=env, cwd=at if self.walls else self.home / "work",
+                                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             end = time.time() + wait
             while time.time() < end and self.running():
                 try:
@@ -185,9 +190,10 @@ class Desk:
                     p.wait(5)
             if self.settings.computer:
                 computers_off(f"portal={self.home.name}")
+                self.walls.close()
 
     def _open(self, method: str, path: str, body, timeout: float):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        c = self.walls.line(timeout) if self.walls else http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         c.request(method, path, None if body is None else json.dumps(body),
                   {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
         return c, c.getresponse()
@@ -261,6 +267,8 @@ class Building:
     def close_desk(self, eid: str) -> None:
         d = self.desk(eid)
         d.stop()
+        if d.walls:
+            d.walls.gone()
         shutil.rmtree(d.home, ignore_errors=True)
         with self.lock:
             self.desks.pop(eid, None)
@@ -270,6 +278,8 @@ class Building:
         d = self.desk(eid)
         d.stop()
         d.settings = self.settings_of(eid)
+        if d.walls:
+            d.walls.settings = d.settings
         return d
 
     def stop_idle(self, busy=lambda eid: False) -> None:

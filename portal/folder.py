@@ -3,6 +3,7 @@ Tools page. Employees write here from their own computer, so nothing in it is tr
 ordinary files are read."""
 import contextlib
 import os
+import secrets
 import stat
 from pathlib import Path
 
@@ -67,6 +68,37 @@ class Folder:
                 os.close(fd)
                 raise ValueError("This file is no longer there.")
             return os.fdopen(fd, "rb")
+
+    def read(self, path: str, most: int = 5_000_000) -> str:
+        """"" when it is not there, or is something else than a file."""
+        with contextlib.suppress(ValueError, OSError), self.open(path) as f:
+            return f.read(most).decode("utf-8", "replace")
+        return ""
+
+    def dir(self, path: str) -> None:
+        """Makes this folder. What is in its place and is not a folder goes."""
+        at = os.open(self.make(), os.O_RDONLY | os.O_DIRECTORY | LINK)
+        try:
+            for p in filter(None, path.split("/")):
+                with contextlib.suppress(FileNotFoundError):
+                    if not stat.S_ISDIR(os.stat(p, dir_fd=at, follow_symlinks=False).st_mode):
+                        os.unlink(p, dir_fd=at)
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(p, 0o755, dir_fd=at)
+                step = os.open(p, os.O_RDONLY | os.O_DIRECTORY | LINK, dir_fd=at)
+                os.close(at)
+                at = step
+        finally:
+            os.close(at)
+
+    def put(self, path: str, text: str) -> None:
+        """This text in this file, all at once: whoever reads it meanwhile gets the old one or the new one."""
+        self.dir(path.rpartition("/")[0])
+        with self._inside(path) as (at, name):
+            new = f".{secrets.token_hex(8)}.new"
+            with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | LINK, 0o644, dir_fd=at), "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(new, name, src_dir_fd=at, dst_dir_fd=at)
 
     def remove(self, path: str) -> None:
         with self._inside(path) as (at, name):

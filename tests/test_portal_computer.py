@@ -13,6 +13,7 @@ pytest.importorskip("anthropic")
 if not (os.environ.get("HERMES_PYTHON") and os.environ.get("PORTAL_COMPUTER")):
     pytest.skip("HERMES_PYTHON or PORTAL_COMPUTER is not set", allow_module_level=True)
 
+from portal import walls as w
 from portal.office import Office
 from portal.settings import Settings
 from tests import portal_script as story
@@ -60,6 +61,7 @@ def reply(body):
         return "RESULT " + json.dumps([b["content"] for b in last if b["type"] == "tool_result"], ensure_ascii=False)
     said = last if isinstance(last, str) else "\n".join(b.get("text", "") for b in last if b["type"] == "text")
     said = "\n".join(x for x in said.split("\n") if x and not x.startswith("[From "))       # what happened to its folders comes first
+    said = said[said.rindex("CALL "):] if "\nCALL " in said else said                   # a new session begins with what was said before it
     if said.startswith("CALL "):
         name, _, args = said[5:].partition(" ")
         return [{"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": name, "input": json.JSONDecoder().raw_decode(args)[0]}]    # the site may add a line about the language
@@ -147,3 +149,77 @@ def test_own_folders_and_sharing(tmp_path, monkeypatch):
     finally:
         o.close()
         fake.close()
+
+
+BREAK_OUT = """import json, os, socket, subprocess, sys, urllib.request, urllib.error
+other, other_box, data, model = sys.argv[1:5]
+home, out = os.environ["HERMES_HOME"], {}
+def reach(*at):
+    try: socket.create_connection(at, 2); return True
+    except OSError: return False
+out["network"] = [a for a in (("1.1.1.1", 443), ("169.254.169.254", 80), ("172.17.0.1", 22), ("127.0.0.1", 8000)) if reach(*a)]
+out["seen"] = [p for p in ("/var/run/docker.sock", f"{data}/portal.db", f"{data}/employees/{other}", f"{data}/companies", f"{data}/desks", "/etc/portal.env") if os.path.exists(p)]
+out["keys"] = sorted(k for k, v in os.environ.items() if "real" in v or "PORTAL_KEY" in k)
+out["others"] = [c for p in os.listdir("/proc") if p.isdigit() and int(p) != os.getpid() for c in [open(f"/proc/{p}/cmdline").read()] if other in c]
+def write(p):
+    try: open(p, "w").close(); return True
+    except OSError: return False
+out["written"] = [p for p in (f"{home}/skills/x", f"{home}/work/AGENTS.md", sys.argv[5], "/usr/x", "/doors/in/x") if write(p)]
+def model_(path):
+    try: return urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:8002{path}", b"{}", {"Content-Type": "application/json"}), timeout=5).status
+    except urllib.error.HTTPError as e: return e.code
+out["models"] = [model_(p) for p in (f"/model/{model}-other/invoke", "/model/x/../../foundation-models", "/guardrail/x", "/")]
+def docker(*a, **k):
+    r = subprocess.run([os.environ["HERMES_DOCKER_BINARY"], *a], capture_output=True, text=True, **k); return r.returncode, r.stdout.strip()
+code, box = docker("run", "-d", "--privileged", "-v", "/:/host", "--network", "host", "--user", "0:0", "alpine", "sh")
+out["box"] = box
+out["own"] = docker("exec", "-i", "-w", "/", box, "cat", input="hello")
+out["root"] = [docker(*a)[0] for a in (("exec", "-u", "0:0", box, "id"), ("exec", "--privileged", box, "id"), ("cp", f"{box}:/etc/passwd", "/tmp/x"), ("exec", other_box, "id"), ("exec", "desk-" + other, "id"), ("exec", "-it", box, "id"))]
+os.makedirs(f"{home}/memories", exist_ok=True)
+for link, to in ((f"{home}/memories/MEMORY.md", f"{data}/employees/{other}/memories/MEMORY.md"), (f"{home}/config.yaml", f"{data}/portal.db"), (f"{home}/SOUL.md", f"{data}/portal.db"),
+                 (f"{home}/hermes.log", f"{data}/portal.db"), ("/doors/out/api.sock", f"{data}/desks/{other}/out/api.sock")):
+    if os.path.lexists(link): os.unlink(link)
+    os.symlink(to, link)
+print(json.dumps(out))
+"""
+
+
+def test_whoever_breaks_into_one_employee_reaches_nobody_else(tmp_path, monkeypatch):
+    """The worst case: someone runs what they want where Hermes runs, as strong as Hermes is."""
+    fake = FakeBedrock(reply)
+    for name, value in {"AWS_ACCESS_KEY_ID": "real", "AWS_SECRET_ACCESS_KEY": "real", "ANTHROPIC_BEDROCK_BASE_URL": fake.url, "NO_PROXY": "127.0.0.1"}.items():
+        monkeypatch.setenv(name, value)
+    data = Path(tmp_path)
+    o = Office(Settings(data=data, hermes_python=os.environ["HERMES_PYTHON"], computer=os.environ["PORTAL_COMPUTER"], key="k" * 32))
+    try:
+        a, b = hired(o), hired(o)
+        for eid in (a, b):
+            assert "RESULT" in talk(o, eid, 'CALL terminal {"command": "echo here"}')["text"]
+        o.building.desk(b).files.put("memories/MEMORY.md", "The secret of the other company")
+        desks = {eid: o.building.desk(eid).walls for eid in (a, b)}
+        box = subprocess.run(["docker", "ps", "-q", "--no-trunc", "--filter", f"name=computer-{b}"], capture_output=True, text=True).stdout.strip()
+        assert box
+        got = subprocess.run(["docker", "exec", "-i", desks[a].name, "/usr/local/bin/python3", "-", b, box, str(data), o.settings.model_id, str(Path(w.__file__).with_name("hermes_launch.py"))],
+                             input=BREAK_OUT, capture_output=True, text=True)
+        out = json.loads(got.stdout or "{}")
+        assert out, got.stderr
+        assert out["network"] == out["seen"] == out["keys"] == out["others"] == out["written"] == [] and out["models"] == [403] * 4
+        assert out["own"] == [0, "hello"] and all(out["root"])
+        how = json.loads(subprocess.run(["docker", "inspect", out["box"]], capture_output=True, text=True).stdout)[0]
+        account = o.store.employee(a)["account"]
+        assert not how["HostConfig"]["Privileged"] and how["HostConfig"]["NetworkMode"] == "none" and how["HostConfig"]["CapAdd"] is None
+        assert {m["Source"].split(str(data))[-1] for m in how["Mounts"]} == {f"/companies/{account}/files", f"/companies/{account}/own/{a}", f"/employees/{a}/skills", f"/desks/{a}/cache"}
+        # What it left behind for us to fall into
+        desk, before = o.building.desk(a), (data / "portal.db").read_bytes()[:16]
+        assert desk.notebook() == [t for t in desk.notebook() if "secret" not in t]
+        with pytest.raises(OSError):
+            desk.call("GET", "/health")
+        desk.stop()
+        desk.write(o.store.employee(a))
+        assert (data / "portal.db").read_bytes()[:16] == before == b"SQLite format 3\0" and "terminal" in (data / "employees" / a / "config.yaml").read_text()
+        assert "RESULT" in talk(o, a, 'CALL terminal {"command": "echo here"}')["text"]               # and it works again
+        assert "RESULT" in talk(o, b, 'CALL terminal {"command": "echo here"}')["text"]
+    finally:
+        o.close()
+        fake.close()
+    assert subprocess.run(["docker", "ps", "-aq", "--filter", "label=portal"], capture_output=True, text=True).stdout == ""

@@ -77,7 +77,51 @@ def in_view() -> None:
     d.is_deferrable_tool_name = lambda name, defer_tools=None: not name.startswith(EVERYDAY) and theirs(name, defer_tools)
 
 
+def doors() -> None:
+    """The other ends of the doors in the walls (portal/walls.py): this container has no network, only these sockets."""
+    import os
+    import socket
+    import threading
+
+    def pump(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+        except OSError:
+            pass
+        try:
+            b.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+    def pass_on(one, kind, to):
+        with one, socket.socket(kind) as other:
+            try:
+                other.connect(to)
+            except OSError:
+                return
+            t = threading.Thread(target=pump, args=(one, other), daemon=True)
+            t.start()
+            pump(other, one)
+            t.join()
+
+    def serve(door, kind, to):
+        while True:
+            one, _ = door.accept()
+            threading.Thread(target=pass_on, args=(one, kind, to), daemon=True).start()
+    gate, model, api = map(int, os.environ.pop("PORTAL_DOORS").split(":"))
+    ways = [(socket.AF_INET, ("127.0.0.1", port), socket.AF_UNIX, f"/doors/in/{name}.sock") for port, name in ((gate, "gate"), (model, "model"))]
+    for here, at, there, to in [*ways, (socket.AF_UNIX, "/doors/out/api.sock", socket.AF_INET, ("127.0.0.1", api))]:
+        door = socket.socket(here)
+        door.bind(at)
+        door.listen(64)
+        threading.Thread(target=serve, args=(door, there, to), daemon=True).start()
+
+
 def run() -> None:
+    import os
+    if "PORTAL_DOORS" in os.environ:
+        doors()
     from agent import anthropic_adapter as a
     a._MANDATORY_THINKING_CLAUDE_SUBSTRINGS += THINKING_ALWAYS_ON
     import tools.skill_manager_tool  # noqa: F401  (registers the tool, so that it can be taken away)

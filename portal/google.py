@@ -815,11 +815,19 @@ class Google:
 
             app = Server("google", on_list_tools=listed, on_call_tool=called).streamable_http_app(
                 json_response=True, stateless_http=True)
+
+            async def door(scope, receive, send):
+                """There is nothing to listen to here, only questions to answer. Said at once: Hermes asks for it at every start, and waited five seconds."""
+                if scope["type"] == "http" and scope["method"] != "POST":
+                    await send({"type": "http.response.start", "status": 405, "headers": [(b"allow", b"POST"), (b"content-length", b"0")]})
+                    return await send({"type": "http.response.body", "body": b""})
+                await app(scope, receive, send)
+
             s = socket.socket()
             s.bind(("127.0.0.1", 0))
             s.listen(64)
             self.port = s.getsockname()[1]
-            self.server = uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=2))
+            self.server = uvicorn.Server(uvicorn.Config(door, log_level="warning", timeout_graceful_shutdown=2))
             threading.Thread(target=self.server.run, kwargs={"sockets": [s]}, daemon=True).start()
             return self.port
 
