@@ -139,7 +139,10 @@ opened only on a locked computer without internet. It is an ordinary electronic 
 
 **Customers never meet** (`tests/test_portal_isolation.py`): a WhatsApp number that worked for one company never goes to another, a phone that shows another company's code
 is not read, every key and signature is locked together with whose it is, and each request is checked against the company of whoever asks. Employees' files are
-opened on a locked computer that has only their own company's folders. Still shared: all employees run under one user on one server, so a break-in there would reach all of them.
+opened on a locked computer that has only their own company's folders. Each employee's own mind (Hermes) is locked in too (`portal/walls.py`): a
+container without network, keys or Docker, that sees only their own files. It has three doors to the portal: the tools, the one model it may
+use (the portal signs those calls), and commands on its own computer. `tests/test_portal_computer.py` breaks into one employee and tries to
+reach another. Still shared: one server and its Linux kernel, and the portal itself, which holds the keys.
 
 **Tools are found when needed** (`in_view` in `portal/hermes_launch.py`): reminders, the internet and the folders are always in view. Of Google, the books and
 signing only the names are; the employee looks a tool up when a job needs it, and before saying that something can't be done.

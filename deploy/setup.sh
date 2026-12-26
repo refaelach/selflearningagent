@@ -28,7 +28,7 @@ web/bin/python -m compileall -q -j 2 web/lib >/dev/null 2>&1 || true
 for p in hermes-env web; do $p/bin/python -c "import compileall, sysconfig, sys; sys.exit(not compileall.compile_dir(sysconfig.get_path('stdlib'), quiet=2, workers=2, maxlevels=3))" || true; done
 
 # The employees' computers: locked containers without a network (portal/hire.py, `computer`). Whoever may talk to
-# Docker is as strong as root here, and the portal's user may: employees' commands only ever run inside.
+# Docker is as strong as root here. Only the portal may use it: employees, and their commands, run inside containers that cannot reach it.
 command -v docker >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null; }
 usermod -aG docker portal
 IMAGE=office-computer:$(sha256sum app/deploy/computer/Dockerfile | cut -c1-12)
