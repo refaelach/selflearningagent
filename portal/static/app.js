@@ -379,6 +379,7 @@ const TOOLS = {
   calendar: ['Your email and calendar', 'Finds things in your email, and arranges your meetings', 'Which emails are waiting for my answer?', 'What do I have this week?'],
   books: ['iFreelance', 'Invoices, receipts and expenses', 'Who hasn’t paid yet?', 'Make a price quote for a customer'],
   files: ['Files', 'Opens yours, and makes Word, Excel and PDF files', 'Make an Excel file for tracking expenses', 'Go over the last file I added and tell me what matters'],
+  signing: ['Sign documents', 'Signs PDF files for you, after your yes', 'I have a PDF to sign. What do you need from me?'],
   internet: ['Internet', 'Prices, exchange rates, laws and opening hours', 'What is the dollar rate today?'],
   reminders: ['Reminders', 'At the time you say, once or every week', 'Remind me every Sunday at 9:00 to check who hasn’t paid'],
 };
@@ -407,7 +408,7 @@ function standing(e) {
   const state = (id, status, wrong, word) => ({ id, group: status === 'ended' || wrong ? 'needs' : status === 'on' ? 'on' : 'add', word: status === 'ended' ? 'Connect again' : wrong || word || (status === 'on' ? 'On' : 'Connect') });
   return [g && state('google', g.status, g.status === 'on' && (g.yours ? 'Wrong address' : lacks(g).length ? 'Something is missing' : broken.some(x => x !== 'theirs') && 'Google says no'), g.status === 'on' && busy),
     g && state('calendar', g.theirs.status, g.theirs.status === 'on' && broken.includes('theirs') && 'Google says no', g.theirs.status === 'on' && (busy || half(g))),
-    b && state('books', b.status), me.computer && state('files', 'on'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'),
+    b && state('books', b.status), me.computer && state('files', 'on'), e.signing && state('signing', e.signing.mine ? 'on' : '', '', !e.signing.mine && 'Add your signature'), state('internet', e.internet ? 'on' : '', '', !e.internet && 'Off'),
     state('reminders', 'on', '', e.plans.length > 0 && '{n} planned')].filter(Boolean);
 }
 const refused = e => h('p.failed', {}, t('Google doesn’t let {name} in yet:', e), ' ', h('bdi', {}, t(e.google.trouble)));
@@ -446,6 +447,7 @@ const PAGES = {
           h('label', {}, t('The email you use at iFreelance'), email), h('label', {}, t('API key'), key), h('p.soft', {}, t('The key stays locked here. Nobody sees it again, {name} included.', e)), h('button.go', {}, t('Connect iFreelance')))))];
   },
   files: folders,
+  signing,
   internet: e => [h('p', {}, t('{name} looks up what changes, such as exchange rates, prices, laws and opening hours, and gives a link to the source.', e)),
     h('button.power', { role: 'switch', ariaChecked: String(e.internet), onclick: act(async () => { await api(`employees/${e.id}/internet`, { on: !e.internet }); await route(); }) }, h('span', {}, t('{name} may look things up online', e)), h('i'))],
   // What they will do or write at a set time, by themselves.
@@ -507,6 +509,60 @@ async function tools(e, paper, which) {
   const later = LATER.filter(x => !({ Email: g, Calendar: g, Invoices: e.books, Files: me.computer })[x]);
   paper.append(h('.sheet', {}, h('h1', {}, t('Tools')), kit(all.map(x => ({ ...x, href: `${back}/${x.id}`, title: t(TOOLS[x.id][0], e), text: t(TOOLS[x.id][1], e), word: t(x.word, { n: e.plans.length }) }))),
     h('p.later', {}, t('Coming later:'), ' ', later.map(x => t(x)).join(', '))));
+}
+// ---- signatures: drawn once by whoever they belong to, or cut out of a picture ----
+function cut(from) {                             // without the empty space around it. -> a canvas, or null when there is nothing on it
+  const { width: w, height: hi } = from, px = from.getContext('2d').getImageData(0, 0, w, hi).data; let x0 = w, y0 = hi, x1 = -1, y1 = -1;
+  for (let y = 0; y < hi; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 - x0 < 20 || y1 - y0 < 8) return null;
+  const out = h('canvas', { width: x1 - x0 + 9, height: y1 - y0 + 9 }); out.getContext('2d').drawImage(from, 4 - x0, 4 - y0);
+  return out;
+}
+async function lift(file) {                      // a photo or a scan on paper: the paper goes, also where a shadow falls on it
+  const im = await createImageBitmap(file), scale = Math.min(1, 900 / Math.max(im.width, im.height)), w = Math.max(1, Math.round(im.width * scale)), hi = Math.max(1, Math.round(im.height * scale));
+  const c = h('canvas', { width: w, height: hi }), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, w, hi);
+  const all = g.getImageData(0, 0, w, hi), d = all.data, light = i => d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11;
+  for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return cut(c);         // it was cut out already
+  const N = 16, small = h('canvas', { width: N, height: N }), sg = small.getContext('2d'), cells = sg.createImageData(N, N), most = new Float32Array(N * N);
+  for (let y = 0; y < hi; y++) for (let x = 0; x < w; x++) { const k = (y * N / hi | 0) * N + (x * N / w | 0); most[k] = Math.max(most[k], light((y * w + x) * 4)); }
+  most.forEach((v, k) => { cells.data.set([v, v, v, 255], k * 4); }); sg.putImageData(cells, 0, 0);
+  const paper = h('canvas', { width: w, height: hi }), pg = paper.getContext('2d'); pg.drawImage(small, 0, 0, w, hi); const p = pg.getImageData(0, 0, w, hi).data;
+  for (let i = 0; i < d.length; i += 4) d[i + 3] = Math.max(0, Math.min(1, (p[i] * .86 - light(i)) / (p[i] * .3))) * 255;
+  g.putImageData(all, 0, 0);
+  return cut(c);
+}
+function pad() {                                 // where to draw with a finger or a mouse
+  const c = h('canvas.pad', { width: 1200, height: 440, role: 'img', ariaLabel: t('Draw your signature here') }), g = c.getContext('2d'); let last = null, mid = null;
+  Object.assign(g, { lineCap: 'round', lineJoin: 'round', strokeStyle: '#14213d', fillStyle: '#14213d', lineWidth: 7 });
+  const at = ev => { const r = c.getBoundingClientRect(); return [(ev.clientX - r.left) * c.width / r.width, (ev.clientY - r.top) * c.height / r.height]; };
+  c.onpointerdown = ev => { ev.preventDefault(); c.setPointerCapture(ev.pointerId); last = mid = at(ev); g.beginPath(); g.arc(...last, 3.5, 0, 7); g.fill(); };
+  c.onpointermove = ev => { if (!last) return; for (const x of ev.getCoalescedEvents?.() || [ev]) { const to = at(x), m = [(last[0] + to[0]) / 2, (last[1] + to[1]) / 2]; g.beginPath(); g.moveTo(...mid); g.quadraticCurveTo(...last, ...m); g.stroke(); last = to; mid = m; } };
+  c.onpointerup = c.onpointercancel = () => { last = null; };
+  return c;
+}
+function signing(e) {
+  const s = e.signing, bad = 'This picture can’t be used. Try another one.';
+  const send = async (what, picture) => {
+    if (!picture) throw Error(t(what === 'mine' ? 'There is no signature on it yet.' : bad));
+    const body = await new Promise(done => picture.toBlob(done, 'image/png')); let r;
+    try { r = await fetch('/api/signature?what=' + what, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }); } catch { throw Error(t('No connection. Try again.')); }
+    if (!r.ok) throw Error(t((await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }))).error));
+    await route(); toast(t('Saved'));
+  };
+  const from = (what, label, main) => { const pick = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => {
+    try { let art = null; try { art = await lift(pick.files[0]); } catch { throw Error(t(bad)); } if (!art) throw Error(t(bad)); await send(what, art); } catch (x) { toast(x.message); } pick.value = ''; } });
+    return [h('button.' + (main ? 'go' : 'link'), { type: 'button', onclick: () => pick.click() }, t(label)), pick]; };
+  const has = (what, at, question) => [h('img.sign', { src: `/api/signature?what=${what}&at=${at}`, alt: t(what === 'mine' ? 'Your signature' : 'Company stamp') }),
+    h('.row', {}, what === 'mine' && h('button.link', { onclick: ev => { ev.target.closest('.own').replaceChildren(...draw()); } }, t('Draw a new one')), what === 'stamp' && from('stamp', 'Another picture'),
+      h('button.link', { onclick: async () => { if (await sure(t(question, e), t('Remove'))) act(async () => { await api('signature?what=' + what, null, 'DELETE'); await route(); })(); } }, t('Remove')))];
+  const draw = () => { const c = pad(); return [h('p.soft', {}, t('Draw it here, with a finger or the mouse.')), c,
+    h('.row', {}, h('button.go', { onclick: act(async () => send('mine', cut(c))) }, t('Save signature')), h('button.link', { onclick: () => c.getContext('2d').clearRect(0, 0, c.width, c.height) }, t('Start over')), from('mine', 'Use a picture instead'))]; };
+  return [h('p', {}, t('Send {name} a PDF. {name} fills it in and signs it for you, and you see the signed page and say yes before anything is kept.', e)),
+    h('h2', {}, t('Your signature')), h('.own', {}, s.mine ? has('mine', s.mine, 'Remove your signature? {name} won’t be able to sign for you.') : draw()),
+    h('h2', {}, t('Company stamp')), s.stamp ? has('stamp', s.stamp, 'Remove the stamp? {name} won’t be able to stamp documents.') : [h('p.soft', {}, t('Only if you need one. A photo of the stamp on white paper is enough.')), h('.row', {}, from('stamp', 'Add a picture of the stamp'))],
+    s.done.length > 0 && [h('h2', {}, t('Signed for you')), h('ul.files', {}, s.done.map(d => h('li', {}, h('bdi', {}, d.file), h('small', {}, new Date(d.at * 1000).toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })))))],
+    h('p.soft', {}, t('Your signature stays locked here. Only you see it, only you can approve signing with it, and {name} asks you for every document.', e)),
+    h('p.soft', {}, t('This is an ordinary electronic signature, which is enough for most agreements. Where a certified digital signature or a notary is required, it isn’t.'))];
 }
 // Their own folder and the company's, on the computer.
 async function folders(e) {
@@ -660,10 +716,10 @@ const ASKS = { group: ['Do this and answer in the group?', 'Yes'], guest: ['Help
   share_file: ['Share this file?', 'Share'], stop_sharing: ['Stop sharing this file?', 'Stop sharing'], copy_file: ['Copy this file?', 'Copy'], update_file: ['Change this file?', 'Change'], update_doc: ['Change this document?', 'Change'],
   update_presentation: ['Change this presentation?', 'Change'], update_values: ['Write in this sheet?', 'Write'], append_values: ['Add to this sheet?', 'Add'], update_formulas: ['Write in this sheet?', 'Write'],
   update_spreadsheet: ['Change this sheet?', 'Change'],
-  issue_document: ['Issue this document?', 'Issue'], issue_receipt: ['Issue this receipt?', 'Issue'], record_expense: ['Record this expense?', 'Record'], send_document: ['Send this document?', 'Send'] };
+  sign_document: ['Sign this document?', 'Sign'], issue_document: ['Issue this document?', 'Issue'], issue_receipt: ['Issue this receipt?', 'Issue'], record_expense: ['Record this expense?', 'Record'], send_document: ['Send this document?', 'Send'] };
 const WHAT = { to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', files: 'Files', summary: 'Title', title: 'Title', start: 'Starts', startTime: 'Starts', end: 'Ends', endTime: 'Ends',
   attendees: 'Invited', addedAttendees: 'Also invited', removedAttendeeEmails: 'No longer invited', location: 'Where', timeZone: 'Time zone', allDay: 'All day',
-  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also', asker: 'From', phone: 'Phone',
+  addGoogleMeetUrl: 'Video link', recurrenceData: 'Repeats', calendarId: 'Calendar', responseStatus: 'Answer', responseComment: 'Message', whose: 'Whose calendar', file: 'File', emailAddress: 'With', who: 'With', permissionId: 'With', outside: 'From outside', role: 'They can', parentId: 'Folder', range: 'Cells', also: 'Also', asker: 'From', phone: 'Phone', pages: 'Signed pages', stamped: 'Company stamp',
   kind: 'Document', customer: 'Customer', supplier: 'Supplier', added: 'New in the books', vatNumber: 'VAT number', address: 'Address', email: 'Email', net: 'Before VAT', vat: 'VAT', total: 'Total', date: 'Date', due: 'To be paid by', paidBy: 'Paid by', paidOn: 'Paid on', bankDetails: 'Bank details', paymentNumber: 'Payment number', reference: 'Reference', remarks: 'Remarks', invoice: 'For invoice', closes: 'The invoice is closed', documentNumber: 'Number', details: 'What for', allocation: 'Allocation number', vatDate: 'In the VAT report of', category: 'Kind of expense', photo: 'Photo' };
 const VALUES = { yes: 'Yes', no: 'No', accepted: 'Coming', declined: 'Not coming', tentative: 'Maybe', reader: 'Read', commenter: 'Read and comment', writer: 'Read and change', anyoneWithLink: 'Everyone who has the link',
   doc_quote: 'Price quote', doc_order: 'Order', doc_proforma: 'Proforma invoice', doc_delivery_note: 'Delivery note', doc_invoice: 'Tax invoice', doc_credit_invoice: 'Credit invoice', doc_receipt: 'Receipt', doc_invoice_receipt: 'Tax invoice and receipt', paid_cash: 'Cash', paid_cheque: 'Cheque', paid_card: 'Credit card', paid_transfer: 'Bank transfer', paid_paypal: 'PayPal' };
@@ -682,9 +738,15 @@ function askCard(e, a, then, who = '') {       // who: it was put to somebody el
   const said = { yes: 'You said yes', no: 'You said no. Nothing was sent or changed.', late: 'No one answered in time. Nothing was sent or changed.', failed: a.what.tool in { issue_document: 1, issue_receipt: 1, record_expense: 1, send_document: 1 } ? 'You said yes, but it isn’t certain that it worked. Look in iFreelance.' : 'You said yes, but Google refused. Nothing was sent or changed.', told: 'Answered.', ...(a.what.tool === 'guest' && { no: 'You said no, and they got a kind answer.' }) }[a.status];
   return h((open ? 'section' : 'details') + '.ask' + (open ? '' : '.closed'), { ariaLabel: t(title) }, open ? h('h2', {}, t(title)) : h('summary', {}, t(title) + ' ', h('span', {}, t(who ? { yes: 'Yes', no: 'No' }[a.status] || '' : said))),
     h('dl', {}, a.what.about && Object.entries(a.what.about).filter(([, v]) => v).map(([k, v]) => row(k, v)), a.what.lines.map(([k, v]) => row(k, v))),
-    a.what.text && h('.letter', { dir: 'auto' }, a.what.text),
+    a.what.text && h('.letter', { dir: 'auto' }, a.what.text), open && a.what.look && signed(e, a.what),
     open && (who ? h('p.note', {}, t('Waiting for {who}.', { who })) : a.what.power ? [h('p.note', {}, t('“Always” means:'), ' ', t(POWERS[a.what.power])), h('.row', {}, h('button.go', { onclick: say(true, true) }, t('Yes, always')), h('button.link', { onclick: say(true) }, t('Just this once')), h('button.link', { onclick: say(false) }, t('No')))]
       : h('.row', {}, h('button.go', { onclick: say(true) }, t(yes)), h('button.link', { onclick: say(false) }, t('No')))));
+}
+// The pages as they will be signed, open at the signature.
+function signed(e, { look, path }) {
+  const box = h('.pages', { tabIndex: 0, role: 'group', ariaLabel: t('Signed pages') }, look.pages.map((n, i) => { const src = `/api/employees/${e.id}/look?id=${look.id}&page=${n}`;
+    return h('a', { href: src, target: '_blank', rel: 'noopener' }, h('img', { src, alt: t('Page {n}', { n }), onload: i ? () => {} : ev => { box.scrollTop = ev.target.height * look.at / 100 - box.clientHeight * .62; } })); }));
+  return [box, path && h('p', {}, h('a', { href: `/api/files/get?path=${encodeURIComponent(path)}`, download: path.split('/').pop() }, t('Open the whole document')))];
 }
 const called = r => r.kind === 'own' ? t('My chat') : r.kind === 'group' ? r.name || [t('Group'), ...r.with.slice(0, 3)].join(' · ') : r.with[0] || me.account.first;       // until the gateway tells what a group is called: who is in it
 const phoneOf = r => r.kind === 'guest' && r.phone && !r.name.startsWith('+') && h('small', {}, h('bdi', { dir: 'ltr' }, '+' + r.phone));      // two people can have the same name

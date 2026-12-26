@@ -127,7 +127,8 @@ def test_a_user_has_a_chat_and_nothing_else(at):
         if getattr(r, "methods", None) and r.path.startswith("/api/") and r.path not in open_ and "{line}" not in r.path:
             for m in r.methods - {"HEAD"}:
                 tried += 1
-                assert dana.request(m, r.path.replace("{eid}", eid), json={} if m != "GET" else None).status_code == (401 if r.path.startswith("/api/house") else 403), r.path
+                how = {"content": b"x", "headers": {"content-type": "application/octet-stream"}} if (m, r.path) == ("POST", "/api/signature") else {"json": {} if m != "GET" else None}
+                assert dana.request(m, r.path.replace("{eid}", eid), **how).status_code == (401 if r.path.startswith("/api/house") else 403), r.path
     assert tried > 15
     assert dana.post("/api/employees", json={}).status_code == dana.request("DELETE", f"/api/employees/{eid}", json={}).status_code == 403
     assert o.store.employee(eid)

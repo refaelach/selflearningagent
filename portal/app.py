@@ -26,6 +26,7 @@ from portal.knowledge import KINDS
 from portal.office import Office
 from portal.runtime import DeskError
 from portal.settings import Settings
+from portal.signing import PICTURE, STAMP
 
 STATIC = Path(__file__).with_name("static")
 COOKIE = "portal"
@@ -98,7 +99,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
                     async for part in request.stream():
                         raw += part
                         if len(raw) > (upload or 100_000):
-                            raise Refused(413, "This file is too big. Up to 25 MB." if upload else "Too long.")
+                            raise Refused(413, "This file is too big. Up to 25 MB." if upload == ONE else "This picture can't be used. Try another one." if upload else "Too long.")
                     body = {"file": bytes(raw)} if upload else json.loads(bytes(raw) or b"{}")
                     if not isinstance(body, dict):
                         raise Refused(400, "Not a valid request.")
@@ -333,7 +334,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
                 "internet": e["internet"], "strangers": bool(e["strangers"]),
                 "plans": [{f: p[f] for f in ("id", "text", "job", "due", "repeat", "days")} for p in planned(e, person)],
                 "alone": len(store.employees(e["account"])) < 2, "has_computer": e["id"] in office.has_computer,
-                "google": google_of(e) if office.google.client() else None, "books": books_of(e) if office.google.on else None}
+                "google": google_of(e) if office.google.client() else None, "books": books_of(e) if office.google.on else None,
+                "signing": office.google.signing.view(e, person) if office.google.signing.on else None}
 
     def planned(e: dict, person: str) -> list:
         """What somebody planned in a conversation of their own is nobody else's business."""
@@ -404,6 +406,26 @@ def create(office: Office, watch: bool = True) -> Starlette:
     def strangers(request, body, account, e):
         """Does the employee answer people from outside who write to its number?"""
         store.update(e["id"], strangers="1" if body.get("on") is True else "")
+
+    # ---- signatures: each person's own, and the company's stamp (portal/signing.py) ----
+
+    def signature(request, body, account, e):
+        """Only its owner sees a signature again. The stamp is the company's: whoever manages it."""
+        whose = account["id"] + STAMP if request.query_params.get("what") == "stamp" else account["person"]
+        if not office.google.signing.on:
+            raise Refused(404, "Not found.")
+        if request.method == "DELETE":
+            return store.drop_signature(whose)
+        if request.method == "POST":
+            return office.google.signing.keep(whose, body["file"])
+        if not (picture := office.google.signing.picture(whose)):
+            raise Refused(404, "Not found.")
+        return Response(picture, media_type="image/png")
+
+    def look(request, body, account, e):
+        """A page as it will be signed, on the card that asks."""
+        page = request.query_params.get("page", "")
+        return Response(office.google.signing.look(request.query_params.get("id", ""), int(page) if page.isdigit() else 0, account["person"]), media_type="image/jpeg")
 
     # ---- the company's books, one connection for everyone who works there (portal/books.py) ----
 
@@ -616,6 +638,8 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/join", api(join, public=True), methods=["POST"]),
         Route("/api/company", api(company), methods=["POST"]),
         Route("/api/company/knowledge", api(company_knows), methods=["GET", "POST"]),
+        Route("/api/signature", api(signature, upload=PICTURE), methods=["POST"]),
+        Route("/api/signature", api(signature), methods=["GET", "DELETE"]),
         Route("/api/files", api(company_files), methods=["GET", "POST"]),
         Route("/api/files/add", api(upload, upload=ONE, user=True), methods=["POST"]),
         Route("/api/files/get", api(download, user=True)),
@@ -634,6 +658,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route(one + "/rooms", api(lambda r, b, a, e: office.chats(e, a["person"]), user=True)),
         Route(one + "/waiting", api(take_back, user=True), methods=["POST"]),
         Route(one + "/google", api(google), methods=["POST"]),
+        Route(one + "/look", api(look)),
         Route(one + "/books", api(books), methods=["POST"]),
         Route(one + "/plans", api(cancel_plan), methods=["POST"]),
         Route(one + "/internet", api(internet), methods=["POST"]),

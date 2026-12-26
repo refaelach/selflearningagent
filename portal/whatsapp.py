@@ -92,12 +92,12 @@ ASKS = {"send_message": "Send this email?", "create_event": "Add this meeting?",
         "stop_sharing": "Stop sharing this file?", "copy_file": "Copy this file?", "update_file": "Change this file?", "update_doc": "Change this document?",
         "update_presentation": "Change this presentation?", "update_values": "Write in this sheet?", "append_values": "Add to this sheet?",
         "update_formulas": "Write in this sheet?", "group": "Do this and answer in the group?", "guest": "Help with this and answer them?", "update_spreadsheet": "Change this sheet?",
-        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?"}
+        "issue_document": "Issue this document?", "issue_receipt": "Issue this receipt?", "record_expense": "Record this expense?", "send_document": "Send this document?", "sign_document": "Sign this document?"}
 WHAT = {"to": "To", "cc": "Cc", "bcc": "Bcc", "subject": "Subject", "files": "Files", "summary": "Title", "title": "Title", "start": "Starts", "startTime": "Starts",
         "end": "Ends", "endTime": "Ends", "attendees": "Invited", "addedAttendees": "Also invited", "removedAttendeeEmails": "No longer invited", "location": "Where",
         "timeZone": "Time zone", "allDay": "All day", "addGoogleMeetUrl": "Video link", "recurrenceData": "Repeats", "calendarId": "Calendar", "responseStatus": "Answer",
         "responseComment": "Message", "whose": "Whose calendar", "file": "File", "emailAddress": "With", "who": "With", "permissionId": "With", "outside": "From outside",
-        "role": "They can", "parentId": "Folder", "range": "Cells", "also": "Also", "asker": "From", "phone": "Phone",
+        "role": "They can", "parentId": "Folder", "range": "Cells", "also": "Also", "asker": "From", "phone": "Phone", "pages": "Signed pages", "stamped": "Company stamp",
         "kind": "Document", "customer": "Customer", "supplier": "Supplier", "added": "New in the books", "vatNumber": "VAT number", "address": "Address", "email": "Email", "net": "Before VAT", "vat": "VAT", "total": "Total", "date": "Date", "due": "To be paid by", "paidBy": "Paid by", "paidOn": "Paid on", "bankDetails": "Bank details", "paymentNumber": "Payment number", "reference": "Reference", "remarks": "Remarks", "invoice": "For invoice", "closes": "The invoice is closed", "documentNumber": "Number", "details": "What for", "allocation": "Allocation number", "vatDate": "In the VAT report of", "category": "Kind of expense", "photo": "Photo"}
 VALUES = {"yes": "Yes", "no": "No", "accepted": "Coming", "declined": "Not coming", "tentative": "Maybe", "reader": "Read", "commenter": "Read and comment",
           "writer": "Read and change", "anyoneWithLink": "Everyone who has the link",
@@ -868,6 +868,8 @@ class WhatsApp:
 
     def question(self, e: dict, a: dict, p: dict) -> None:
         if p:
+            for n in (look := a["what"].get("look") or {"pages": []})["pages"]:        # what will be signed is seen before the question
+                self.store.go(p["line"], p["chat"], e["id"], "", file=f"look/{look['id']}/{n}.jpg")
             self.store.go(p["line"], p["chat"], e["id"], card(a["what"], self.hebrew(e, p["person"]), self.zone(e)), ask=a["id"])
             self.wake.set()
 
@@ -1036,6 +1038,8 @@ class WhatsApp:
         return True
 
     def read(self, eid: str, ref: str) -> bytes:
+        if m := re.fullmatch(r"look/([\w-]+)/(\d+)\.jpg", ref):
+            return self.office.google.signing.page(m[1], int(m[2]))
         folder, path = self.office.folders.place(self.store.employee(eid)["account"], ref)
         with folder.open(path) as f:
             return f.read(LARGE + 1)

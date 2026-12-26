@@ -45,7 +45,8 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
     o = Office(Settings(data=Path(tmp_path), hermes_python=os.environ["HERMES_PYTHON"], key="k" * 32))
     try:
         eid = hired(o)
-        call = lambda name, **a: talk(o, eid, f"CALL mcp__google__{name} {json.dumps(a)}")
+        through = lambda name, a: talk(o, eid, "CALL tool_call " + json.dumps({"calls": [{"name": name, "arguments": a}]}))        # found by its name in the list
+        call = lambda name, **a: through(f"mcp__google__{name}", a)
 
         def press(yes):
             def run():
@@ -61,7 +62,14 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
         chat = next(r for r in reversed(fake.requests) if r.get("tools"))
         assert {t["name"] for t in chat["tools"]} == {
             "memory", "todo_list", "skill_view", "skills_list", "mcp__internet__search", "mcp__internet__read_page", "mcp__clock__plan", "mcp__clock__plans", "mcp__clock__cancel_plan", "mcp__clock__earlier", "mcp__clock__write_privately", "mcp__clock__write_in_group", "mcp__clock__react", "mcp__clock__outside_chats", "mcp__clock__write_outside",
-            *(f"mcp__google__{n}" for n in asyncio.run(o.google.tools(eid)))}
+            "tool_search", "tool_describe", "tool_call"}
+        google, menu = asyncio.run(o.google.tools(eid)), next(t["description"] for t in chat["tools"] if t["name"] == "tool_search")
+        assert all(f"mcp__google__{n}" in menu or n in menu for n in google)                  # every name is there, what it takes is not
+        full = lambda name: talk(o, eid, "CALL tool_describe " + json.dumps({"names": [name]}))["text"]
+        assert "to" in full("mcp__google__send_message") and "send_message" in talk(o, eid, 'CALL tool_search {"queries": ["send email message"]}')["text"]
+        assert "Not all your tools are open" in "\n".join(b["text"] for b in chat["system"])
+        print("TOOLS", len(json.dumps(chat["tools"])), "MENU", len(menu), menu[:1500])
+        assert talk(o, eid, "CALL tool_call " + json.dumps({"calls": [{"name": "mcp__google__search_threads", "arguments": {"query": "medline"}}]}))["did"] == ["mcp__google__search_threads"]
         system = "\n".join(b["text"] for b in chat["system"])
         assert "# Google" in system and "own Google account, noa@carmel.example: email, the calendar, Drive, Docs, Sheets, Slides, Tasks and Contacts." in system
         assert len(asyncio.run(o.google.tools(eid))) == 23
@@ -75,7 +83,7 @@ def test_hermes_at_the_gate(tmp_path, monkeypatch):
         o.google.books.send = theirs_books = FakeBooks()                    # the company's books: the same gate, the same yes
         o.books(o.store.employee(eid)["account"], EMAIL, KEY)
         until(lambda: '"books"' in (o.building.desk(eid).home / "config.yaml").read_text())
-        books = lambda name, **a: talk(o, eid, f"CALL mcp__books__{name} {json.dumps(a)}")["text"]
+        books = lambda name, **a: through(f"mcp__books__{name}", a)["text"]
         assert "2 open invoices" in books("unpaid_invoices")
         assert "# The company's books" in "\n".join(b["text"] for b in fake.requests[-1]["system"])
         press(True)

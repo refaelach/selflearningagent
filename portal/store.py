@@ -80,6 +80,9 @@ create table if not exists came(line text not null, seq integer not null, chat t
 create table if not exists going(
   id integer primary key autoincrement, line text not null, chat text not null, employee text not null, text text not null, file text not null, ask integer not null,
   key text not null, due real not null, created real not null);
+create table if not exists signatures(owner text primary key, sealed text not null, at real not null);
+create table if not exists signed(
+  id integer primary key autoincrement, account text not null, employee text not null, person text not null, file text not null, at real not null, was text not null, became text not null);
 create table if not exists news(id integer primary key autoincrement, employee text not null, text text not null, room text not null default '');
 create table if not exists judged(employee text not null, line text not null, ok integer not null, primary key(employee, line));
 create index if not exists messages_by on messages(employee, id);
@@ -423,6 +426,7 @@ class Store:
             self._db.execute("delete from invites where account=? and email=(select email from people where account=? and id=? and id!=account)", (account, account, pid))
             if self._db.execute("delete from people where account=? and id=? and id!=account", (account, pid)).rowcount:
                 self._db.execute("delete from logins where person=?", (pid,))
+                self._db.execute("delete from signatures where owner=?", (pid,))
                 self._db.execute("delete from going where exists(select 1 from phones p where p.person=? and p.line=going.line and p.chat=going.chat)", (pid,))
                 self._db.execute("delete from phones where person=?", (pid,))
                 self._db.execute("delete from seen where person=?", (pid,))
@@ -465,6 +469,28 @@ class Store:
 
     def log_out(self, token: str) -> None:
         self._do("delete from logins where token=?", hashlib.sha256((token or "").encode()).hexdigest())
+
+    # ---- signatures (portal/signing.py) ----
+
+    def keep_signature(self, owner: str, sealed: str) -> None:
+        self._do("insert or replace into signatures values(?,?,?)", owner, sealed, time.time())
+
+    def drop_signature(self, owner: str) -> None:
+        self._do("delete from signatures where owner=?", owner)
+
+    def signature(self, owner: str) -> str:
+        return (self._one("select sealed from signatures where owner=?", owner) or {"sealed": ""})["sealed"]
+
+    def signed_since(self, owner: str) -> float:
+        """When it was put here; 0 when it is not."""
+        return (self._one("select at from signatures where owner=?", owner) or {"at": 0})["at"]
+
+    def sign(self, account: str, eid: str, person: str, file: str, at: float, was: str, became: str) -> None:
+        """Stays also when the employee goes: it says who agreed to what."""
+        self._do("insert into signed(account,employee,person,file,at,was,became) values(?,?,?,?,?,?,?)", account, eid, person, file, at, was, became)
+
+    def signed(self, eid: str, person: str) -> list:
+        return self._all("select file, at from signed where employee=? and person=? order by id desc limit 10", eid, person)
 
     # ---- employees ----
 

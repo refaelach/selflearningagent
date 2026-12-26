@@ -130,6 +130,15 @@ comes back it says that it doesn't know, and never sends it a second time by its
 backups. Not there yet, because the reference is not clear enough for a legal document: credit invoices, discounts, tax withheld by a customer. The reference has no call to ask for an allocation number
 (מספר הקצאה) and none that files a report with the Tax Authority. Tested against a stand-in (`tests/fake_ifreelance.py`), also with the real Hermes. **Not tried with a real iFreelance account yet.**
 
+**Signing a PDF** (`portal/signing.py`, `portal/pen.py`): for every employee. A person draws their signature once (or takes it from a picture), and the
+company can add its stamp; both are locked in the database and the model never gets them. The employee finds the lines, fills in the date and what it knows,
+and signs on that person's side only. The person sees the signed page and presses yes for every document: there is no "always", nobody else can approve it, and
+an email, a group or a planned job can't start it. The original stays as it was, and who signed what and when is kept with a fingerprint of both files. PDFs are
+opened only on a locked computer without internet. It is an ordinary electronic signature, not a certified one. Not in it: collecting somebody else's signature.
+
+**Tools are found when needed** (`in_view` in `portal/hermes_launch.py`): reminders, the internet and the folders are always in view. Of Google, the books and
+signing only the names are; the employee looks a tool up when a job needs it, and before saying that something can't be done.
+
 **New email** (`portal/inbox.py`): the portal looks in the employee's own inbox once a minute, without the model. When something came in, the
 employee reads it and writes in the chat what matters, with an answer ready; nothing it does then happens at once: every step outside waits under
 the message until someone presses yes, for days if need be. Newsletters and notices are left out. At most 40 times a day, so strangers can't run up the bill.

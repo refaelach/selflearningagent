@@ -167,9 +167,9 @@ def files(e: dict, settings, work: str) -> dict:
     """Every file Hermes needs for this employee: {path in its home: text}."""
     p = e["profile"]
     return {
-        "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on"),
+        "SOUL.md": k.soul(p, bool(settings.computer), bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("internet", True), e.get("books") == "on", signs(settings)),
         "work/AGENTS.md": k.handbook(p, e["knowledge"], e.get("shared", []), bool(settings.computer),
-                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail")),
+                                    works_with_google(e), e.get("google_email") or "", looks_after(e), e.get("made", []), e.get("internet", True), e.get("whatsapp", False), e.get("books") == "on", looks_after(e, "mail"), signs(settings)),
         **(READY if settings.computer else {}),
         **{f"skills/{s['id']}/SKILL.md": howto.file(s) for s in e.get("skills", [])},
         "config.yaml": config(settings, work, p.get("tz", ""), e["id"], e["account"], bool(works_with_google(e) or looks_after(e) or looks_after(e, "mail")), e.get("folders", []), e.get("internet", True), e.get("books") == "on"),
@@ -196,6 +196,11 @@ def computer(settings, eid: str, account: str, folders: list = ()) -> dict:
         "docker_extra_args": ["--label", f"portal={eid}", "--pull", "never", "--ulimit", "fsize=200000000",
                               "--memory-swap", "768m"],
         "timeout": 120, "lifetime_seconds": 600}
+
+
+def signs(settings) -> bool:
+    """Can employees sign documents here (portal/signing.py)? It takes the locked computer, and the key that locks the signatures."""
+    return bool(settings.computer and settings.key)
 
 
 def works_with_google(e: dict) -> list:
@@ -253,14 +258,16 @@ def config(settings, work: str, tz: str = "", eid: str = "", account: str = "", 
         # No session_search: it finds what others said in their own conversation. `earlier` (portal/clock.py) looks only in this one.
         "platform_toolsets": {"api_server": ["memory", "todo", "skills",
                                              *(["file", "terminal"] + ["vision"] * settings.claude if settings.computer else []),
-                                             "clock", *(["internet"] if internet else []), *(["folders"] if settings.computer else []), *(["google"] if google else []), *(["books"] if books else [])]},
-        # Only our own gate (portal/google.py): the clock, the internet, the folders, Google and the books. It holds the keys, and it waits for a person before anything goes out.
+                                             "clock", *(["internet"] if internet else []), *(["folders"] if settings.computer else []), *(["google"] if google else []), *(["books"] if books else []), *(["signing"] if signs(settings) else [])]},
+        # Only our own gate (portal/google.py): the clock, the internet, the folders, Google, the books and the signatures. It holds the keys, and it waits for a person before anything goes out.
         "mcp_servers": {name: {"url": "http://127.0.0.1:${PORTAL_GATE}/mcp", "timeout": 900, "connect_timeout": 30,
                                "headers": {"Authorization": "Bearer ${PORTAL_GATE_KEY}", "Counter": name},
-                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock"] + ["internet"] * internet + ["folders"] * bool(settings.computer) + ["google"] * google + ["books"] * books},
+                               "sampling": {"enabled": False}, "elicitation": {"enabled": False}} for name in ["clock"] + ["internet"] * internet + ["folders"] * bool(settings.computer) + ["google"] * google + ["books"] * books + ["signing"] * signs(settings)},
         # The list of skills shows whole descriptions: at the usual 60 letters it can't be told when to use one.
         "skills": {"creation_nudge_interval": 0, "index_desc_limit": 1024, "disabled": ["hermes-agent"]},
-        "tools": {"tool_search": {"enabled": "off"}},
+        # Google's tools alone are longer than all the instructions: they come in when a job needs them, and until then
+        # only their names are there. Everyday tools stay in view: in_view in hermes_launch.py. []: so do Hermes's own.
+        "tools": {"tool_search": {"enabled": "on", "defer": []}},
         # The notebook only has to last until the night. The pilot's was 2,200 characters: it filled up
         # by day 3 and notes were lost.
         "memory": {"memory_char_limit": 12000, "user_char_limit": 4000},

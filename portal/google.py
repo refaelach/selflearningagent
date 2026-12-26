@@ -26,7 +26,7 @@ from email.utils import parseaddr
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from portal import books, clock, folders, internet
+from portal import books, clock, folders, internet, signing
 from portal.google_apps import (ABOUT, ASK, FIELDS, FILE, KNOWN, OPEN, READS, SCOPE, SCOPES, SERVERS, STOP, WHERE, card, file_reaches_out,
                                 note, plain, power_of, question, reaches_out, readable)
 
@@ -82,7 +82,7 @@ def post(url: str, form: dict) -> dict:
     except (OSError, ValueError) as e:
         return {"error": f"offline: {type(e).__name__}"}
 
-LIMITED = ("Not for the person you are talking with now: emails, meetings, Google files, sharing and the company's books are only for those who manage you. Nothing was done. "
+LIMITED = ("Not for the person you are talking with now: emails, meetings, Google files, sharing, signing and the company's books are only for those who manage you. Nothing was done. "
            "Tell them in one line that a manager has to ask you for it.")
 
 
@@ -108,6 +108,7 @@ class Google:
         self.clock = None                                  # its plans (portal/clock.py): the office puts it here
         self.internet = internet.Internet(store, settings)
         self.books = books.Books(store, self)               # invoices and expenses, in the company's own account
+        self.signing = signing.Signing(store, self)         # the signatures of the people here, each for its owner alone
         self.trouble, self.down = {}, {}                   # employee -> why Google does not work, and which apps don't
         self.looking, self.looked = set(), {}              # the Tools page is asking Google right now; when it last did
         self.waiting = concurrent.futures.ThreadPoolExecutor(64, "ask")    # each open question holds one thread
@@ -767,7 +768,7 @@ class Google:
             def counter(ctx) -> str:
                 """The same gate has more counters: Google and the books, for who is connected, and the clock, the folders and the internet, for everyone."""
                 return ctx.request.headers.get("counter") or "google"
-            ours = {"clock": clock.TOOLS, "folders": folders.TOOLS, "internet": internet.TOOLS, "books": books.TOOLS}
+            ours = {"clock": clock.TOOLS, "folders": folders.TOOLS, "internet": internet.TOOLS, "books": books.TOOLS, "signing": signing.TOOLS}
 
             async def listed(ctx, params):
                 if self._who(ctx) and counter(ctx) in ours:
@@ -786,6 +787,8 @@ class Google:
                         text, bad = await asyncio.to_thread(self.internet.use, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "books":  # a question may stay open for minutes: with the other questions, not in anybody's way
                         text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.books.use, eid, params.name, params.arguments or {})
+                    elif counter(ctx) == "signing":
+                        text, bad = await asyncio.get_running_loop().run_in_executor(self.waiting, self.signing.use, eid, params.name, params.arguments or {})
                     elif counter(ctx) == "clock":
                         text, bad = self.clock.use(eid, params.name, params.arguments or {}, time.time())
                     else:
@@ -794,7 +797,7 @@ class Google:
                     text, bad = str(e), True
                 except Exception as e:
                     print(f"google {eid} {params.name}: {e!r}"[:600], flush=True)
-                    text, bad = ("iFreelance" if counter(ctx) == "books" else "Google") + " didn't answer. It is not known whether it was done: look before you try again.", True
+                    text, bad = {"books": "iFreelance", "signing": "The signing tool"}.get(counter(ctx), "Google") + " didn't answer. It is not known whether it was done: look before you try again.", True
                 return CallToolResult(content=[TextContent(type="text", text=text)], is_error=bad)
 
             app = Server("google", on_list_tools=listed, on_call_tool=called).streamable_http_app(

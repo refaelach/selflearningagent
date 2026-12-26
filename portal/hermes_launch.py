@@ -3,14 +3,15 @@
   python hermes_launch.py run    the employee's gateway (chat over HTTP on 127.0.0.1)
   python hermes_launch.py scan   stdin: JSON list of texts; stdout: the positions Hermes would block
 
-Hermes is used as it is, but for five things. The newest Claude models can't have thinking turned off, which
+Hermes is used as it is, but for six things. The newest Claude models can't have thinking turned off, which
 this Hermes version does not know yet (it would send the setting and get an error). And an employee opens its
 skills but does not write them itself: they are written at night and tested. And Hermes's own skill about setting
 up Hermes, which it calls essential, is not in the employee's list. And a few of the texts Hermes adds to our
 instructions are written for a programmer's assistant that writes its own skills. They told an employee not to
 note how a job is done here, to repair skills with a tool it doesn't have, and to send people to Hermes's
 website; `our_words` puts ours in their place. And its tool for looking at pictures also opens web addresses: the
-employee's computer has no internet, and an address is a way to send something out, so it only opens files."""
+employee's computer has no internet, and an address is a way to send something out, so it only opens files. And of all the connected tools it would hide every one behind a search: those for everyday
+work stay in view, the others are found when they are needed."""
 import json
 import sys
 
@@ -66,6 +67,16 @@ def only_files() -> None:
     v["description"] = "The path of the picture on your computer, like /private/receipt.jpg."
 
 
+EVERYDAY = ("mcp__clock__", "mcp__internet__", "mcp__folders__")      # small, and used in any conversation
+
+
+def in_view() -> None:
+    """The rest (Google, the books, signing) is a list of names; what a tool takes is read when it is needed."""
+    from tools import deferral as d
+    theirs = d.is_deferrable_tool_name                           # fails loudly when Hermes does this somewhere else now
+    d.is_deferrable_tool_name = lambda name, defer_tools=None: not name.startswith(EVERYDAY) and theirs(name, defer_tools)
+
+
 def run() -> None:
     from agent import anthropic_adapter as a
     a._MANDATORY_THINKING_CLAUDE_SUBSTRINGS += THINKING_ALWAYS_ON
@@ -76,6 +87,7 @@ def run() -> None:
     agent.skill_utils.ESSENTIAL_SKILLS = frozenset()         # or "disabled" in the settings leaves it in the list
     our_words()
     only_files()
+    in_view()
     sys.argv = ["hermes", "gateway", "run"]
     from hermes_cli.main import main
     main()
