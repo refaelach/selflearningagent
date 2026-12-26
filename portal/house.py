@@ -1,6 +1,6 @@
 """The page for us, who run this business: which companies are here, whether everything works for them, and what they cost.
 
-Only the admins of our own company can open it (`Store.house`). It shows numbers and states, never what was said, what an employee knows or what is in a file.
+It has logins of its own (`Store.owners`), apart from every company on the site: no company, whoever opened it, can get in. It shows numbers and states, never what was said, what an employee knows or what is in a file.
 What somebody does here is written down (`did`)."""
 import re
 import sqlite3
@@ -24,9 +24,6 @@ def month(now: float = None) -> float:
 class House:
     def __init__(self, office):
         self.office, self.store, self.seen = office, office.store, {}
-
-    def ours(self, account: dict) -> bool:
-        return bool(account) and account["role"] == "admin" and account["id"] == self.store.house()
 
     # ---- what there is to see ----
 
@@ -91,6 +88,11 @@ class House:
             out.append("night")
         return out
 
+    @staticmethod
+    def test(a: dict) -> bool:
+        """A company that is not a customer: ours to try things with."""
+        return a["test"] == "1" or not a["test"] and a["email"].endswith(".example")
+
     def view(self) -> dict:
         lines, since = self.lines(), month()
         by, of = {}, {x["eid"]: x for x in lines}
@@ -101,7 +103,7 @@ class House:
             staff = by.get(a["id"], [])
             wrong = [{"employee": e["profile"].get("name", "") or e["answers"].get("name", ""), "what": w} for e in staff for w in self.troubles(e, of.get(e["id"], {}))]
             mine = [active[e["id"]] for e in staff if e["id"] in active]
-            out.append({**{f: a[f] for f in ("id", "company", "created")}, "paused": bool(a["paused"]), "test": a["email"].endswith(".example"), "ours": a["id"] == self.store.house(), "employees": len(staff),
+            out.append({**{f: a[f] for f in ("id", "company", "created")}, "paused": bool(a["paused"]), "test": self.test(a), "employees": len(staff),
                         "week": sum(m["week"] for m in mine), "last": max([m["last"] or 0 for m in mine], default=0), "cost": round(sum(self.cost(e["id"], since) for e in staff), 2), "wrong": [] if a["paused"] else wrong})
         out.sort(key=lambda c: (c["test"], -c["last"], -c["created"]))
         return {"customers": out, "waiting": self.store.openings(), "lines": lines, "missing": self.office.settings.missing()}
@@ -117,21 +119,25 @@ class House:
             staff.append({"id": e["id"], "name": e["profile"].get("name", "") or e["answers"].get("name", ""), "face": e["profile"].get("face") or e["answers"].get("face") or 1, "status": e["status"], "google": e["google"], "calendar": e["their_calendar"],
                           "number": x.get("number", ""), "phones": len(self.store.phones(e["id"])), "week": m["week"], "last": m["last"], "cost": round(self.cost(e["id"], since), 2), "wrong": [] if a["paused"] else self.troubles(e, x)})
         seen = self.store.last_seen(aid)
-        return {**{f: a[f] for f in ("id", "company", "email", "created")}, "paused": bool(a["paused"]), "ours": aid == self.store.house(), "employees": staff,
+        return {**{f: a[f] for f in ("id", "company", "email", "created")}, "paused": bool(a["paused"]), "test": self.test(a), "employees": staff,
                 "people": [{**{f: p[f] for f in ("id", "name", "email", "role", "first")}, "joined": bool(p["joined"]), "seen": seen.get(p["id"], 0)} for p in self.store.people(aid)], "did": self.store.did(aid)}
 
     # ---- what we can do ----
 
-    def do(self, account: dict, body: dict):
-        what, id_, by = body.get("action"), str(body.get("id", ""))[:64], self.store.name(account["person"]) or account["email"]
-        if what == "open":
+    def do(self, me: dict, body: dict):
+        what, id_, by = body.get("action"), str(body.get("id", ""))[:64], me["name"]
+        if what in ("open", "owner"):
             company, name = (" ".join(re.sub(r"[\[\]<>]", " ", str(body.get(f, ""))).split()) for f in ("company", "name"))
             email = str(body.get("email", "")).strip()
-            if not company or not name or len(company) > 120 or len(name) > 60 or len(email) > 200 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-                raise ValueError("Please fill in the company, a name and an email.")
-            return {"word": self.store.opening(company, name, email)}
+            if not (company or what == "owner") or not name or len(company) > 120 or len(name) > 60 or len(email) > 200 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                raise ValueError("Please fill in a name and an email." if what == "owner" else "Please fill in the company, a name and an email.")
+            return {"word": self.store.owner_link(name, email) if what == "owner" else self.store.opening(company, name, email)}
         if what == "close":
             return self.store.close_opening(id_)
+        if what == "part":
+            if id_ == me["id"]:
+                raise ValueError("You can't remove yourself.")
+            return self.store.owner_gone(id_)
         if what == "line":
             got = self.office.whatsapp.stock(str(body.get("url", "")), str(body.get("number", "")))
             return {"word": got["word"]}
@@ -139,14 +145,16 @@ class House:
             return self.store.drop_line(id_)
         if what == "password":
             p = self.store.person(id_)
-            if not p or p["account"] == self.store.house():              # one of us can't take over another's chats from here
+            if not p:
                 raise ValueError("Not a valid request.")
             word = self.store.new_password(id_)
             self.store.wrote_down(p["account"], by, "password", p["name"] or p["email"])
             return {"word": word}
         if what == "pause" and isinstance(body.get("on"), bool):
-            if id_ == self.store.house() or not any(c["id"] == id_ for c in self.store.companies()):
+            if not any(c["id"] == id_ for c in self.store.companies()):
                 raise ValueError("Not a valid request.")
             self.office.pause(id_, body["on"])
             return self.store.wrote_down(id_, by, "paused" if body["on"] else "resumed")
+        if what == "test" and isinstance(body.get("on"), bool):
+            return self.store.for_test(id_, body["on"])
         raise ValueError("Not a valid request.")

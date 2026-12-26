@@ -29,6 +29,7 @@ from portal.settings import Settings
 
 STATIC = Path(__file__).with_name("static")
 COOKIE = "portal"
+OURS = "manage"                     # our own login, for portal/house.py: sent to no other address
 PEOPLE = 30                         # who can log in to one company
 HEADERS = {"Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data:; "
                                       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -80,7 +81,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
 
     def api(fn, public: bool = False, staff: bool = False, upload: int = 0, user: bool = False, ours: bool = False):
         """Every request: who is it, is it from our own page, and is this employee theirs. user: also for who is no admin; all the rest is closed to them.
-        ours: only for us, who run this business."""
+        ours: only for us, who run this business: a login of its own, and that of a customer is not even looked at. fn then gets who of us it is."""
         async def run(request):
             try:
                 body = {}
@@ -106,13 +107,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
                     if not settings.staff_key or not secrets.compare_digest(
                             given, f"Bearer {settings.staff_key}".encode()):
                         raise Refused(404, "Not found.")
-                account = None if staff else await run_in_threadpool(store.account, request.cookies.get(COOKIE, ""))
+                account = None if staff else await run_in_threadpool(*(store.owner, request.cookies.get(OURS, "")) if ours else (store.account, request.cookies.get(COOKIE, "")))
                 if not public and not staff and not account:
                     raise Refused(401, "Please log in.")
-                if account and account["role"] != "admin" and not (user or public):
+                if account and not ours and account["role"] != "admin" and not (user or public):
                     raise Refused(403, "Only an admin can do this.")
-                if ours and not house.ours(account):
-                    raise Refused(404, "Not found.")
                 e = None
                 if "eid" in request.path_params:
                     e = await run_in_threadpool(store.employee, request.path_params["eid"],
@@ -223,7 +222,7 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return r
 
     def me(request, body, account, e):
-        return {"account": account and {**{f: account[f] for f in ("company", "email", "about")}, "name": store.name(account["person"]), "admin": account["role"] == "admin", "ours": house.ours(account), "paused": store.paused(account["id"]),
+        return {"account": account and {**{f: account[f] for f in ("company", "email", "about")}, "name": store.name(account["person"]), "admin": account["role"] == "admin", "paused": store.paused(account["id"]),
                                         "first": store.people(account["id"])[0]["email"] if account["role"] == "admin" else ""}, "missing": settings.missing(),
                 "computer": bool(settings.computer), "invite": bool(settings.invite), "about": hire.COMPANY, "questions": hire.QUESTIONS, "kinds": KINDS}
 
@@ -515,6 +514,41 @@ def create(office: Office, watch: bool = True) -> Starlette:
         return [{**{f: n[f] for f in ("id", "status", "started", "ended", "report")}, "can_undo": n["id"] == last}
                 for n in got[:60]]
 
+    def ours_in(oid: str) -> Response:
+        r = JSONResponse({"ok": True})
+        r.set_cookie(OURS, store.owner_in(oid), max_age=14 * 86400, path="/api/house", httponly=True, samesite="strict", secure=settings.secure_cookie)
+        return r
+
+    def ours_login(request, body, account, e):
+        email = str(body.get("email", "")).strip().lower()[:200]
+        tries.check("manage " + email)
+        found = store.owner_password(email, str(body.get("password", ""))[:200])
+        if not found:
+            tries.check("manage " + email, wrong=True)
+            raise Refused(403, "The email or the password is not right.")
+        return ours_in(found)
+
+    def ours_join(request, body, account, e):
+        word, password = str(body.get("word", ""))[:200], body.get("password")
+        i = store.link(word, ours=True)
+        if i and password is None:
+            return {"name": i["name"], "email": i["email"]}
+        if i and not 10 <= len(str(password)) <= 200:
+            raise ValueError("The password needs at least 10 characters.")
+        oid = i and store.owner_joins(word, str(password))
+        if not oid:
+            raise Refused(404, "This invitation has been used, or it has ended. Ask for a new one.")
+        return ours_in(oid)
+
+    def ours_logout(request, body, account, e):
+        store.owner_out(request.cookies.get(OURS, ""))
+        r = JSONResponse({"ok": True})
+        r.delete_cookie(OURS, path="/api/house")
+        return r
+
+    def us(request, body, account, e):
+        return {"people": [{**o, "me": o["id"] == account["id"]} for o in store.owners()], "waiting": store.openings("owner")}
+
     def customer(request, body, account, e):
         got = house.customer(request.path_params["id"])
         if not got:
@@ -538,7 +572,11 @@ def create(office: Office, watch: bool = True) -> Starlette:
         Route("/api/logout", api(logout, public=True), methods=["POST"]),
         Route("/api/people", api(people), methods=["GET", "POST"]),
         Route("/api/house", api(lambda r, b, a, e: house.do(a, b) if r.method == "POST" else house.view(), ours=True), methods=["GET", "POST"]),
-        Route("/api/house/{id}", api(customer, ours=True)),
+        Route("/api/house/login", api(ours_login, public=True, ours=True), methods=["POST"]),
+        Route("/api/house/join", api(ours_join, public=True, ours=True), methods=["POST"]),
+        Route("/api/house/logout", api(ours_logout, public=True, ours=True), methods=["POST"]),
+        Route("/api/house/us", api(us, ours=True)),
+        Route("/api/house/customer/{id}", api(customer, ours=True)),
         Route("/api/join", api(join, public=True), methods=["POST"]),
         Route("/api/company", api(company), methods=["POST"]),
         Route("/api/company/knowledge", api(company_knows), methods=["GET", "POST"]),

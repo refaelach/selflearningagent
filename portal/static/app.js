@@ -65,6 +65,7 @@ async function api(path, body, method) {
   } catch { throw Error(t('No connection. Try again.')); }
   newer(r);
   const d = await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
+  if (r.status === 401 && path.startsWith('house')) { managers('login'); return new Promise(() => {}); }      // whatever asked is gone from the screen
   if (r.status === 401) { me.account = null; go('/'); }
   if (!r.ok) throw Error(t(d.error));
   return d;
@@ -111,7 +112,7 @@ let near = '';                                 // the employee we just came from
 async function team() {
   const list = await api('employees');
   if (!list.length && admin()) return hiring(true);
-  show(h('.top', {}, h('b', {}, auto(me.account.company)), h('span.end'), admin() && list.length > 3 && hire(), ...admin() ? [me.account.ours && h('button', { onclick: () => go('/manage') }, t('Customers')), h('button', { onclick: () => go('/people') }, t('Settings'))] : [other(), out()]),
+  show(h('.top', {}, h('b', {}, auto(me.account.company)), h('span.end'), admin() && list.length > 3 && hire(), ...admin() ? [h('button', { onclick: () => go('/people') }, t('Settings'))] : [other(), out()]),
     list.length ? '' : h('p.top', {}, t('Nobody works here yet.')), me.account.paused ? h('p.top', {}, t('Work here is on hold for now.')) : '', me.missing ? h('.top', {}, t(me.missing) + ' ' + t('Employees can’t start until this is set.')) : '',
     h('.team', {}, list.map(e => h(`button.tile.c${e.face}` + (e.id === near ? '.moving' : ''), { id: 'e' + e.id, onclick: () => go('/e/' + e.id) },
       h('b', {}, auto(e.name)), auto(e.job_title), h('p', {}, SAYS[e.status] ? t(SAYS[e.status], e) : auto(plain(e.last))), face(e.face))),
@@ -193,7 +194,7 @@ async function users() {
   };
   await draw();
   show(h('.half', {}, h('.words', {}, h('.top', {}, home(), h('span.end'), other(), out()), settings('people'),
-    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a chat of their own with each employee. Admins can read them all, except one that another admin made private. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), h('p', {}, t('On WhatsApp, employees know people by the phone that stands here. Anyone else gets help with everyday things only.')), me.account.ours && h('p', {}, t('Admins here also see the customers page, and can do everything on it.')), list,
+    h('section.users', {}, h('h1', {}, t('Users')), h('p', {}, t('Everyone has a chat of their own with each employee. Admins can read them all, except one that another admin made private. What an employee learns about the work is used with everyone. What is clearly private stays in its chat.')), h('p', {}, t('On WhatsApp, employees know people by the phone that stands here. Anyone else gets help with everyday things only.')), list,
       h('form.invite', { onsubmit: act(async () => { await invite(name.value.trim(), email.value.trim(), document.querySelector('[name=role]:checked').value, tel.value); name.value = email.value = tel.value = ''; }) }, h('h2', {}, t('Invite someone')), name, email, tel, ...role, h('.row', {}, h('button.go', {}, t('Create a link')))), made)), wall()));
 }
 async function joinIn(word) {                    // the page an invitation opens
@@ -786,10 +787,11 @@ async function route() {
   if (location.hash.startsWith('#/google-app/')) { try { return await googleApp(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
   if (location.hash.startsWith('#/whatsapp-setup/')) { try { return await whatsAppSetup(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
   if (location.hash.startsWith('#/join/')) { try { return await joinIn(location.hash.split('/')[2]); } catch (x) { history.replaceState(null, '', '/'); toast(x.message); } }
+  if (location.hash.split('/')[1] === 'manage') { try { return await management(...location.hash.split('/').slice(2)); } catch (x) { return toast(x.message); } }
   if (!me.account) return door(kept('known') ? 'login' : 'signup');
   const [a, id, tab, room] = location.hash.slice(2).split('/');
   try {
-    if (!admin() && a !== 'e') await team(); else if (admin() && !me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'people') await users(); else if (a === 'manage' && me.account.ours) await (id === 'numbers' ? numbers() : id ? customer(id) : customers()); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab, room); else await team();
+    if (!admin() && a !== 'e') await team(); else if (admin() && !me.account.about.business) joining(true); else if (a === 'company') joining(); else if (a === 'people') await users(); else if (a === 'hire') await hiring(); else if (a === 'e' && id) await employee(id, tab, room); else await team();
     renew();                                     // what it just heard from the server may be that this page is out of date
   } catch (x) { toast(x.message); if (me.account && a) go('/'); }
 }

@@ -89,7 +89,7 @@ A web page where a company tells about itself once (three questions), then hires
 9. **Hebrew and English**, by button. The employee answers in the language of the message (checked live, switching back
    and forth: 20 of 20). Texts: `portal/static/he.js` (a test finds a missing one).
 
-**Our own management page** (`portal/house.py`, `/#/manage`): the admins of our own company (`house` in the table `ours`, set on the server) see every customer,
+**Our own management page** (`portal/house.py`, `/#/manage`): only we get in, with logins of our own (table `owners`; the first link is made on the server with `Store.owner_link`). No company on the site can, whoever opened it. It shows every customer,
   what doesn't work, how active they are and about what the model costs; open a new customer with a link that works once; make a link for a new password; add WhatsApp numbers;
   and put a customer on hold. It shows numbers and states only: no chats, no knowledge, no files. Passwords, holds and returns are written down on the customer's page.
 

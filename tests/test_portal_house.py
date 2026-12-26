@@ -25,9 +25,8 @@ def at(tmp_path, monkeypatch):
     app = create(o, watch=False)
     with TestClient(app) as us:
         them = TestClient(app)
-        for c, name in ((us, "Us"), (them, "Carmel")):
-            assert c.post("/api/signup", json={"company": name, "email": f"{name}@site.test", "password": LONG, "invite": "word"}).status_code == 200
-        o.store.set_house(o.store._one("select id from accounts where company='Us'")["id"])
+        assert them.post("/api/signup", json={"company": "Carmel", "email": "Carmel@site.test", "password": LONG, "invite": "word"}).status_code == 200
+        assert us.post("/api/house/join", json={"word": o.store.owner_link("Tal", "tal@us.test"), "password": LONG}).status_code == 200
         eid = hired(o)
         o.store._do("update employees set account=(select id from accounts where company='Carmel') where id=?", eid)
         yield o, us, them, eid, g
@@ -37,20 +36,57 @@ def theirs(o):
     return o.store._one("select id from accounts where company='Carmel'")["id"]
 
 
-def test_only_our_own_admins_get_in(at):
+def test_no_company_gets_in(at):
+    """Not the first one, not the one that we opened ourselves to try things: only a login of our own."""
     o, us, them, _, _ = at
-    assert us.get("/api/me").json()["account"]["ours"] is True and them.get("/api/me").json()["account"]["ours"] is False
-    ours = o.store.house()
-    word = us.post("/api/people", json={"action": "invite", "name": "Tal", "email": "tal@site.test", "role": "user"}).json()["word"]
-    user = TestClient(us.app)
-    assert user.post("/api/join", json={"word": word, "password": LONG}).status_code == 200
-    for c, code in ((them, 404), (user, 403), (TestClient(us.app), 401)):
-        for r in (c.get("/api/house"), c.get(f"/api/house/{ours}"), c.get(f"/api/house/{theirs(o)}"), c.post("/api/house", json={"action": "pause", "id": theirs(o), "on": True})):
-            assert r.status_code == code
-    assert not o.store.paused(theirs(o)) and us.get("/api/house").status_code == 200
-    o.store.set_house("")                                  # nobody was named: it is closed to all
-    assert us.get("/api/house").status_code == 404 and them.get("/api/house").status_code == 404
-    assert us.get("/api/house/nobody").status_code == 404
+    aid = theirs(o)
+    word = them.post("/api/people", json={"action": "invite", "name": "Gil", "email": "gil@site.test", "role": "admin"}).json()["word"]
+    admin, nobody = TestClient(us.app), TestClient(us.app)
+    assert admin.post("/api/join", json={"word": word, "password": LONG}).status_code == 200
+    token = them.cookies["portal"]
+    for c in (them, admin, nobody, TestClient(us.app, cookies={"manage": token})):
+        for r in (c.get("/api/house"), c.get("/api/house/us"), c.get(f"/api/house/customer/{aid}"), c.post("/api/house", json={"action": "pause", "id": aid, "on": True}),
+                  c.post("/api/house", json={"action": "owner", "name": "Eve", "email": "eve@site.test"})):
+            assert r.status_code == 401
+    assert "ours" not in them.get("/api/me").json()["account"] and not o.store.paused(aid)
+    assert them.post("/api/house/login", json={"email": "carmel@site.test", "password": LONG}).status_code == 403      # the login of a company
+    assert us.get("/api/house").status_code == 200 and us.get("/api/house/customer/nobody").status_code == 404
+    assert us.get("/api/me").json()["account"] is None and us.get("/api/employees").status_code == 401                  # and ours opens no company
+
+
+def test_our_own_logins(at):
+    o, us, _, _, _ = at
+    ask = lambda name, email: us.post("/api/house", json={"action": "owner", "name": name, "email": email})
+    word, two = ask("Noam", "Noam@us.test").json()["word"], TestClient(us.app)
+    assert two.post("/api/join", json={"word": word}).status_code == 404                      # no use on the customers' page
+    theirs_ = us.post("/api/house", json={"action": "open", "company": "New", "name": "D", "email": "d@new.test"}).json()["word"]
+    assert two.post("/api/house/join", json={"word": theirs_, "password": LONG}).status_code == 404          # nor theirs on ours
+    assert two.post("/api/house/join", json={"word": word}).json() == {"name": "Noam", "email": "noam@us.test"}
+    assert two.post("/api/house/join", json={"word": word, "password": "short"}).status_code == 400
+    assert two.post("/api/house/join", json={"word": word, "password": LONG}).status_code == 200
+    assert TestClient(us.app).post("/api/house/join", json={"word": word, "password": LONG}).status_code == 404            # once
+    got = two.get("/api/house/us")
+    assert [(p["name"], p["me"]) for p in got.json()["people"]] == [("Tal", False), ("Noam", True)] and "password" not in got.text
+    late = TestClient(us.app)
+    assert late.post("/api/house/login", json={"email": "NOAM@us.test", "password": LONG}).status_code == 200 and late.get("/api/house").status_code == 200
+    assert late.post("/api/house/logout", json={}).status_code == 200 and late.get("/api/house").status_code == 401
+    again = ask("Noam", "noam@us.test").json()["word"]                                         # a new password: the old one and its logins end
+    assert late.post("/api/house/join", json={"word": again, "password": "another one"}).status_code == 200
+    assert two.get("/api/house").status_code == 401 and two.post("/api/house/login", json={"email": "noam@us.test", "password": LONG}).status_code == 403
+    noam = next(p["id"] for p in late.get("/api/house/us").json()["people"] if p["me"])
+    assert late.post("/api/house", json={"action": "part", "id": noam}).status_code == 400      # not yourself
+    assert us.post("/api/house", json={"action": "part", "id": noam}).status_code == 200 and late.get("/api/house").status_code == 401
+    for _ in range(9):
+        r = late.post("/api/house/login", json={"email": "tal@us.test", "password": "wrong"})
+    assert r.status_code == 429
+
+
+def test_a_company_that_is_only_for_tests(at):
+    o, us, _, _, _ = at
+    seen = lambda: next(c["test"] for c in us.get("/api/house").json()["customers"] if c["company"] == "Carmel")
+    assert seen() is False
+    for on in (True, False):
+        assert us.post("/api/house", json={"action": "test", "id": theirs(o), "on": on}).status_code == 200 and seen() is on
 
 
 def test_it_shows_numbers_and_never_what_was_said(at):
@@ -71,7 +107,7 @@ def test_it_shows_numbers_and_never_what_was_said(at):
     o.store._do("delete from usage")
     o.store.used(eid, "night", 1_000_000, 100_000)         # 3 + 1.5 dollars
     o.store.used(eid, "chat", 9_000_000, 9_000_000)        # already in what Hermes counted
-    seen, one = us.get("/api/house"), us.get(f"/api/house/{aid}")
+    seen, one = us.get("/api/house"), us.get(f"/api/house/customer/{aid}")
     c = next(c for c in seen.json()["customers"] if c["company"] == "Carmel")
     assert c["week"] == 2 and c["cost"] == 7.0 and c["employees"] == 1 and {x["what"] for x in c["wrong"]} == {"answers:1", "night"}
     e = one.json()["employees"][0]
@@ -94,7 +130,7 @@ def test_a_new_customer_opens_their_company_with_a_link(at):
     assert new.post("/api/join", json={"word": word, "password": "short"}).status_code == 400
     assert new.post("/api/join", json={"word": word, "password": LONG}).status_code == 200
     me = new.get("/api/me").json()["account"]
-    assert (me["company"], me["admin"], me["ours"], me["about"]["you"]) == ("New Co", True, False, "Dana")
+    assert (me["company"], me["admin"], me["about"]["you"]) == ("New Co", True, "Dana")
     assert TestClient(us.app).post("/api/join", json={"word": word, "password": LONG}).status_code == 404      # once
     assert us.get("/api/house").json()["waiting"] == [] and us.post("/api/house", json=ask).status_code == 400          # has an account now
     for bad in ({"company": ""}, {"name": " "}, {"email": "nope"}):
@@ -115,11 +151,10 @@ def test_a_link_for_a_new_password(at):
     assert them.post("/api/login", json={"email": "carmel@site.test", "password": LONG}).status_code == 400 or not them.get("/api/me").json()["account"]
     assert them.post("/api/login", json={"email": "carmel@site.test", "password": "another one"}).status_code == 200
     assert new.post("/api/join", json={"word": word, "password": LONG}).status_code == 404
-    got = us.get(f"/api/house/{aid}")
+    got = us.get(f"/api/house/customer/{aid}")
     assert got.status_code == 200, got.text
     did = got.json()["did"]
     assert [d["act"] for d in did] == ["password"] and did[0]["who"]
-    assert us.post("/api/house", json={"action": "password", "id": o.store.house()}).status_code == 400       # not each other's
     pid = o.store.invite(aid, "Gil", "gil@site.test", phone="972521111111") and next(p["id"] for p in o.store.people(aid) if p["name"] == "Gil")
     assert us.post("/api/house", json={"action": "password", "id": pid}).status_code == 400                   # never opened the invitation
     late = us.post("/api/house", json={"action": "password", "id": aid}).json()["word"]
@@ -150,7 +185,7 @@ def test_a_customer_on_hold_and_back(at):
     o.receive(eid, "And now?", person=aid)
     until(lambda: o.store.messages(eid, room=aid)[-1]["status"] == "done")
     assert [d["act"] for d in o.store.did(aid)] == ["resumed", "paused"]
-    assert do(True, o.store.house()).status_code == 400 and do(True, "nobody").status_code == 400 and do("yes").status_code == 400
+    assert do(True, "nobody").status_code == 400 and do("yes").status_code == 400
 
 
 def test_someone_still_getting_ready_is_not_started_by_a_pause(at):

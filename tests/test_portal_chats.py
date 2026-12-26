@@ -120,13 +120,14 @@ def test_a_user_has_a_chat_and_nothing_else(at):
     e = dana.get(f"/api/employees/{eid}").json()
     assert [r["kind"] for r in e["rooms"]] == ["own"] and not {"knowledge", "plans", "google", "profile"} & set(e)
     open_ = {"/api/me", "/api/signup", "/api/login", "/api/logout", "/api/join", "/api/employees", "/api/files/add", "/api/files/get", "/api/whatsapp/setup", "/api/google/app",
+             "/api/house/login", "/api/house/join", "/api/house/logout",      # the door of our own page (test_portal_house.py)
              "/api/employees/{eid}", *("/api/employees/{eid}/" + x for x in ("messages", "rooms", "waiting", "whatsapp/off", "chat"))}
     tried = 0
     for r in web.app.routes:
         if getattr(r, "methods", None) and r.path.startswith("/api/") and r.path not in open_ and "{line}" not in r.path:
             for m in r.methods - {"HEAD"}:
                 tried += 1
-                assert dana.request(m, r.path.replace("{eid}", eid), json={} if m != "GET" else None).status_code == 403, r.path
+                assert dana.request(m, r.path.replace("{eid}", eid), json={} if m != "GET" else None).status_code == (401 if r.path.startswith("/api/house") else 403), r.path
     assert tried > 15
     assert dana.post("/api/employees", json={}).status_code == dana.request("DELETE", f"/api/employees/{eid}", json={}).status_code == 403
     assert o.store.employee(eid)

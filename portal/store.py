@@ -68,6 +68,8 @@ create table if not exists seen(person text not null, employee text not null, ro
 create table if not exists links(
   id text primary key, word text not null, kind text not null, person text not null default '', company text not null default '', name text not null default '', email text not null default '',
   expires real, created real);
+create table if not exists owners(id text primary key, name text not null, email text not null unique, password text not null, created real);
+create table if not exists owner_logins(token text primary key, owner text not null, expires real);
 create table if not exists house_log(id integer primary key autoincrement, account text not null, at real not null, who text not null, act text not null, whom text not null default '');
 create table if not exists shown(person text not null, employee text not null, since integer not null, primary key(person, employee));
 create table if not exists circles(line text not null, chat text not null, employee text not null, created real, person text not null default '', name text not null default '',
@@ -113,7 +115,7 @@ class Store:
             seen = self._db.execute("select 1 from sqlite_master where name='seen'").fetchone()
             shown = self._db.execute("select 1 from sqlite_master where name='shown'").fetchone()
             self._db.executescript(SCHEMA)
-            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "paused", ""), ("accounts", "model", ""),
+            for table, column, empty in (("accounts", "about", "{}"), ("accounts", "paused", ""), ("accounts", "test", ""), ("accounts", "model", ""),
                                          ("accounts", "shared", "[]"), ("employees", "skills", "[]"),
                                          ("messages", "files", "[]"), ("asks", "call", ""), ("made", "name", ""), ("made", "link", ""),
                                          ("logins", "person", ""), ("messages", "writer", ""), ("waiting", "writer", ""), ("messages", "room", ""), ("waiting", "room", ""),
@@ -242,15 +244,54 @@ class Store:
 
     # ---- for us, who run this business (portal/house.py) ----
 
-    def house(self) -> str:
-        """Our own company: its admins may open the management page."""
-        return (self._one("select value from ours where name='house'") or {"value": ""})["value"]
+    # We are nobody's company: our logins stand apart from those of the customers, and neither opens the other's pages.
 
-    def set_house(self, account: str) -> None:
-        self._do("insert or replace into ours values('house',?)", account)
+    def owners(self) -> list:
+        return self._all("select id, name, email, created from owners order by created")
 
-    def link(self, word: str):
-        return self._one("select * from links where word=? and expires>?", hashlib.sha256((word or "").encode()).hexdigest(), time.time())
+    def owner(self, token: str):
+        return self._one("select o.id, o.name, o.email from owner_logins l join owners o on o.id=l.owner where l.token=? and l.expires>?", hashlib.sha256((token or "").encode()).hexdigest(), time.time())
+
+    def owner_password(self, email: str, password: str):
+        o = self._one("select id, password from owners where email=?", email.lower())
+        good = o["password"] if o else _hash("x")          # as slow for an unknown email
+        same = secrets.compare_digest(_hash(password, bytes.fromhex(good.split(":")[0])), good)
+        return o["id"] if o and same else None
+
+    def owner_in(self, oid: str, days: int = 14) -> str:
+        token = secrets.token_urlsafe(32)
+        self._do("delete from owner_logins where expires<?", time.time())
+        self._do("insert into owner_logins values(?,?,?)", hashlib.sha256(token.encode()).hexdigest(), oid, time.time() + days * 86400)
+        return token
+
+    def owner_out(self, token: str) -> None:
+        self._do("delete from owner_logins where token=?", hashlib.sha256((token or "").encode()).hexdigest())
+
+    def owner_link(self, name: str, email: str) -> str:
+        """-> the word that lets one of us in, once: somebody new, or a new password for somebody who is here."""
+        return self._new_link("owner", 7, name=name, email=email.lower())
+
+    def owner_joins(self, word: str, password: str) -> str:
+        i = self.link(word, ours=True)
+        if not i or not self._do("delete from links where id=?", i["id"]).rowcount:
+            return ""
+        there, secret = self._one("select id from owners where email=?", i["email"]), _hash(password)
+        if there:
+            self._do("update owners set password=? where id=?", secret, there["id"])
+            self._do("delete from owner_logins where owner=?", there["id"])
+            return there["id"]
+        oid = secrets.token_hex(8)
+        self._do("insert into owners values(?,?,?,?,?)", oid, i["name"], i["email"], secret, time.time())
+        return oid
+
+    def owner_gone(self, oid: str) -> None:
+        self._do("delete from links where kind='owner' and email=(select email from owners where id=?)", oid)
+        self._do("delete from owner_logins where owner=?", oid)
+        self._do("delete from owners where id=?", oid)
+
+    def link(self, word: str, ours: bool = False):
+        """ours: a link for one of us. It is no use on the customers' page, and theirs is no use on ours."""
+        return self._one("select * from links where word=? and expires>? and (kind='owner')=?", hashlib.sha256((word or "").encode()).hexdigest(), time.time(), int(ours))
 
     def _new_link(self, kind: str, days: int, **of) -> str:
         word = secrets.token_urlsafe(32)
@@ -265,11 +306,14 @@ class Store:
             raise ValueError("There is already an account with this email.")
         return self._new_link("open", 14, company=company, name=name, email=email.lower())
 
-    def openings(self) -> list:
-        return self._all("select id, company, name, email, expires from links where kind='open' and expires>? order by created desc", time.time())
+    def openings(self, kind: str = "open") -> list:
+        return self._all("select id, company, name, email, expires from links where kind=? and expires>? order by created desc", kind, time.time())
 
     def close_opening(self, id: str) -> None:
-        self._do("delete from links where kind='open' and id=?", id)
+        self._do("delete from links where kind in ('open','owner') and id=?", id)
+
+    def for_test(self, account: str, on: bool) -> None:
+        self._do("update accounts set test=? where id=?", "1" if on else "0", account)
 
     def new_password(self, pid: str) -> str:
         """-> the word that lets somebody choose a new password, once."""
@@ -290,7 +334,7 @@ class Store:
         return pid
 
     def companies(self) -> list:
-        return self._all("select id, company, email, paused, created from accounts order by created")
+        return self._all("select id, company, email, paused, test, created from accounts order by created")
 
     def paused(self, account: str) -> bool:
         return bool((self._one("select paused from accounts where id=?", account) or {"paused": ""})["paused"])
